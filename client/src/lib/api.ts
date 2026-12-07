@@ -39,6 +39,25 @@ export function formatTenge(value: number | null | undefined): string {
   return `${num.toLocaleString('ru-RU')} ₸`;
 }
 
+/** Коротко для списков: «Сегодня, 11:44», «Вчера, 09:24», «05.12, 18:10» */
+export function formatWhen(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  const time = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  const today = new Date();
+  const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((startOf(today) - startOf(d)) / 86400000);
+  if (days === 0) return `Сегодня, ${time}`;
+  if (days === 1) return `Вчера, ${time}`;
+  const date = d.toLocaleDateString('ru-RU', {
+    day: '2-digit',
+    month: '2-digit',
+    ...(d.getFullYear() !== today.getFullYear() ? { year: '2-digit' } : {})
+  });
+  return `${date}, ${time}`;
+}
+
 export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return '—';
   const d = new Date(iso);
@@ -105,7 +124,7 @@ export function orderStatusMeta(status: string): {
   switch (status) {
     case 'new':
       return {
-        label: 'Ждёт кассу',
+        label: 'Не оплачен',
         badgeClass: 'badge-warning'
       };
     case 'ready':

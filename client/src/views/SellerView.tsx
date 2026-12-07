@@ -27,6 +27,7 @@ import { useHotkeys } from '../hooks/useHotkeys';
 import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
 import { InvoiceA4Modal } from '../components/InvoiceA4Modal';
 import { TarmaqModal } from '../components/ui';
+import { Segmented, Select } from '../components/Select';
 
 interface CartLine {
   product: Product;
@@ -555,20 +556,24 @@ export function SellerView({
               Новый
             </button>
           </div>
-          <select
+          <Select
             id="seller-client"
-            aria-label="Покупатель"
+            ariaLabel="Покупатель"
+            title="Покупатель"
             value={selectedClient?.id || 0}
-            onChange={(e) => setSelectedClientId(Number(e.target.value))}
-            className={`t-select w-full !font-semibold ${selectedClient ? '' : '!text-[#6E6E73]'}`}
-          >
-            <option value={0}>Разовый покупатель (без долга)</option>
-            {clients.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+            onChange={(v) => setSelectedClientId(v)}
+            muted={!selectedClient}
+            searchable={clients.length > 5}
+            className="w-full !font-semibold"
+            options={[
+              { value: 0, label: 'Разовый покупатель (без долга)' },
+              ...clients.map((c) => ({
+                value: c.id,
+                label: c.name,
+                hint: [c.phone, c.debt > 0 ? `долг ${formatTenge(c.debt)}` : ''].filter(Boolean).join(' · ') || undefined
+              }))
+            ]}
+          />
           {selectedClient && (
             <div className="flex flex-wrap items-center gap-2 text-[13px]">
               <span className={`t-badge ${selectedClient.price_tier === 'bulk' ? 'badge-info' : 'badge-neutral'}`}>
@@ -1015,14 +1020,15 @@ export function SellerView({
           </div>
           <div>
             <label className="t-label">Колонка цен</label>
-            <select
+            <Segmented<PriceTier>
+              ariaLabel="Колонка цен"
               value={ncTier}
-              onChange={(e) => setNcTier(e.target.value as PriceTier)}
-              className="t-select w-full"
-            >
-              <option value="wholesale">Опт (стандарт)</option>
-              <option value="bulk">Крупный опт (скидка)</option>
-            </select>
+              onChange={setNcTier}
+              options={[
+                { value: 'wholesale', label: 'Опт' },
+                { value: 'bulk', label: 'Крупный опт' }
+              ]}
+            />
           </div>
         </form>
       </TarmaqModal>

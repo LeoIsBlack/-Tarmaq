@@ -209,7 +209,7 @@ function InvoiceSheet({
 
       <div className="mt-8 grid grid-cols-3 gap-6 text-xs pt-4 border-t border-[#E5E5EA]">
         <div>
-          <div className="text-[#6E6E73] mb-6">Отпустил (Касса / Офис)</div>
+          <div className="text-[#6E6E73] mb-6">Продавец</div>
           <div className="border-b border-[#AEAEB2]" />
           <div className="mt-1 text-[10px] text-[#6E6E73]">подпись / ФИО</div>
         </div>

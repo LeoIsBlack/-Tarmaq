@@ -396,6 +396,17 @@
 
   /* Узкий экран: меньше боковых отступов в таблицах, чтобы колонки помещались в 360 px */
   @media (max-width: 640px) {
+    /* Переключатели растягиваются на всю ширину, чтобы варианты не обрезались */
+    .t-tabs {
+      display: flex;
+      width: 100%;
+    }
+    .t-tab {
+      flex: 1 0 auto;
+      justify-content: center;
+      padding: 0 7px;
+      font-size: 13px;
+    }
     .t-table thead th,
     .t-table tbody td {
       padding-left: 6px;
@@ -438,6 +449,11 @@
     .t-table-stack:not(.stack-one) tbody td:nth-child(2) {
       font-size: 16px;
       font-weight: 600;
+    }
+    .t-table-stack tbody td:nth-child(1) {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
     }
     .t-table-stack tbody td:nth-child(1)::before,
     .t-table-stack:not(.stack-one) tbody td:nth-child(2)::before {
@@ -550,4 +566,25 @@
 @page {
   size: A4 portrait;
   margin: 12mm;
+}
+
+/* Всплывающие списки и диалоги */
+@keyframes select-pop {
+  from { opacity: 0; transform: scale(0.97) translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+.select-pop {
+  animation: select-pop 0.14s ease-out;
+  transform-origin: top center;
+}
+
+/* Системные стрелки у числовых полей выглядят чужеродно — убираем */
+input[type='number']::-webkit-outer-spin-button,
+input[type='number']::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type='number'] {
+  -moz-appearance: textfield;
+  appearance: textfield;
 }

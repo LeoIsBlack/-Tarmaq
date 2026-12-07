@@ -34,6 +34,7 @@ import {
 } from './lib/db';
 import { DigitalPassView } from './components/DigitalPassView';
 import { TarmaqLogo, TarmaqMark } from './components/TarmaqLogo';
+import { ConfirmHost } from './components/ConfirmDialog';
 import { SellerView } from './views/SellerView';
 import { ProductsView } from './views/ProductsView';
 import { OfficeView } from './views/OfficeView';
@@ -288,8 +289,8 @@ function MainApp() {
     },
     {
       key: 'office',
-      label: 'Касса',
-      shortLabel: 'Касса',
+      label: 'Заказы и долги',
+      shortLabel: 'Заказы',
       icon: ClipboardList,
       badge: newOrdersCount || undefined,
       hotkey: 'Alt+3',
@@ -341,6 +342,7 @@ function MainApp() {
 
   return (
     <div id="app-shell" className="min-h-screen flex flex-col lg:flex-row bg-[#F2F2F7]">
+      <ConfirmHost />
       {/* Светлое боковое меню, как в приложениях macOS */}
       <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-[#F9F9FB] border-r border-[#E5E5EA] justify-between">
         <div className="p-4 space-y-6">

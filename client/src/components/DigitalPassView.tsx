@@ -136,8 +136,8 @@ export function DigitalPassView({ token }: { token: string }) {
           <div className="rounded-lg border p-3.5 badge-warning flex items-start gap-2.5">
             <Clock className="h-5 w-5 shrink-0 mt-0.5" />
             <div>
-              <div className="font-bold text-sm">ОЖИДАЕТ ОФОРМЛЕНИЯ В КАССЕ</div>
-              <div className="text-xs mt-0.5">Подойдите в кассу для оплаты или оформления в долг</div>
+              <div className="font-bold text-sm">Не оплачено</div>
+              <div className="text-xs mt-0.5">Подойдите к продавцу для оплаты или оформления в долг</div>
             </div>
           </div>
         )}

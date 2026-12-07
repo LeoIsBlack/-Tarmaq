@@ -112,7 +112,7 @@ export function OwnerView({
               tone="accent"
             />
             <KpiCard
-              label="Оплачено в кассу"
+              label="Оплачено"
               value={formatTenge(report.totalPaid)}
               hint="Наличные / Kaspi / карта"
               tone="success"
@@ -139,7 +139,7 @@ export function OwnerView({
                 </span>
                 <div className="flex items-center gap-1.5">
                   <span className="t-badge badge-warning tabular-nums">
-                    Касса: {report.statusCounts.new}
+                    Не оплачено: {report.statusCounts.new}
                   </span>
                   <span className="t-badge badge-info tabular-nums">
                     Склад: {report.statusCounts.ready}
@@ -164,7 +164,7 @@ export function OwnerView({
                     { label: 'Банковская карта', val: report.paymentBreakdown.card },
                     { label: 'В долг', val: report.paymentBreakdown.debt },
                     { label: 'Частичная оплата', val: report.paymentBreakdown.mixed },
-                    { label: 'Ожидает оплаты в кассе', val: report.paymentBreakdown.unpaid }
+                    { label: 'Не оплачено', val: report.paymentBreakdown.unpaid }
                   ].map((row) => (
                     <tr key={row.label}>
                       <td className="font-medium text-[#1D1D1F]">{row.label}</td>

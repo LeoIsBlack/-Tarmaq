@@ -16,6 +16,8 @@ import type { Product } from '../types';
 import { apiFetch, formatTenge } from '../lib/api';
 import { searchProductsFast } from '../lib/db';
 import { KpiCard, TarmaqModal } from '../components/ui';
+import { Select } from '../components/Select';
+import { confirmDialog } from '../components/ConfirmDialog';
 
 interface ProductsViewProps {
   products: Product[];
@@ -154,7 +156,13 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
   };
 
   const deleteProduct = async (p: Product) => {
-    if (!window.confirm(`Удалить товар «${p.name}»?`)) return;
+    const ok = await confirmDialog({
+      title: 'Удалить товар?',
+      message: `«${p.name}» исчезнет из каталога.`,
+      confirmLabel: 'Удалить',
+      danger: true
+    });
+    if (!ok) return;
     try {
       await apiFetch(`/api/products/${p.id}`, { method: 'DELETE' });
       await onRefreshAll();
@@ -308,25 +316,22 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
                 setActiveIndex(0);
               }}
               onKeyDown={handleTableKeyDown}
-              placeholder="Поиск: название, SKU, штрихкод, полка... (↑↓ выбор, Enter редакт.)"
+              placeholder="Название, артикул, штрихкод или полка"
               className="t-input w-full pl-8 pr-3 bg-[#F5F5F7] focus:bg-white"
             />
           </div>
 
-          <select
+          <Select
+            ariaLabel="Категория"
+            title="Категория"
             value={category}
-            onChange={(e) => {
-              setCategory(e.target.value);
+            onChange={(v) => {
+              setCategory(v);
               setActiveIndex(0);
             }}
-            className="t-select"
-          >
-            {categories.map((c) => (
-              <option key={c} value={c}>
-                {c === 'Все' ? 'Все категории' : c}
-              </option>
-            ))}
-          </select>
+            className="min-w-[180px]"
+            options={categories.map((c) => ({ value: c, label: c === 'Все' ? 'Все категории' : c }))}
+          />
 
           <button
             type="button"
@@ -336,7 +341,7 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
             Остаток ≤ 10 ({stats.lowCount})
           </button>
 
-          <span className="t-badge badge-info tabular-nums">
+          <span className="hidden sm:inline-flex t-badge badge-info tabular-nums">
             <Database className="h-3 w-3" />
             Показано {filteredProducts.length} из {products.length}
           </span>
@@ -350,15 +355,15 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
             onChange={handleExcelUpload}
             className="hidden"
           />
-          <button type="button" onClick={downloadExcelTemplate} className="t-btn-secondary">
+          <button type="button" onClick={downloadExcelTemplate} className="t-btn-secondary !hidden sm:!inline-flex">
             <Download className="h-3.5 w-3.5 text-[#6E6E73]" />
             Шаблон
           </button>
-          <button type="button" onClick={() => fileInputRef.current?.click()} className="t-btn-secondary">
+          <button type="button" onClick={() => fileInputRef.current?.click()} className="t-btn-secondary !hidden sm:!inline-flex">
             <Upload className="h-3.5 w-3.5 text-[#2F6BEA]" />
             Импорт Excel
           </button>
-          <button type="button" onClick={exportExcelCatalog} className="t-btn-secondary">
+          <button type="button" onClick={exportExcelCatalog} className="t-btn-secondary !hidden sm:!inline-flex">
             <FileSpreadsheet className="h-3.5 w-3.5 text-[#248A3D]" />
             Экспорт
           </button>
@@ -391,38 +396,29 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
       {/* High-Density Katana / Linear Table */}
       <div className="t-panel overflow-hidden">
         <div className="max-h-[calc(100vh-280px)] overflow-auto">
-          <table className="t-table">
+          <table className="t-table t-table-stack stack-one">
             <thead>
               <tr>
-                <th className="text-left w-24">Артикул</th>
-                <th className="text-left">Наименование</th>
-                <th className="text-left w-32">Категория</th>
-                <th className="text-left w-52">Штрихкод (шт / кор)</th>
+                <th className="text-left">Товар</th>
+                <th className="text-left w-40">Штрихкод шт / кор</th>
                 <th className="text-center w-20">Полка</th>
-                <th className="text-right w-16">Уп.</th>
+                <th className="text-right w-20">В коробке</th>
                 <th className="text-right w-28">Опт</th>
-                <th className="text-right w-28">Крупн. опт</th>
-                <th className="text-right w-24">Остаток</th>
-                <th className="text-center w-28">Статус</th>
+                <th className="text-right w-28">Крупный опт</th>
+                <th className="text-right w-32">Остаток</th>
                 <th className="text-right w-20">Действия</th>
               </tr>
             </thead>
             <tbody>
               {filteredProducts.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="text-center py-8 text-xs text-[#6E6E73]">
+                  <td colSpan={8} className="text-center py-8 text-xs text-[#6E6E73]">
                     По вашему запросу товары не найдены
                   </td>
                 </tr>
               ) : (
                 filteredProducts.map((p, idx) => {
                   const isActive = idx === activeIndex;
-                  const statusBadge =
-                    p.stock <= 0
-                      ? { label: 'Нет', cls: 'badge-danger' }
-                      : p.stock <= 10
-                      ? { label: 'Мало', cls: 'badge-warning' }
-                      : { label: 'В наличии', cls: 'badge-success' };
 
                   return (
                     <tr
@@ -434,29 +430,28 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
                       onDoubleClick={() => setEditingProduct(p)}
                       className={`cursor-pointer ${isActive ? 't-row-active' : ''}`}
                     >
-                      <td className="font-mono text-xs font-semibold text-[#6E6E73]">
-                        {p.sku || '—'}
+                      <td className="min-w-0">
+                        <div className="font-semibold text-[#1D1D1F] leading-snug">{p.name}</div>
+                        <div className="text-[12px] text-[#6E6E73] font-normal">
+                          <span className="font-mono">{p.sku || 'без артикула'}</span> · {p.category}
+                        </div>
                       </td>
-                      <td className="font-semibold text-[#1D1D1F] max-w-[320px] truncate">
-                        {p.name}
-                      </td>
-                      <td className="text-xs text-[#6E6E73]">{p.category}</td>
-                      <td className="font-mono text-[11px] text-[#1D1D1F] tabular-nums">
-                        <span>{p.barcode || '—'}</span>
-                        {p.box_barcode && (
-                          <span className="text-[#6E6E73] ml-1.5">/ {p.box_barcode}</span>
-                        )}
+                      <td className="text-[11px] text-[#1D1D1F] tabular-nums leading-snug">
+                        <div className="font-mono text-right sm:text-left">
+                          <div>{p.barcode || '—'}</div>
+                          {p.box_barcode && <div className="text-[#8E8E93]">{p.box_barcode}</div>}
+                        </div>
                       </td>
                       <td className="text-center font-mono text-xs font-semibold text-[#1D1D1F]">
                         {p.shelf || '—'}
                       </td>
-                      <td className="text-right tabular-nums text-xs text-[#6E6E73]">
+                      <td className="text-right tabular-nums text-xs text-[#6E6E73] whitespace-nowrap">
                         {p.pack_size} {p.unit}
                       </td>
-                      <td className="text-right tabular-nums font-bold text-[#1D1D1F]">
+                      <td className="text-right tabular-nums font-bold text-[#1D1D1F] whitespace-nowrap">
                         {formatTenge(p.wholesale_price)}
                       </td>
-                      <td className="text-right tabular-nums font-semibold text-[#2F6BEA]">
+                      <td className="text-right tabular-nums font-semibold text-[#2F6BEA] whitespace-nowrap">
                         {formatTenge(p.bulk_price)}
                       </td>
                       <td
@@ -468,10 +463,14 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
                             : 'text-[#1D1D1F]'
                         }`}
                       >
-                        {p.stock} {p.unit}
-                      </td>
-                      <td className="text-center">
-                        <span className={`t-badge ${statusBadge.cls}`}>{statusBadge.label}</span>
+                        <span className="whitespace-nowrap">
+                          {p.stock.toLocaleString('ru-RU')} {p.unit}
+                        </span>
+                        {p.stock <= 10 && (
+                          <span className={`ml-1.5 t-badge ${p.stock <= 0 ? 'badge-danger' : 'badge-warning'}`}>
+                            {p.stock <= 0 ? 'Нет' : 'Мало'}
+                          </span>
+                        )}
                       </td>
                       <td className="text-right">
                         <div className="inline-flex items-center gap-1">

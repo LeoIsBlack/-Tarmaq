@@ -28,6 +28,7 @@ import type {
 import {
   apiFetch,
   formatDateTime,
+  formatWhen,
   formatTenge,
   orderStatusMeta,
   paymentMethodLabel,
@@ -37,6 +38,8 @@ import { useHotkeys } from '../hooks/useHotkeys';
 import { InvoiceA4Modal } from '../components/InvoiceA4Modal';
 import { QrCodeImg } from '../components/QrCodeImg';
 import { KpiCard, TarmaqModal } from '../components/ui';
+import { Segmented } from '../components/Select';
+import { confirmDialog } from '../components/ConfirmDialog';
 
 interface OfficeViewProps {
   orders: Order[];
@@ -235,7 +238,14 @@ export function OfficeView({
 
   const cancelOrder = async () => {
     if (!selectedOrderData) return;
-    if (!window.confirm(`Отменить заказ ${selectedOrderData.order.order_number}?`)) return;
+    const ok = await confirmDialog({
+      title: `Отменить заказ ${selectedOrderData.order.order_number}?`,
+      message: 'Долг клиента по этому заказу будет списан. Действие нельзя отменить.',
+      confirmLabel: 'Отменить заказ',
+      cancelLabel: 'Назад',
+      danger: true
+    });
+    if (!ok) return;
     try {
       const updated = await apiFetch<{ order: Order; items: OrderItem[]; client: Client | null }>(
         `/api/orders/${selectedOrderData.order.id}/cancel`,
@@ -344,9 +354,9 @@ export function OfficeView({
       {/* Unified KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <KpiCard
-          label="Ждут оплаты в кассе"
+          label="Не оплачены"
           value={`${kpis.newCount}`}
-          hint="Новые заказы из торгового зала"
+          hint="Склад их не выдаст"
           tone={kpis.newCount > 0 ? 'warning' : 'default'}
         />
         <KpiCard
@@ -413,10 +423,10 @@ export function OfficeView({
           <div className="t-tabs overflow-x-auto">
             {[
               { key: 'all', label: 'Все' },
-              { key: 'new', label: 'Новые' },
+              { key: 'new', label: 'Не оплачены' },
               { key: 'ready', label: 'К выдаче' },
               { key: 'issued', label: 'Выдано' },
-              { key: 'debt', label: 'В долг' }
+              { key: 'debt', label: 'Долги' }
             ].map((f) => (
               <button
                 key={f.key}
@@ -490,8 +500,8 @@ export function OfficeView({
                         <td className="font-semibold text-[#1D1D1F] max-w-[240px] truncate">
                           {o.client_name}
                         </td>
-                        <td className="text-xs text-[#6E6E73] tabular-nums">
-                          {formatDateTime(o.created_at)}
+                        <td className="text-xs text-[#6E6E73] tabular-nums whitespace-nowrap">
+                          {formatWhen(o.created_at)}
                         </td>
                         <td className="text-center text-xs text-[#6E6E73] tabular-nums">
                           {o.items_count || 0} / {o.total_qty || 0}
@@ -502,10 +512,14 @@ export function OfficeView({
                         <td className="text-center">
                           <span className={`t-badge ${payMeta.badgeClass}`}>{payMeta.label}</span>
                         </td>
-                        <td className="text-right font-bold text-[#1D1D1F] tabular-nums">
+                        <td className="text-right font-bold text-[#1D1D1F] tabular-nums whitespace-nowrap">
                           {formatTenge(o.total_amount)}
                         </td>
-                        <td className="text-right font-semibold text-[#D70015] tabular-nums">
+                        <td
+                          className={`text-right tabular-nums whitespace-nowrap ${
+                            o.debt_amount > 0 ? 'font-semibold text-[#D70015]' : 'text-[#C7C7CC]'
+                          }`}
+                        >
                           {o.debt_amount > 0 ? formatTenge(o.debt_amount) : '—'}
                         </td>
                         <td className="text-right">
@@ -938,15 +952,16 @@ export function OfficeView({
             </div>
             <div>
               <label className="t-label">Способ оплаты</label>
-              <select
+              <Segmented
+                ariaLabel="Способ оплаты"
                 value={repayMethod}
-                onChange={(e) => setRepayMethod(e.target.value)}
-                className="t-select w-full"
-              >
-                <option value="cash">Наличные</option>
-                <option value="kaspi">Kaspi / Перевод</option>
-                <option value="card">Банковская карта</option>
-              </select>
+                onChange={setRepayMethod}
+                options={[
+                  { value: 'cash', label: 'Наличные' },
+                  { value: 'kaspi', label: 'Kaspi' },
+                  { value: 'card', label: 'Карта' }
+                ]}
+              />
             </div>
             <div>
               <label className="t-label">Комментарий</label>
@@ -1150,14 +1165,15 @@ export function OfficeView({
           </div>
           <div>
             <label className="t-label">Колонка цен</label>
-            <select
+            <Segmented<PriceTier>
+              ariaLabel="Колонка цен"
               value={ncTier}
-              onChange={(e) => setNcTier(e.target.value as PriceTier)}
-              className="t-select w-full"
-            >
-              <option value="wholesale">Опт</option>
-              <option value="bulk">Крупный опт</option>
-            </select>
+              onChange={setNcTier}
+              options={[
+                { value: 'wholesale', label: 'Опт' },
+                { value: 'bulk', label: 'Крупный опт' }
+              ]}
+            />
           </div>
         </form>
       </TarmaqModal>

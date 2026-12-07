@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import JsBarcode from 'jsbarcode';
-import { CheckSquare, Printer, Search, Square, Tag } from 'lucide-react';
+import { Check, Printer, Search, Tag } from 'lucide-react';
 import type { Product } from '../types';
 import { formatTenge } from '../lib/api';
 import { useHotkeys } from '../hooks/useHotkeys';
@@ -249,17 +249,23 @@ export function LabelPrintPanel({ products, onNotify }: LabelPrintPanelProps) {
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
+              role="switch"
+              aria-checked={showPrice}
               onClick={() => setShowPrice((v) => !v)}
-              className={showPrice ? 't-badge badge-info !h-9 !px-3 cursor-pointer' : 't-btn-secondary'}
+              className={`t-btn-secondary ${showPrice ? '!bg-[#EEF3FE] !text-[#2F6BEA]' : '!text-[#6E6E73]'}`}
             >
-              Цена: {showPrice ? 'Да' : 'Нет'}
+              {showPrice ? <Check className="h-4 w-4" strokeWidth={2.5} /> : <span className="h-4 w-4 rounded-full border-[1.5px] border-[#C7C7CC]" />}
+              Цена на этикетке
             </button>
             <button
               type="button"
+              role="switch"
+              aria-checked={showSku}
               onClick={() => setShowSku((v) => !v)}
-              className={showSku ? 't-badge badge-info !h-9 !px-3 cursor-pointer' : 't-btn-secondary'}
+              className={`t-btn-secondary ${showSku ? '!bg-[#EEF3FE] !text-[#2F6BEA]' : '!text-[#6E6E73]'}`}
             >
-              SKU: {showSku ? 'Да' : 'Нет'}
+              {showSku ? <Check className="h-4 w-4" strokeWidth={2.5} /> : <span className="h-4 w-4 rounded-full border-[1.5px] border-[#C7C7CC]" />}
+              Артикул
             </button>
             {labelsQueue.length > 0 && (
               <button
@@ -287,10 +293,10 @@ export function LabelPrintPanel({ products, onNotify }: LabelPrintPanelProps) {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
           {/* Left: High-Density Table */}
           <div className="lg:col-span-7 t-panel overflow-hidden">
-            <div className="h-10 px-3 border-b border-[#E5E5EA] bg-[#F5F5F7] flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wide text-[#1D1D1F] flex items-center gap-1.5">
-                <Tag className="h-3.5 w-3.5 text-[#2F6BEA]" />
-                Номенклатура для печати
+            <div className="h-12 px-4 border-b border-[#E5E5EA] flex items-center justify-between">
+              <span className="text-[15px] font-semibold text-[#1D1D1F] flex items-center gap-2">
+                <Tag className="h-4 w-4 text-[#2F6BEA]" />
+                Что печатаем
               </span>
               <button
                 type="button"
@@ -309,9 +315,9 @@ export function LabelPrintPanel({ products, onNotify }: LabelPrintPanelProps) {
               <table className="t-table">
                 <thead>
                   <tr>
-                    <th className="w-10 text-center">Выб.</th>
+                    <th className="w-10 text-center"><span className="sr-only">Выбрано</span></th>
                     <th className="text-left">Товар</th>
-                    <th className="text-left w-40">Штрихкод</th>
+                    <th className="text-left w-40 hidden sm:table-cell">Штрихкод</th>
                     <th className="text-right w-24">Цена</th>
                     <th className="text-right w-20">Копий</th>
                   </tr>
@@ -327,21 +333,23 @@ export function LabelPrintPanel({ products, onNotify }: LabelPrintPanelProps) {
                         className={`cursor-pointer ${isChecked ? 't-row-active' : ''}`}
                       >
                         <td className="text-center">
-                          {isChecked ? (
-                            <CheckSquare className="h-4 w-4 text-[#2F6BEA] inline" />
-                          ) : (
-                            <Square className="h-4 w-4 text-[#6E6E73] inline" />
-                          )}
+                          <span
+                            className={`inline-flex h-[22px] w-[22px] items-center justify-center rounded-full align-middle transition-colors ${
+                              isChecked ? 'bg-[#2F6BEA] text-white' : 'border-[1.5px] border-[#C7C7CC]'
+                            }`}
+                          >
+                            {isChecked && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
+                          </span>
                         </td>
-                        <td className="font-semibold text-[#1D1D1F] max-w-[260px] truncate">
+                        <td className="font-semibold text-[#1D1D1F] w-full max-w-0 truncate">
                           {p.name}
                         </td>
-                        <td className="font-mono text-xs text-[#6E6E73] tabular-nums">
+                        <td className="font-mono text-xs text-[#6E6E73] tabular-nums hidden sm:table-cell">
                           {codeType === 'box' && p.box_barcode
                             ? p.box_barcode
                             : p.barcode || p.sku || '—'}
                         </td>
-                        <td className="text-right font-semibold tabular-nums text-[#1D1D1F]">
+                        <td className="text-right font-semibold tabular-nums text-[#1D1D1F] whitespace-nowrap">
                           {formatTenge(p.wholesale_price)}
                         </td>
                         <td className="text-right" onClick={(e) => e.stopPropagation()}>
@@ -352,7 +360,8 @@ export function LabelPrintPanel({ products, onNotify }: LabelPrintPanelProps) {
                               max={100}
                               value={count}
                               onChange={(e) => setCount(p.id, Number(e.target.value))}
-                              className="t-input !h-7 w-14 !px-1.5 text-center text-xs font-bold tabular-nums"
+                              aria-label={`Копий: ${p.name}`}
+                              className="t-input !h-9 w-14 !px-1.5 text-center text-[14px] font-bold tabular-nums"
                             />
                           ) : (
                             <span className="text-xs text-[#6E6E73]">—</span>
@@ -368,10 +377,8 @@ export function LabelPrintPanel({ products, onNotify }: LabelPrintPanelProps) {
 
           {/* Right: Preview Stage */}
           <div className="lg:col-span-5 t-panel overflow-hidden">
-            <div className="h-10 px-3 border-b border-[#E5E5EA] bg-[#F5F5F7] flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wide text-[#1D1D1F]">
-                Предпросмотр XPrinter / TSC
-              </span>
+            <div className="h-12 px-4 border-b border-[#E5E5EA] flex items-center justify-between">
+              <span className="text-[15px] font-semibold text-[#1D1D1F]">Так будет на этикетке</span>
               <span className="t-badge badge-info tabular-nums">
                 {labelSize.replace('x', '×')} мм • {labelsQueue.length} шт.
               </span>

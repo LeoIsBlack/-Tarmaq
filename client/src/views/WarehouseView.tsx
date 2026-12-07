@@ -13,7 +13,7 @@ import {
   XCircle
 } from 'lucide-react';
 import type { Client, Order, OrderItem, Product, Settings } from '../types';
-import { apiFetch, ApiError, formatDateTime, formatTenge, paymentStatusMeta } from '../lib/api';
+import { apiFetch, ApiError, formatDateTime, formatTenge, formatWhen, paymentStatusMeta } from '../lib/api';
 import { useBarcodeWedge } from '../hooks/useBarcodeWedge';
 import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
 import { InvoiceA4Modal } from '../components/InvoiceA4Modal';
@@ -631,8 +631,8 @@ export function WarehouseView({
                   >
                     <td className="font-mono font-bold text-[#1D1D1F]">{o.order_number}</td>
                     <td className="font-semibold text-[#1D1D1F]">{o.client_name}</td>
-                    <td className="text-xs text-[#6E6E73] tabular-nums">
-                      {formatDateTime(o.created_at)}
+                    <td className="text-xs text-[#6E6E73] tabular-nums whitespace-nowrap">
+                      {formatWhen(o.created_at)}
                     </td>
                     <td className="text-center text-xs text-[#6E6E73] tabular-nums">
                       {o.items_count || 0} / {o.total_qty || 0}
