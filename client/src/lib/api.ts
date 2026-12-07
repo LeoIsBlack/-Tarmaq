@@ -1,0 +1,203 @@
+import type { Client, ClientPrice, Product } from '../types';
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  payload: unknown;
+
+  constructor(status: number, code: string, message: string, payload?: unknown) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.payload = payload;
+  }
+}
+
+export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    headers: {
+      'Content-Type': 'application/json',
+      ...(options?.headers || {})
+    },
+    ...options
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new ApiError(
+      res.status,
+      data?.error || 'REQUEST_FAILED',
+      data?.message || `Ошибка сервера (${res.status})`,
+      data
+    );
+  }
+  return data as T;
+}
+
+export function formatTenge(value: number | null | undefined): string {
+  const num = Math.round(Number(value) || 0);
+  return `${num.toLocaleString('ru-RU')} ₸`;
+}
+
+export function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return d.toLocaleString('ru-RU', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+}
+
+export function formatShortTime(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return d.toLocaleTimeString('ru-RU', {
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+}
+
+export function getEffectivePrice(
+  product: Product,
+  client: Client | null | undefined,
+  clientPrices: ClientPrice[]
+): { price: number; source: 'custom' | 'bulk' | 'wholesale' } {
+  if (client) {
+    const custom = clientPrices.find(
+      (cp) => cp.client_id === client.id && cp.product_id === product.id
+    );
+    if (custom) {
+      return { price: custom.custom_price, source: 'custom' };
+    }
+    if (client.price_tier === 'bulk') {
+      return { price: product.bulk_price, source: 'bulk' };
+    }
+  }
+  return { price: product.wholesale_price, source: 'wholesale' };
+}
+
+export function paymentMethodLabel(method: string): string {
+  switch (method) {
+    case 'cash':
+      return 'Наличные';
+    case 'kaspi':
+      return 'Kaspi / Перевод';
+    case 'card':
+      return 'Карта';
+    case 'debt':
+      return 'В долг';
+    case 'mixed':
+      return 'Частично';
+    default:
+      return 'Не указано';
+  }
+}
+
+export function orderStatusMeta(status: string): {
+  label: string;
+  badgeClass: string;
+} {
+  switch (status) {
+    case 'new':
+      return {
+        label: 'Ждёт кассу',
+        badgeClass: 'badge-warning'
+      };
+    case 'ready':
+      return {
+        label: 'К выдаче',
+        badgeClass: 'badge-info'
+      };
+    case 'issued':
+      return {
+        label: 'Выдано',
+        badgeClass: 'badge-success'
+      };
+    case 'cancelled':
+      return {
+        label: 'Отменён',
+        badgeClass: 'badge-danger'
+      };
+    default:
+      return {
+        label: status,
+        badgeClass: 'bg-slate-100 text-slate-700 border-slate-200'
+      };
+  }
+}
+
+export function paymentStatusMeta(paymentStatus: string): {
+  label: string;
+  badgeClass: string;
+} {
+  switch (paymentStatus) {
+    case 'paid':
+      return {
+        label: 'Оплачено',
+        badgeClass: 'badge-success'
+      };
+    case 'debt':
+      return {
+        label: 'В долг',
+        badgeClass: 'badge-danger'
+      };
+    case 'partial':
+      return {
+        label: 'Частично',
+        badgeClass: 'badge-warning'
+      };
+    default:
+      return {
+        label: 'Не оплачен',
+        badgeClass: 'badge-neutral'
+      };
+  }
+}
+
+export function subscribeEvents(
+  onEvent: (eventType: string, data: Record<string, unknown>) => void,
+  onStatusChange?: (connected: boolean) => void
+): () => void {
+  const source = new EventSource('/api/events');
+
+  const events = [
+    'connected',
+    'order_created',
+    'order_updated',
+    'order_issued',
+    'products_updated',
+    'client_updated',
+    'settings_updated'
+  ];
+
+  const listeners = events.map((evName) => {
+    const handler = (ev: MessageEvent) => {
+      if (evName === 'connected') {
+        onStatusChange?.(true);
+      }
+      try {
+        const parsed = JSON.parse(ev.data || '{}');
+        onEvent(evName, parsed);
+      } catch {
+        onEvent(evName, {});
+      }
+    };
+    source.addEventListener(evName, handler);
+    return { evName, handler };
+  });
+
+  source.onopen = () => onStatusChange?.(true);
+  source.onerror = () => onStatusChange?.(false);
+
+  return () => {
+    for (const { evName, handler } of listeners) {
+      source.removeEventListener(evName, handler);
+    }
+    source.close();
+  };
+}

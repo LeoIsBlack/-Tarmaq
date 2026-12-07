@@ -1,0 +1,34 @@
+{
+  "name": "qazopt",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "QazOpt — оптовые заказы, накладные A4 с QR и учёт склада",
+  "scripts": {
+    "build:client": "vite build --config client/vite.config.ts",
+    "typecheck": "tsc -p client/tsconfig.json --noEmit",
+    "build": "npm.cmd run typecheck && npm.cmd run build:client",
+    "start": "node server/index.js"
+  },
+  "dependencies": {
+    "@types/qrcode": "^1.5.5",
+    "dexie": "^4.4.7",
+    "express": "^5.1.0",
+    "html5-qrcode": "^2.3.8",
+    "jsbarcode": "^3.11.6",
+    "lucide-react": "^0.511.0",
+    "qrcode": "^1.5.4",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.7",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@vitejs/plugin-react": "^4.4.1",
+    "tailwindcss": "^4.1.7",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}

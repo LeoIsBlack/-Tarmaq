@@ -1,0 +1,16 @@
+# Зависимости и сборка
+node_modules/
+client/dist/
+
+# База данных с клиентами, долгами и заказами — не публикуем
+data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+# Локальные настройки и секреты
+.env
+.env.*
+*.log
+.DS_Store
+Thumbs.db

@@ -1,0 +1,553 @@
+/*
+  VOICE  рабочий инструмент: спокойный, понятный покупателю и продавцу с первого взгляда
+  IDEA   приложение iPhone / Kaspi: серый фон, белые карточки-группы, одно синее действие
+  COLOUR фон #F2F2F7, текст #1D1D1F, второстепенный #6E6E73, акцент — синий из логотипа #2F6BEA,
+         зелёный/оранжевый/красный только для статусов
+  TYPE   SF Pro (на Apple-устройствах) → Inter; крупные жирные заголовки, подписи обычным регистром
+  LAYOUT светлое меню слева на компьютере, таб-бар снизу на телефоне; карточки со скруглением 18 px
+*/
+@import "tailwindcss";
+
+@theme {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter", "Segoe UI", Roboto, sans-serif;
+  --color-tarmaq-dark: #1D1D1F;
+  --color-tarmaq-accent: #2F6BEA;
+  --color-tarmaq-accent-hover: #1F57CC;
+  --color-tarmaq-bg: #F2F2F7;
+  --color-tarmaq-border: #E5E5EA;
+}
+
+:root {
+  --bg-main: #F2F2F7;
+  --surface: #FFFFFF;
+  --fill: #F2F2F7;
+  --fill-hover: #E8E8ED;
+  --separator: #E5E5EA;
+  --text-primary: #1D1D1F;
+  --text-secondary: #6E6E73;
+  --accent: #2F6BEA;
+  --accent-hover: #1F57CC;
+  --accent-soft: #EEF3FE;
+  --green: #248A3D;
+  --green-soft: #E9F7EE;
+  --orange: #B25000;
+  --orange-soft: #FFF4E5;
+  --red: #D70015;
+  --red-soft: #FDECEE;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--bg-main);
+    color: var(--text-primary);
+    -webkit-tap-highlight-color: transparent;
+    -webkit-font-smoothing: antialiased;
+    letter-spacing: -0.01em;
+  }
+  :focus-visible {
+    outline: 3px solid rgba(47, 107, 234, 0.35);
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Общие классы в слое components: классы Tailwind (pl-8, !h-11 …) должны их переопределять */
+@layer components {
+  /* Карточка-группа, как в «Настройках» iPhone */
+  .t-panel {
+    background-color: var(--surface);
+    border: 0;
+    border-radius: 18px;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  }
+
+  .t-toolbar {
+    background-color: var(--surface);
+    border-radius: 18px;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+    padding: 12px 14px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  /* Поля: серая заливка без рамки, при фокусе — белое с синей обводкой */
+  .t-input,
+  .t-select {
+    height: 40px;
+    border-radius: 12px;
+    border: 1px solid transparent;
+    background-color: var(--fill);
+    padding: 0 12px;
+    font-size: 15px;
+    color: var(--text-primary);
+    transition: background-color 0.15s, border-color 0.15s, box-shadow 0.15s;
+  }
+  .t-select {
+    font-weight: 500;
+  }
+  .t-input::placeholder {
+    color: #8E8E93;
+  }
+  .t-input:focus,
+  .t-select:focus {
+    outline: none;
+    background-color: var(--surface);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 4px rgba(47, 107, 234, 0.15);
+  }
+
+  .t-label {
+    display: block;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    margin-bottom: 6px;
+  }
+
+  /* Кнопки */
+  .t-btn-primary,
+  .t-btn-secondary,
+  .t-btn-dark,
+  .t-btn-success,
+  .t-btn-danger {
+    height: 40px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border-radius: 12px;
+    border: 0;
+    padding: 0 16px;
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.15s, transform 0.1s;
+  }
+  .t-btn-primary:active:not(:disabled),
+  .t-btn-secondary:active:not(:disabled),
+  .t-btn-dark:active:not(:disabled),
+  .t-btn-success:active:not(:disabled),
+  .t-btn-danger:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+  .t-btn-primary {
+    background-color: var(--accent);
+    color: #FFFFFF;
+  }
+  .t-btn-primary:hover:not(:disabled) {
+    background-color: var(--accent-hover);
+  }
+  .t-btn-secondary {
+    background-color: var(--fill);
+    color: var(--text-primary);
+  }
+  .t-btn-secondary:hover:not(:disabled) {
+    background-color: var(--fill-hover);
+  }
+  .t-btn-dark {
+    background-color: var(--text-primary);
+    color: #FFFFFF;
+  }
+  .t-btn-dark:hover:not(:disabled) {
+    background-color: #3A3A3C;
+  }
+  .t-btn-success {
+    background-color: var(--green);
+    color: #FFFFFF;
+  }
+  .t-btn-success:hover:not(:disabled) {
+    background-color: #1E7434;
+  }
+  .t-btn-danger {
+    background-color: var(--red-soft);
+    color: var(--red);
+  }
+  .t-btn-danger:hover:not(:disabled) {
+    background-color: #FAD9DD;
+  }
+  .t-btn-primary:disabled,
+  .t-btn-secondary:disabled,
+  .t-btn-dark:disabled,
+  .t-btn-success:disabled,
+  .t-btn-danger:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  .t-btn-sm {
+    height: 32px !important;
+    padding: 0 12px !important;
+    font-size: 13px !important;
+    border-radius: 10px !important;
+  }
+
+  /* Переключатель как в iOS: белая «таблетка» на сером */
+  .t-tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    border-radius: 11px;
+    background-color: #E9E9EE;
+    padding: 2px;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .t-tab {
+    height: 32px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: 9px;
+    padding: 0 12px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-primary);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.15s;
+  }
+  .t-tab:hover {
+    background-color: rgba(255, 255, 255, 0.5);
+  }
+  .t-tab-active,
+  .t-tab-active:hover {
+    background-color: #FFFFFF;
+    color: var(--text-primary) !important;
+    font-weight: 600;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  }
+
+  /* Таблицы-списки: тонкие разделители, подписи обычным регистром */
+  .t-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+  }
+  .t-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    height: 36px;
+    padding: 0 12px;
+    background-color: rgba(255, 255, 255, 0.92);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--separator);
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 500;
+    text-transform: none;
+    letter-spacing: 0;
+    white-space: nowrap;
+  }
+  .t-table tbody tr {
+    height: 48px;
+    border-bottom: 1px solid var(--separator);
+    background-color: var(--surface);
+  }
+  .t-table tbody tr:last-child {
+    border-bottom: none;
+  }
+  .t-table tbody tr:hover {
+    background-color: #FAFAFC;
+  }
+  .t-table tbody tr.t-row-active {
+    background-color: var(--accent-soft);
+  }
+  .t-table tbody td {
+    padding: 6px 12px;
+    vertical-align: middle;
+  }
+
+  /* Статусы — мягкие пилюли */
+  .t-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border-radius: 999px;
+    border: 0;
+    padding: 3px 9px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.25;
+    white-space: nowrap;
+  }
+  .badge-success {
+    color: var(--green);
+    background-color: var(--green-soft);
+  }
+  .badge-warning {
+    color: var(--orange);
+    background-color: var(--orange-soft);
+  }
+  .badge-danger {
+    color: var(--red);
+    background-color: var(--red-soft);
+  }
+  .badge-info {
+    color: var(--accent);
+    background-color: var(--accent-soft);
+  }
+  .badge-neutral {
+    color: var(--text-primary);
+    background-color: var(--fill);
+  }
+
+  .kbd-chip,
+  .kbd-chip-light {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1px 5px;
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.3;
+    border-radius: 5px;
+  }
+  .kbd-chip {
+    background-color: rgba(255, 255, 255, 0.22);
+    color: inherit;
+  }
+  .kbd-chip-light {
+    background-color: var(--fill);
+    color: var(--text-secondary);
+  }
+
+  /* Полупрозрачные панели (шапка, таб-бар) */
+  .glass {
+    background-color: rgba(255, 255, 255, 0.82);
+    backdrop-filter: saturate(180%) blur(20px);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+  }
+
+  /* Шаги продажи: 1 → 2 → 3 */
+  .step-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 999px;
+    background-color: var(--accent);
+    color: #FFFFFF;
+    font-size: 13px;
+    font-weight: 700;
+    flex: none;
+  }
+  .section-title {
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--text-primary);
+  }
+
+  /* ================= TOUCH DEVICES (ТСД, телефоны) =================
+     Пальцу нужно ≥ 44 px; шрифт полей ≥ 16 px, иначе iPhone увеличивает страницу при вводе. */
+  @media (pointer: coarse) {
+    .t-input,
+    .t-select {
+      height: 48px;
+      font-size: 16px;
+    }
+    .t-btn-primary,
+    .t-btn-secondary,
+    .t-btn-dark,
+    .t-btn-success,
+    .t-btn-danger {
+      height: 48px;
+      font-size: 16px;
+      padding: 0 18px;
+    }
+    .t-btn-sm {
+      height: 40px !important;
+      padding: 0 14px !important;
+      font-size: 14px !important;
+    }
+    .t-tab {
+      height: 40px;
+      font-size: 14px;
+    }
+    .t-table {
+      font-size: 15px;
+    }
+    .t-table tbody tr {
+      height: 56px;
+    }
+    .t-label {
+      font-size: 14px;
+    }
+    /* Подсказки клавиш (F2, F9, Enter) бессмысленны на сенсорном экране */
+    .kbd-chip,
+    .kbd-chip-light {
+      display: none;
+    }
+  }
+
+  /* Узкий экран: меньше боковых отступов в таблицах, чтобы колонки помещались в 360 px */
+  @media (max-width: 640px) {
+    .t-table thead th,
+    .t-table tbody td {
+      padding-left: 6px;
+      padding-right: 6px;
+    }
+
+    /* Списки кассы и склада на телефоне — карточками, как история платежей в Kaspi */
+    .t-table-stack thead {
+      display: none;
+    }
+    .t-table-stack tbody tr {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 4px 12px;
+      height: auto;
+      padding: 14px 16px;
+    }
+    .t-table-stack tbody td {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      grid-column: 1 / -1;
+      padding: 0;
+      min-width: 0;
+      text-align: left !important;
+    }
+    .t-table-stack tbody td::before {
+      content: attr(data-l);
+      color: var(--text-secondary);
+      font-size: 13px;
+      font-weight: 400;
+      flex: none;
+    }
+    .t-table-stack tbody td[data-l=""]::before {
+      display: none;
+    }
+    /* первые две ячейки (номер и клиент) — заголовок карточки, без подписи */
+    .t-table-stack tbody td:nth-child(1),
+    .t-table-stack:not(.stack-one) tbody td:nth-child(2) {
+      font-size: 16px;
+      font-weight: 600;
+    }
+    .t-table-stack tbody td:nth-child(1)::before,
+    .t-table-stack:not(.stack-one) tbody td:nth-child(2)::before {
+      display: none;
+    }
+    .t-table-stack tbody td:last-child {
+      justify-content: flex-end;
+      margin-top: 6px;
+    }
+    .t-table-stack tbody td:last-child::before {
+      display: none;
+    }
+    .t-table-stack tbody td:empty {
+      display: none;
+    }
+  }
+
+  /* iPhone: шапка и нижнее меню не должны уходить под вырез и полоску «домой» */
+  .safe-top {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+  .safe-bottom {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  /* Ошибка скана: поле вспыхивает красным, чтобы продавец заметил, не глядя на уведомления */
+  @keyframes scan-error {
+    0%, 60% { background-color: #FDECEE; border-color: #D70015; }
+    100% { background-color: #F2F2F7; }
+  }
+  .scan-error {
+    animation: scan-error 0.9s ease-out;
+  }
+  @keyframes line-added {
+    0% { background-color: #EEF3FE; }
+    100% { background-color: #FFFFFF; }
+  }
+  .line-added,
+  .t-table tbody tr.line-added {
+    animation: line-added 1.2s ease-out;
+  }
+  @keyframes sheet-up {
+    from { transform: translateY(24px); opacity: 0; }
+    to { transform: none; opacity: 1; }
+  }
+  .sheet-in {
+    animation: sheet-up 0.22s ease-out;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .scan-error,
+    .sheet-in,
+    .line-added,
+  .t-table tbody tr.line-added {
+      animation: none;
+    }
+  }
+}
+
+/* Print modes: strictly isolate invoice A4 or thermal labels */
+#print-invoice-root,
+#print-labels-root {
+  display: none;
+}
+
+@media print {
+  body.print-mode-invoice #app-shell,
+  body.print-mode-labels #app-shell,
+  body.print-mode-invoice #print-labels-root,
+  body.print-mode-labels #print-invoice-root {
+    display: none !important;
+  }
+
+  body.print-mode-invoice #print-invoice-root {
+    display: block !important;
+    width: 100%;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  body.print-mode-labels #print-labels-root {
+    display: block !important;
+    width: 100%;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  body.print-mode-invoice {
+    margin: 0;
+    padding: 0;
+    background: #ffffff !important;
+  }
+
+  body.print-mode-labels {
+    margin: 0;
+    padding: 0;
+    background: #ffffff !important;
+  }
+
+  .thermal-label {
+    page-break-after: always;
+    break-after: page;
+  }
+
+  .thermal-label:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+}
+
+@page {
+  size: A4 portrait;
+  margin: 12mm;
+}
