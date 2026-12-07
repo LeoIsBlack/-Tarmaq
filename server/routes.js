@@ -560,6 +560,13 @@ export function createApiRouter(port) {
     const priceTier = client?.price_tier || (body.price_tier === 'bulk' ? 'bulk' : 'wholesale');
     const sellerName = cleanStr(body.seller_name, 'Продавец');
     const comment = cleanStr(body.comment, '');
+    const payment = body.payment && typeof body.payment === 'object' ? body.payment : null;
+    if (payment && payment.payment_status !== 'paid' && !client) {
+      return res.status(400).json({
+        error: 'DEBT_NEEDS_CLIENT',
+        message: 'В долг можно оформить только на клиента из базы'
+      });
+    }
 
     const details = runInTransaction(() => {
       const nextNumRow = db.prepare("SELECT value FROM settings WHERE key = 'next_order_num'").get();
@@ -666,6 +673,11 @@ export function createApiRouter(port) {
         );
       }
 
+      if (payment) {
+        const paid = applyPayment(orderId, payment);
+        if (paid.errorStatus) throw new Error(paid.message);
+        return paid;
+      }
       return getOrderWithDetails(orderId);
     });
 
@@ -675,83 +687,89 @@ export function createApiRouter(port) {
       clientName: details.order.client_name,
       totalAmount: details.order.total_amount
     });
+    if (payment) broadcast('client_updated', { clientId: details.order.client_id });
     res.status(201).json(details);
   });
 
-  router.post('/orders/:id/payment', (req, res) => {
-    const orderId = Number(req.params.id);
-    const body = req.body || {};
+  // Shared payment logic. Must be called inside a transaction.
+  function applyPayment(orderId, body) {
     const paymentStatus = ['paid', 'debt', 'partial'].includes(body.payment_status)
       ? body.payment_status
       : 'paid';
     const paymentMethod = cleanStr(body.payment_method, paymentStatus === 'debt' ? 'debt' : 'cash');
 
-    const result = runInTransaction(() => {
-      const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId);
-      if (!order) return { errorStatus: 404, error: 'NOT_FOUND', message: 'Заказ не найден' };
-      if (order.status === 'cancelled') {
-        return { errorStatus: 400, error: 'CANCELLED', message: 'Отменённый заказ нельзя оплатить' };
+    const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId);
+    if (!order) return { errorStatus: 404, error: 'NOT_FOUND', message: 'Заказ не найден' };
+    if (order.status === 'cancelled') {
+      return { errorStatus: 400, error: 'CANCELLED', message: 'Отменённый заказ нельзя оплатить' };
+    }
+    if (paymentStatus !== 'paid' && !order.client_id) {
+      return {
+        errorStatus: 400,
+        error: 'DEBT_NEEDS_CLIENT',
+        message: 'В долг можно оформить только на клиента из базы'
+      };
+    }
+
+    let paidAmount = 0;
+    let debtAmount = 0;
+
+    if (paymentStatus === 'paid') {
+      paidAmount = order.total_amount;
+    } else if (paymentStatus === 'debt') {
+      debtAmount = order.total_amount;
+    } else {
+      const rawPaid = Math.max(0, Math.min(order.total_amount, toNum(body.paid_amount, 0)));
+      paidAmount = Math.round(rawPaid * 100) / 100;
+      debtAmount = Math.round((order.total_amount - paidAmount) * 100) / 100;
+    }
+
+    const finalPaymentStatus = debtAmount <= 0 ? 'paid' : paidAmount <= 0 ? 'debt' : 'partial';
+    const debtDelta = Math.round((debtAmount - order.debt_amount) * 100) / 100;
+
+    if (debtDelta !== 0 && order.client_id) {
+      const client = db.prepare('SELECT * FROM clients WHERE id = ?').get(order.client_id);
+      if (client) {
+        const nextDebt = Math.max(0, Math.round((client.debt + debtDelta) * 100) / 100);
+        db.prepare('UPDATE clients SET debt = ? WHERE id = ?').run(nextDebt, client.id);
+        db.prepare(`
+          INSERT INTO debt_transactions (client_id, order_id, type, amount, payment_method, note, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          client.id,
+          order.id,
+          debtDelta > 0 ? 'order_debt' : 'adjustment',
+          Math.abs(debtDelta),
+          paymentMethod,
+          debtDelta > 0
+            ? `Заказ ${order.order_number}: оформлено в долг`
+            : `Корректировка долга по заказу ${order.order_number}`,
+          new Date().toISOString()
+        );
       }
+    }
 
-      let paidAmount = 0;
-      let debtAmount = 0;
+    const nextStatus = order.status === 'new' ? 'ready' : order.status;
+    db.prepare(`
+      UPDATE orders
+      SET status = ?, payment_status = ?, payment_method = ?, paid_amount = ?, debt_amount = ?, processed_at = COALESCE(processed_at, ?)
+      WHERE id = ?
+    `).run(
+      nextStatus,
+      finalPaymentStatus,
+      paymentMethod,
+      paidAmount,
+      debtAmount,
+      new Date().toISOString(),
+      orderId
+    );
 
-      if (paymentStatus === 'paid') {
-        paidAmount = order.total_amount;
-        debtAmount = 0;
-      } else if (paymentStatus === 'debt') {
-        paidAmount = 0;
-        debtAmount = order.total_amount;
-      } else {
-        const rawPaid = Math.max(0, Math.min(order.total_amount, toNum(body.paid_amount, 0)));
-        paidAmount = Math.round(rawPaid * 100) / 100;
-        debtAmount = Math.round((order.total_amount - paidAmount) * 100) / 100;
-      }
+    return getOrderWithDetails(orderId);
+  }
 
-      const finalPaymentStatus =
-        debtAmount <= 0 ? 'paid' : paidAmount <= 0 ? 'debt' : 'partial';
-
-      const debtDelta = Math.round((debtAmount - order.debt_amount) * 100) / 100;
-
-      if (debtDelta !== 0 && order.client_id) {
-        const client = db.prepare('SELECT * FROM clients WHERE id = ?').get(order.client_id);
-        if (client) {
-          const nextDebt = Math.max(0, Math.round((client.debt + debtDelta) * 100) / 100);
-          db.prepare('UPDATE clients SET debt = ? WHERE id = ?').run(nextDebt, client.id);
-          db.prepare(`
-            INSERT INTO debt_transactions (client_id, order_id, type, amount, payment_method, note, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-          `).run(
-            client.id,
-            order.id,
-            debtDelta > 0 ? 'order_debt' : 'adjustment',
-            Math.abs(debtDelta),
-            paymentMethod,
-            debtDelta > 0
-              ? `Заказ ${order.order_number}: оформлено в долг`
-              : `Корректировка долга по заказу ${order.order_number}`,
-            new Date().toISOString()
-          );
-        }
-      }
-
-      const nextStatus = order.status === 'new' ? 'ready' : order.status;
-      db.prepare(`
-        UPDATE orders
-        SET status = ?, payment_status = ?, payment_method = ?, paid_amount = ?, debt_amount = ?, processed_at = COALESCE(processed_at, ?)
-        WHERE id = ?
-      `).run(
-        nextStatus,
-        finalPaymentStatus,
-        paymentMethod,
-        paidAmount,
-        debtAmount,
-        new Date().toISOString(),
-        orderId
-      );
-
-      return getOrderWithDetails(orderId);
-    });
+  router.post('/orders/:id/payment', (req, res) => {
+    const orderId = Number(req.params.id);
+    const result = runInTransaction(() => applyPayment(orderId, req.body || {}));
 
     if (result.errorStatus) {
       return res.status(result.errorStatus).json({ error: result.error, message: result.message });
@@ -762,6 +780,7 @@ export function createApiRouter(port) {
     res.json(result);
   });
 
+  // Manual pick: lowering (undo) is always allowed; raising only for items without a barcode.
   router.post('/orders/:id/pick', (req, res) => {
     const orderId = Number(req.params.id);
     const body = req.body || {};
@@ -770,29 +789,98 @@ export function createApiRouter(port) {
     if (!order) {
       return res.status(404).json({ error: 'NOT_FOUND', message: 'Заказ не найден' });
     }
-
-    if (body.mark_all) {
-      db.prepare('UPDATE order_items SET picked_qty = qty WHERE order_id = ?').run(orderId);
-    } else if (body.item_id) {
-      const itemId = Number(body.item_id);
-      const item = db
-        .prepare('SELECT * FROM order_items WHERE id = ? AND order_id = ?')
-        .get(itemId, orderId);
-      if (!item) {
-        return res.status(404).json({ error: 'ITEM_NOT_FOUND', message: 'Позиция не найдена' });
-      }
-      const nextPicked =
-        body.picked_qty !== undefined
-          ? Math.max(0, Math.min(item.qty, toInt(body.picked_qty, 0)))
-          : item.picked_qty >= item.qty
-          ? 0
-          : item.qty;
-      db.prepare('UPDATE order_items SET picked_qty = ? WHERE id = ?').run(nextPicked, itemId);
+    if (order.status === 'issued' || order.status === 'cancelled') {
+      return res.status(400).json({ error: 'LOCKED', message: 'Заказ уже закрыт' });
     }
+
+    const itemId = Number(body.item_id);
+    const item = db.prepare('SELECT * FROM order_items WHERE id = ? AND order_id = ?').get(itemId, orderId);
+    if (!item) {
+      return res.status(404).json({ error: 'ITEM_NOT_FOUND', message: 'Позиция не найдена' });
+    }
+    const nextPicked = Math.max(0, Math.min(item.qty, toInt(body.picked_qty, 0)));
+    if (nextPicked > item.picked_qty && item.barcode) {
+      return res.status(400).json({
+        error: 'SCAN_REQUIRED',
+        message: 'У товара есть штрихкод — отсканируйте его'
+      });
+    }
+    db.prepare('UPDATE order_items SET picked_qty = ? WHERE id = ?').run(nextPicked, itemId);
 
     const details = getOrderWithDetails(orderId);
     broadcast('order_updated', { orderId });
     res.json(details);
+  });
+
+  // Per-unit scan check at the warehouse. A box barcode counts as pack_size units.
+  router.post('/orders/:id/scan', (req, res) => {
+    const orderId = Number(req.params.id);
+    const code = cleanStr(req.body?.code);
+    if (!code) {
+      return res.status(400).json({ error: 'MISSING_CODE', message: 'Пустой код' });
+    }
+
+    const result = runInTransaction(() => {
+      const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId);
+      if (!order) return { errorStatus: 404, error: 'NOT_FOUND', message: 'Заказ не найден' };
+      if (order.status === 'issued') {
+        return { errorStatus: 409, error: 'ALREADY_ISSUED', message: `Заказ ${order.order_number} уже выдан` };
+      }
+      if (order.status === 'cancelled') {
+        return { errorStatus: 400, error: 'CANCELLED', message: 'Заказ отменён' };
+      }
+
+      const items = db.prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY id').all(orderId);
+      let units = 1;
+      let matches = items.filter((it) => it.barcode && it.barcode === code);
+      if (matches.length === 0) {
+        const product = db
+          .prepare('SELECT id, name, pack_size FROM products WHERE barcode = ? OR box_barcode = ? OR sku = ?')
+          .get(code, code, code);
+        if (product) {
+          matches = items.filter((it) => it.product_id === product.id);
+          const byBox = db.prepare('SELECT 1 FROM products WHERE id = ? AND box_barcode = ?').get(product.id, code);
+          if (byBox) units = Math.max(1, product.pack_size || 1);
+          if (matches.length === 0) {
+            return {
+              errorStatus: 422,
+              error: 'NOT_IN_ORDER',
+              message: `«${product.name}» нет в этой накладной`
+            };
+          }
+        }
+      }
+      if (matches.length === 0) {
+        return { errorStatus: 422, error: 'UNKNOWN_CODE', message: `Код ${code} не найден в накладной` };
+      }
+
+      const target = matches.find((it) => it.picked_qty < it.qty);
+      if (!target) {
+        const it = matches[0];
+        return {
+          errorStatus: 422,
+          error: 'OVER_PICK',
+          message: `Лишний товар: «${it.product_name}» уже собран ${it.qty} из ${it.qty}`
+        };
+      }
+      if (target.picked_qty + units > target.qty) {
+        return {
+          errorStatus: 422,
+          error: 'OVER_PICK',
+          message: `Коробка — ${units} шт, а осталось ${target.qty - target.picked_qty}. Пикайте поштучно`
+        };
+      }
+
+      db.prepare('UPDATE order_items SET picked_qty = picked_qty + ? WHERE id = ?').run(units, target.id);
+      const details = getOrderWithDetails(orderId);
+      return { ...details, scanned_item_id: target.id, scanned_units: units };
+    });
+
+    if (result.errorStatus) {
+      return res.status(result.errorStatus).json({ error: result.error, message: result.message });
+    }
+    broadcast('order_updated', { orderId });
+    res.json(result);
   });
 
   router.post('/orders/:id/issue', (req, res) => {
@@ -819,8 +907,24 @@ export function createApiRouter(port) {
           message: `Заказ ${order.order_number} отменён и не может быть выдан`
         };
       }
+      if (order.payment_status === 'unpaid') {
+        return {
+          errorStatus: 400,
+          error: 'NOT_PAID',
+          message: `Заказ ${order.order_number} не оплачен. Отправьте клиента к продавцу`
+        };
+      }
 
       const items = db.prepare('SELECT * FROM order_items WHERE order_id = ?').all(orderId);
+      const missing = items.filter((it) => it.picked_qty < it.qty);
+      if (missing.length > 0) {
+        const left = missing.reduce((sum, it) => sum + (it.qty - it.picked_qty), 0);
+        return {
+          errorStatus: 400,
+          error: 'NOT_PICKED',
+          message: `Не всё проверено: осталось ${left} шт. в ${missing.length} поз.`
+        };
+      }
       const deductStmt = db.prepare('UPDATE products SET stock = stock - ? WHERE id = ?');
       for (const item of items) {
         if (item.product_id) {
@@ -828,7 +932,6 @@ export function createApiRouter(port) {
         }
       }
 
-      db.prepare('UPDATE order_items SET picked_qty = qty WHERE order_id = ?').run(orderId);
       const issuedAt = new Date().toISOString();
       db.prepare(`
         UPDATE orders

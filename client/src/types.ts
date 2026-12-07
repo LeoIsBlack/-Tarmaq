@@ -127,6 +127,11 @@ export interface OfflineOrderPayload {
   seller_name: string;
   comment: string;
   created_at: string;
+  payment?: {
+    payment_status: 'paid' | 'debt' | 'partial';
+    payment_method: string;
+    paid_amount?: number;
+  };
   items: {
     product_id: number;
     product_name: string;

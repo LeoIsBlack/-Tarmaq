@@ -20,7 +20,7 @@ import type {
   Product,
   Settings
 } from '../types';
-import { ApiError, apiFetch, formatTenge, getEffectivePrice } from '../lib/api';
+import { ApiError, apiFetch, formatTenge, getEffectivePrice, paymentStatusMeta } from '../lib/api';
 import { enqueueOfflineOrderIdb, lookupProductFast, searchProductsFast } from '../lib/db';
 import { useBarcodeWedge } from '../hooks/useBarcodeWedge';
 import { useHotkeys } from '../hooks/useHotkeys';
@@ -35,7 +35,7 @@ interface CartLine {
   priceSource: 'custom' | 'bulk' | 'wholesale';
 }
 
-type FastPayMode = 'cashier' | 'cash' | 'kaspi' | 'card' | 'debt' | 'partial';
+type FastPayMode = 'cash' | 'kaspi' | 'card' | 'debt' | 'partial';
 
 let beepCtx: AudioContext | null = null;
 /** Низкий гудок и вибрация при ошибке скана: ТСД сам пищит при чтении, но не знает, что товара нет в каталоге. */
@@ -103,7 +103,7 @@ export function SellerView({
   // Invoice draft
   const [cart, setCart] = useState<Record<number, number>>({});
   const [comment, setComment] = useState('');
-  const [fastPayMode, setFastPayMode] = useState<FastPayMode>('cashier');
+  const [fastPayMode, setFastPayMode] = useState<FastPayMode>('cash');
   const [partialPaid, setPartialPaid] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -312,7 +312,7 @@ export function SellerView({
   const startNewInvoice = useCallback(() => {
     setCart({});
     setComment('');
-    setFastPayMode('cashier');
+    setFastPayMode('cash');
     setScanQuery('');
     setLastOrderData(null);
     setSelectedClientId(0);
@@ -327,6 +327,12 @@ export function SellerView({
         onNotify('error', 'В долг можно только на клиента', 'Выберите клиента или добавьте нового');
         return;
       }
+      const partialSum = Number(partialPaid) || 0;
+      if (fastPayMode === 'partial' && (partialSum <= 0 || partialSum >= totalAmount)) {
+        onNotify('error', 'Проверьте сумму', 'При частичной оплате сумма должна быть больше 0 и меньше итога');
+        partialInputRef.current?.focus();
+        return;
+      }
       setSubmitting(true);
 
       const payload: OfflineOrderPayload = {
@@ -337,6 +343,13 @@ export function SellerView({
         seller_name: sellerName.trim() || 'Менеджер',
         comment: comment.trim(),
         created_at: new Date().toISOString(),
+        payment: {
+          payment_status:
+            fastPayMode === 'debt' ? 'debt' : fastPayMode === 'partial' ? 'partial' : 'paid',
+          payment_method:
+            fastPayMode === 'partial' ? 'mixed' : fastPayMode === 'debt' ? 'debt' : fastPayMode,
+          paid_amount: fastPayMode === 'partial' ? partialSum : undefined
+        },
         items: cartLines.map((line) => ({
           product_id: line.product.id,
           product_name: line.product.name,
@@ -372,57 +385,27 @@ export function SellerView({
         onOfflineQueued();
         setCart({});
         setComment('');
+        setFastPayMode('cash');
+        setPartialPaid('');
         setSelectedClientId(0);
         onNotify(
           'warning',
           'Нет связи: накладная сохранена на устройстве',
-          'Отправится сама, когда появится сеть. Оплату примите в кассе.'
+          'Оплата записана. Отправится сама, когда появится сеть — тогда и распечатайте.'
         );
         setSubmitting(false);
         return;
       }
 
-      try {
-        if (fastPayMode !== 'cashier') {
-          const paymentStatus =
-            fastPayMode === 'debt'
-              ? 'debt'
-              : fastPayMode === 'partial'
-              ? 'partial'
-              : 'paid';
-          const paymentMethod =
-            fastPayMode === 'partial'
-              ? 'mixed'
-              : fastPayMode === 'debt'
-              ? 'debt'
-              : fastPayMode;
-
-          created = await apiFetch<Created>(`/api/orders/${created.order.id}/payment`, {
-            method: 'POST',
-            body: JSON.stringify({
-              payment_status: paymentStatus,
-              payment_method: paymentMethod,
-              paid_amount: fastPayMode === 'partial' ? Number(partialPaid) || 0 : undefined
-            })
-          });
-        }
-        onNotify(
-          'success',
-          `Накладная ${created.order.order_number} проведена`,
-          `${created.order.client_name} • ${formatTenge(created.order.total_amount)}`
-        );
-      } catch (err) {
-        // Накладная уже создана: повторно НЕ отправляем, оплату доводят в кассе
-        onNotify(
-          'warning',
-          `Накладная ${created.order.order_number} создана, оплата не прошла`,
-          err instanceof Error ? `${err.message}. Примите оплату в кассе.` : 'Примите оплату в кассе.'
-        );
-      }
+      onNotify(
+        'success',
+        `Накладная ${created.order.order_number} оформлена`,
+        `${created.order.client_name} • ${formatTenge(created.order.total_amount)}`
+      );
 
       setCart({});
       setComment('');
-      setFastPayMode('cashier');
+      setFastPayMode('cash');
       setPartialPaid('');
       setSelectedClientId(0);
       setLastOrderData(created);
@@ -443,6 +426,7 @@ export function SellerView({
       online,
       fastPayMode,
       partialPaid,
+      totalAmount,
       onOrdersChanged,
       onOfflineQueued,
       onNotify
@@ -508,7 +492,6 @@ export function SellerView({
   const showCatalogOnMobile = scanQuery.trim() !== '' || category !== 'Все';
 
   const payModes: { id: FastPayMode; label: string }[] = [
-    { id: 'cashier', label: 'В кассу' },
     { id: 'cash', label: 'Наличные' },
     { id: 'kaspi', label: 'Kaspi' },
     { id: 'card', label: 'Карта' },
@@ -516,20 +499,16 @@ export function SellerView({
     { id: 'partial', label: 'Частично' }
   ];
   const payHint =
-    fastPayMode === 'cashier'
-      ? 'Покупатель оплатит на кассе. Накладная сразу появится у кассира.'
-      : fastPayMode === 'debt'
+    fastPayMode === 'debt'
       ? `Вся сумма добавится к долгу покупателя${selectedClient ? ` (сейчас ${formatTenge(selectedClient.debt)})` : ''}.`
       : fastPayMode === 'partial'
       ? 'Часть оплачена сейчас, остаток уйдёт в долг покупателя.'
-      : 'Оплата принята сейчас. Заказ сразу уйдёт на склад к выдаче.';
+      : 'Деньги получены. Клиент идёт на склад с накладной — там проверят и выдадут.';
   const mainActionLabel = !online
     ? 'Сохранить на устройстве'
-    : fastPayMode === 'cashier'
-    ? 'Отправить в кассу'
     : fastPayMode === 'debt'
-    ? 'Оформить в долг'
-    : 'Принять оплату';
+    ? 'Оформить в долг и печатать'
+    : 'Принять оплату и печатать';
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
@@ -546,7 +525,7 @@ export function SellerView({
                 Накладная {lastOrderData.order.order_number} оформлена
               </div>
               <div className="text-[14px] text-[#6E6E73] truncate">
-                {lastOrderData.order.client_name} ·{' '}
+                {paymentStatusMeta(lastOrderData.order.payment_status).label} · {lastOrderData.order.client_name} ·{' '}
                 <span className="font-semibold text-[#1D1D1F] tabular-nums">
                   {formatTenge(lastOrderData.order.total_amount)}
                 </span>
@@ -816,7 +795,7 @@ export function SellerView({
               </li>
               <li className="flex gap-3">
                 <span className="step-num !bg-[#D1D1D6] !text-[#1D1D1F]">3</span>
-                Выберите оплату и отправьте накладную
+                Примите оплату и распечатайте — клиент идёт с накладной на склад
               </li>
             </ol>
           ) : (
@@ -889,7 +868,7 @@ export function SellerView({
             <span className="step-num">3</span>
             Оплата
           </h2>
-          <div className="grid grid-cols-3 gap-0.5 rounded-[12px] bg-[#E9E9EE] p-0.5" role="radiogroup" aria-label="Способ оплаты">
+          <div className="grid grid-cols-3 sm:grid-cols-5 gap-0.5 rounded-[12px] bg-[#E9E9EE] p-0.5" role="radiogroup" aria-label="Способ оплаты">
             {payModes.map((m) => {
               const needsClient = (m.id === 'debt' || m.id === 'partial') && !selectedClient;
               return (
@@ -961,21 +940,20 @@ export function SellerView({
             <button
               type="button"
               disabled={cartLines.length === 0 || submitting}
-              onClick={() => submitOrder(false)}
+              onClick={() => submitOrder(online)}
               className="t-btn-primary w-full !h-[52px] !text-[17px] !rounded-[14px]"
             >
-              {!online && <WifiOff className="h-5 w-5" />}
+              {!online ? <WifiOff className="h-5 w-5" /> : !submitting && <Printer className="h-5 w-5" />}
               {submitting ? 'Отправляем…' : mainActionLabel}
             </button>
             <button
               type="button"
               disabled={cartLines.length === 0 || submitting}
-              onClick={() => submitOrder(true)}
-              className="hidden sm:flex w-full items-center justify-center gap-2 h-9 text-[15px] font-medium text-[#2F6BEA] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+              onClick={() => submitOrder(false)}
+              className={`${online ? 'hidden sm:flex' : 'hidden'} w-full items-center justify-center gap-2 h-9 text-[15px] font-medium text-[#2F6BEA] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed`}
             >
-              <Printer className="h-4 w-4" />
-              {mainActionLabel} и напечатать A4
-              <span className="kbd-chip-light">F9</span>
+              Оформить без печати
+              <span className="kbd-chip-light">F9 — с печатью</span>
             </button>
           </div>
         </div>

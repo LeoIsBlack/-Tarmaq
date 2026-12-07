@@ -2,6 +2,9 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import './index.css';
+import { installNumericInputBehavior } from './lib/numericInputs';
+
+installNumericInputBehavior();
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
