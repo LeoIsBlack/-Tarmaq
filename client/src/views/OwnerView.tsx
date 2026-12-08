@@ -119,7 +119,7 @@ export function OwnerView({ products, orders, settings, networkUrls, onRefreshAl
 
       {tab === 'reports' && report && (
         <div className="space-y-3">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="kpi-strip grid-cols-2 lg:grid-cols-4">
             <KpiCard label="Оборот" value={formatTenge(report.totalRevenue)} hint={`Накладных: ${report.ordersCount}`} />
             <KpiCard label="Получено деньгами" value={formatTenge(report.totalPaid)} hint="Наличные, Kaspi, карта" />
             <KpiCard label="Отпущено в долг" value={formatTenge(report.totalOrderDebt)} hint="За выбранный период" />
@@ -135,10 +135,6 @@ export function OwnerView({ products, orders, settings, networkUrls, onRefreshAl
             <section className="t-panel overflow-hidden">
               <div className="px-4 sm:px-5 pt-4 pb-3">
                 <h2 className="section-title">Как платили</h2>
-                <div className="text-[13px] text-muted tabular-nums">
-                  Ждут оплаты: {report.statusCounts.new} · к выдаче: {report.statusCounts.ready} · выдано:{' '}
-                  {report.statusCounts.issued}
-                </div>
               </div>
               <table className="t-table">
                 <tbody>
@@ -151,13 +147,15 @@ export function OwnerView({ products, orders, settings, networkUrls, onRefreshAl
                     { label: 'Не оплачено', val: report.paymentBreakdown.unpaid }
                   ].map((row) => (
                     <tr key={row.label}>
-                      <td className="text-ink">{row.label}</td>
+                      <td className="text-ink whitespace-nowrap">{row.label}</td>
                       <td
                         className={`text-right tabular-nums whitespace-nowrap ${
-                          row.val > 0 ? 'font-semibold text-ink' : 'text-faint'
+                          row.val > 0 ? 'font-semibold text-ink' : 'text-muted'
                         }`}
                       >
-                        {formatTenge(row.val)}
+                        <span className="inline-block max-w-[200px] truncate align-bottom" title={formatTenge(row.val)}>
+                          {formatTenge(row.val)}
+                        </span>
                       </td>
                     </tr>
                   ))}
@@ -177,17 +175,19 @@ export function OwnerView({ products, orders, settings, networkUrls, onRefreshAl
                   <tbody>
                     {report.topProducts.map((tp, i) => (
                       <tr key={tp.product_name}>
-                        <td className="w-full max-w-0">
-                          <div className="truncate text-ink">
-                            <span className="text-faint tabular-nums mr-2">{i + 1}</span>
+                        <td className="w-full max-w-0 min-w-[140px]">
+                          <div className="truncate text-ink" title={tp.product_name}>
+                            <span className="text-muted tabular-nums mr-2">{i + 1}</span>
                             {tp.product_name}
                           </div>
                         </td>
                         <td className="text-right tabular-nums text-[13px] text-muted whitespace-nowrap">
-                          {tp.total_qty} шт
+                          {Number(tp.total_qty).toLocaleString('ru-RU')} шт
                         </td>
                         <td className="text-right tabular-nums font-semibold text-ink whitespace-nowrap">
-                          {formatTenge(tp.total_sales)}
+                          <span className="inline-block max-w-[160px] truncate align-bottom" title={formatTenge(tp.total_sales)}>
+                            {formatTenge(tp.total_sales)}
+                          </span>
                         </td>
                       </tr>
                     ))}
@@ -201,7 +201,7 @@ export function OwnerView({ products, orders, settings, networkUrls, onRefreshAl
             <section className="t-panel overflow-hidden">
               <div className="px-4 sm:px-5 pt-4 pb-3">
                 <h2 className="section-title">Заканчиваются</h2>
-                <div className="text-[13px] text-muted">Осталось 10 и меньше — пора заказать</div>
+                <div className="text-[13px] text-muted">Осталось 10 шт и меньше</div>
               </div>
               <table className="t-table">
                 <tbody>

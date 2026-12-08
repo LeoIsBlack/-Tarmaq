@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { Barcode, Download, FileSpreadsheet, Package, Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
+import { ExcelIcon } from '../components/ExcelIcon';
+import { MAX_PACK, MAX_PRICE, MAX_STOCK, barcodeError, cleanBarcodeInput, normalizeBarcode } from '../lib/limits';
 import type { Product } from '../types';
 import { apiFetch, formatTenge, hasPhysicalKeyboard } from '../lib/api';
 import { searchProductsFast } from '../lib/db';
@@ -8,6 +10,8 @@ import { KpiCard, TarmaqModal } from '../components/ui';
 import { Select } from '../components/Select';
 import { MenuButton } from '../components/Menu';
 import { confirmDialog } from '../components/ConfirmDialog';
+import { ScanButton } from '../components/ScanButton';
+import { useBarcodeWedge } from '../hooks/useBarcodeWedge';
 
 interface ProductsViewProps {
   products: Product[];
@@ -66,6 +70,8 @@ function emptyDraft(category: string): ProductDraft {
   };
 }
 
+const NEW_CATEGORY = '__new__';
+
 export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewProps) {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('Все');
@@ -76,6 +82,8 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
 
   const [draft, setDraft] = useState<ProductDraft | null>(null);
   const [savingProduct, setSavingProduct] = useState(false);
+  const [newCategory, setNewCategory] = useState(false);
+  useEffect(() => setNewCategory(false), [draft?.id, draft === null]);
 
   const searchRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -135,7 +143,33 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
 
   const highlightIdx = navigated || search.trim() ? activeIndex : -1;
 
+  // Скан на странице товаров: есть такой — открываем карточку, нет — новый товар с этим кодом
+  const openByBarcode = (raw: string) => {
+    const code = normalizeBarcode(raw.trim());
+    if (!code) return;
+    const found = products.find((p) => p.barcode === code || p.box_barcode === code);
+    if (found) {
+      setDraft(toDraft(found));
+      return;
+    }
+    if (barcodeError(code)) {
+      onNotify('error', 'Это не штрихкод товара', `«${code}»: нужно от 8 до 14 цифр`);
+      return;
+    }
+    setDraft({ ...emptyDraft(category === 'Все' ? '' : category), barcode: code });
+    onNotify('info', 'Новый товар', `Штрихкода ${code} ещё нет в каталоге`);
+  };
+
+  useBarcodeWedge(openByBarcode, !draft);
+
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    // Сканер в поле поиска печатает код и Enter
+    if (e.key === 'Enter' && /^d{8,}$/.test(normalizeBarcode(search.trim()))) {
+      e.preventDefault();
+      openByBarcode(search);
+      setSearch('');
+      return;
+    }
     if (e.key === 'Escape') {
       setSearch('');
       setNavigated(false);
@@ -182,11 +216,29 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
       onNotify('error', 'Укажите оптовую цену');
       return;
     }
+    const packNum = Math.floor(Number(draft.pack_size) || 1);
+    const unitCode = normalizeBarcode(draft.barcode);
+    const boxCode = normalizeBarcode(draft.box_barcode);
+    const stockNum = Math.floor(Number(draft.stock) || 0);
+    const problem =
+      wholesaleNum > MAX_PRICE || bulkNum > MAX_PRICE
+        ? `Цена не больше ${formatTenge(MAX_PRICE)}`
+        : bulkNum > wholesaleNum
+        ? 'Крупный опт не может быть дороже опта'
+        : packNum > MAX_PACK
+        ? `В коробке не больше ${MAX_PACK.toLocaleString('ru-RU')} шт`
+        : stockNum > MAX_STOCK
+        ? `Остаток не больше ${MAX_STOCK.toLocaleString('ru-RU')}`
+        : barcodeError(unitCode) || barcodeError(boxCode, 'Штрихкод коробки');
+    if (problem) {
+      onNotify('error', problem);
+      return;
+    }
     const payload = {
       name: draft.name.trim(),
       sku: draft.sku.trim(),
-      barcode: draft.barcode.trim(),
-      box_barcode: draft.box_barcode.trim(),
+      barcode: unitCode,
+      box_barcode: boxCode,
       pack_size: Math.max(1, Math.floor(Number(draft.pack_size) || 1)),
       unit: draft.unit.trim() || 'шт',
       category: draft.category.trim(),
@@ -318,7 +370,7 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
       });
 
       if (mapped.length === 0) {
-        onNotify('error', 'В файле нет строк', 'Заполните таблицу по шаблону: одна строка — один товар');
+        onNotify('error', 'В файле нет строк', 'Заполните таблицу по шаблону, по одному товару в строке');
         return;
       }
 
@@ -340,7 +392,7 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
 
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" data-tour="prod-kpi">
+      <div className="kpi-strip grid-cols-2 lg:grid-cols-4" data-tour="prod-kpi">
         <KpiCard label="Товаров" value={String(products.length)} hint={`Категорий: ${categoryNames.length}`} />
         <KpiCard label="Штук на складе" value={stats.units.toLocaleString('ru-RU')} className="max-sm:hidden" />
         <KpiCard label="Склад по оптовой цене" value={formatTenge(stats.value)} className="max-sm:hidden" />
@@ -367,10 +419,11 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
             }}
             onKeyDown={handleSearchKeyDown}
             aria-label="Поиск товара"
-            placeholder="Название или штрихкод"
+            placeholder="Название или код"
             className="t-input w-full !pl-9"
           />
         </div>
+        <ScanButton onCode={openByBarcode} title="Найти товар по штрихкоду" />
 
         {/* На узком телефоне фильтры переносятся на две строки, а не обрезаются */}
         <div className="order-3 sm:order-none w-full sm:w-auto flex flex-wrap items-center gap-2">
@@ -411,7 +464,7 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
           {/* Excel нужен редко и на компьютере — убран в одно меню */}
           <MenuButton
             label="Excel"
-            icon={<FileSpreadsheet className="h-4 w-4 text-muted" />}
+            icon={<ExcelIcon className="h-5 w-5" />}
             className="hidden sm:block"
             items={[
               {
@@ -454,20 +507,20 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
             <thead>
               <tr>
                 <th className="text-left">Товар</th>
-                <th className="text-left w-40 max-sm:hidden">Штрихкод</th>
-                <th className="text-left w-20 max-sm:hidden">Полка</th>
-                <th className="text-right w-24 max-sm:hidden">В коробке</th>
-                <th className="text-right w-28 max-sm:hidden">Опт</th>
-                <th className="text-right w-28 max-sm:hidden">Крупный опт</th>
-                <th className="text-right w-28">Остаток</th>
-                <th className="w-24 max-sm:hidden" />
+                <th className="text-left max-sm:hidden">Штрихкод</th>
+                <th className="text-left max-sm:hidden">Полка</th>
+                <th className="text-right max-xl:hidden">В коробке</th>
+                <th className="text-right max-sm:hidden">Опт</th>
+                <th className="text-right max-xl:hidden">Крупный опт</th>
+                <th className="text-right">Остаток</th>
+                <th className="w-px max-xl:hidden" />
               </tr>
             </thead>
             <tbody>
               {filteredProducts.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="text-center !py-10 text-[14px] text-muted">
-                    {products.length === 0 ? 'Каталог пуст — добавьте товар или загрузите Excel' : 'Ничего не найдено'}
+                    {products.length === 0 ? 'Каталог пуст. Добавьте товар или загрузите Excel' : 'Ничего не найдено'}
                   </td>
                 </tr>
               ) : (
@@ -487,29 +540,33 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
                       <div className="font-semibold text-ink leading-snug max-sm:line-clamp-2">{p.name}</div>
                       <div className="text-[12px] text-muted font-normal max-sm:hidden">
                         {[p.sku, p.category].filter(Boolean).join(' · ')}
+                        {p.pack_size > 1 && <span className="xl:hidden"> · кор. {p.pack_size} {p.unit}</span>}
                       </div>
                       <div className="sm:hidden text-[13px] text-muted tabular-nums truncate">
-                        {p.shelf && <>{p.shelf} · </>}
+                        {p.shelf && <span className="t-shelf !h-[18px] !text-[11px] mr-1.5 align-[1px]">{p.shelf}</span>}
                         <span className="font-semibold text-ink">{formatTenge(p.wholesale_price)}</span>
                         {p.bulk_price !== p.wholesale_price && <> · кр. опт {formatTenge(p.bulk_price)}</>}
                       </div>
                     </td>
                     <td data-l="Штрихкод" className="text-[13px] text-ink tabular-nums leading-snug max-sm:hidden">
                       <div className="text-right sm:text-left">
-                        <div>{p.barcode || <span className="text-faint">нет</span>}</div>
-                        {p.box_barcode && <div className="text-muted">кор. {p.box_barcode}</div>}
+                        <div className="max-w-[150px] truncate" title={p.barcode || undefined}>{p.barcode || <span className="text-muted">нет</span>}</div>
+                        {p.box_barcode && <div className="text-muted max-w-[150px] truncate whitespace-nowrap" title={p.box_barcode}>кор. {p.box_barcode}</div>}
                       </div>
                     </td>
-                    <td data-l="Полка" className="text-[13px] font-semibold text-ink max-sm:hidden">
-                      {p.shelf}
+                    <td data-l="Полка" className="max-sm:hidden">
+                      {p.shelf && <span className="t-shelf">{p.shelf}</span>}
                     </td>
-                    <td data-l="В коробке" className="text-right tabular-nums text-[13px] text-muted whitespace-nowrap max-sm:hidden">
+                    <td data-l="В коробке" className="text-right tabular-nums text-[13px] text-muted whitespace-nowrap max-xl:hidden">
                       {p.pack_size > 1 ? `${p.pack_size} ${p.unit}` : ''}
                     </td>
                     <td data-l="Опт" className="text-right tabular-nums font-semibold text-ink whitespace-nowrap max-sm:hidden">
                       {formatTenge(p.wholesale_price)}
+                      {p.bulk_price !== p.wholesale_price && (
+                        <div className="xl:hidden text-[12px] font-normal text-muted">кр. {formatTenge(p.bulk_price)}</div>
+                      )}
                     </td>
-                    <td data-l="Крупный опт" className="text-right tabular-nums text-ink whitespace-nowrap max-sm:hidden">
+                    <td data-l="Крупный опт" className="text-right tabular-nums text-ink whitespace-nowrap max-xl:hidden">
                       {formatTenge(p.bulk_price)}
                     </td>
                     <td
@@ -520,7 +577,7 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
                     >
                       {p.stock === 0 ? 'Нет' : `${p.stock.toLocaleString('ru-RU')} ${p.unit}`}
                     </td>
-                    <td className="text-right max-sm:hidden">
+                    <td className="text-right whitespace-nowrap max-xl:hidden">
                       <div className="inline-flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
@@ -615,6 +672,8 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
                 inputMode="decimal"
                 required
                 min={1}
+                max={MAX_PRICE}
+                data-clamp
                 step="any"
                 value={draft.wholesale_price}
                 onChange={setField('wholesale_price')}
@@ -630,10 +689,12 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
                 type="number"
                 inputMode="decimal"
                 min={0}
+                max={MAX_PRICE}
+                data-clamp
                 step="any"
                 value={draft.bulk_price}
                 onChange={setField('bulk_price')}
-                placeholder={wholesaleNum > 0 ? `как опт — ${wholesaleNum}` : 'как опт'}
+                placeholder={wholesaleNum > 0 ? `как опт, ${wholesaleNum}` : 'как опт'}
                 className="t-input w-full font-semibold tabular-nums"
               />
             </div>
@@ -652,14 +713,32 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
                   Создать штрихкод
                 </button>
               </div>
+              <div className="flex gap-2">
               <input
                 id="pf-barcode"
                 inputMode="numeric"
                 value={draft.barcode}
-                onChange={setField('barcode')}
-                placeholder={draft.id ? 'Нет штрихкода' : 'Отсканируйте или оставьте пустым — создастся сам'}
-                className="t-input w-full tabular-nums"
+                onChange={(e) => {
+                  const v = cleanBarcodeInput(e.target.value);
+                  setDraft((d) => (d ? { ...d, barcode: v } : d));
+                }}
+                onBlur={() => setDraft((d) => (d ? { ...d, barcode: normalizeBarcode(d.barcode) } : d))}
+                onKeyDown={(e) => {
+                  // сканер жмёт Enter после кода — это конец кода, а не «Сохранить»
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    setDraft((d) => (d ? { ...d, barcode: normalizeBarcode(d.barcode) } : d));
+                  }
+                }}
+                aria-invalid={barcodeError(normalizeBarcode(draft.barcode)) !== null}
+                placeholder={draft.id ? 'Нет штрихкода' : 'Отсканируйте или оставьте пустым, код создастся сам'}
+                className="t-input w-full min-w-0 tabular-nums"
               />
+              <ScanButton
+                title={'Сканировать штрихкод штуки'}
+                onCode={(code) => setDraft((d) => (d ? { ...d, barcode: cleanBarcodeInput(code) } : d))}
+              />
+              </div>
             </div>
 
             <div>
@@ -671,6 +750,8 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
                 type="number"
                 inputMode="numeric"
                 min={1}
+                max={MAX_PACK}
+                data-clamp
                 value={draft.pack_size}
                 onChange={setField('pack_size')}
                 className="t-input w-full tabular-nums"
@@ -680,14 +761,32 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
               <label htmlFor="pf-box" className="t-label">
                 Штрихкод коробки
               </label>
+              <div className="flex gap-2">
               <input
                 id="pf-box"
                 inputMode="numeric"
                 value={draft.box_barcode}
-                onChange={setField('box_barcode')}
+                onChange={(e) => {
+                  const v = cleanBarcodeInput(e.target.value);
+                  setDraft((d) => (d ? { ...d, box_barcode: v } : d));
+                }}
+                onBlur={() => setDraft((d) => (d ? { ...d, box_barcode: normalizeBarcode(d.box_barcode) } : d))}
+                onKeyDown={(e) => {
+                  // сканер жмёт Enter после кода — это конец кода, а не «Сохранить»
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    setDraft((d) => (d ? { ...d, box_barcode: normalizeBarcode(d.box_barcode) } : d));
+                  }
+                }}
+                aria-invalid={barcodeError(normalizeBarcode(draft.box_barcode)) !== null}
                 placeholder={(Number(draft.pack_size) || 1) > 1 ? 'Если есть' : 'Нужен, если в коробке > 1 шт'}
-                className="t-input w-full tabular-nums"
+                className="t-input w-full min-w-0 tabular-nums"
               />
+              <ScanButton
+                title={'Сканировать штрихкод коробки'}
+                onCode={(code) => setDraft((d) => (d ? { ...d, box_barcode: cleanBarcodeInput(code) } : d))}
+              />
+              </div>
             </div>
 
             <div>
@@ -698,6 +797,9 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
                 id="pf-stock"
                 type="number"
                 inputMode="numeric"
+                min={0}
+                max={MAX_STOCK}
+                data-clamp
                 value={draft.stock}
                 onChange={setField('stock')}
                 placeholder="0"
@@ -708,39 +810,59 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
               <label htmlFor="pf-unit" className="t-label">
                 Единица
               </label>
-              <input
+              <Select
                 id="pf-unit"
-                value={draft.unit}
-                onChange={setField('unit')}
-                list="pf-units"
-                className="t-input w-full"
+                title="Единица"
+                value={draft.unit || 'шт'}
+                options={Array.from(new Set(['шт', 'уп', 'кор', 'кг', 'л', 'м', draft.unit || 'шт'])).map((u) => ({
+                  value: u,
+                  label: u
+                }))}
+                onChange={(v) => setDraft((d) => (d ? { ...d, unit: v } : d))}
+                className="w-full"
               />
-              <datalist id="pf-units">
-                <option value="шт" />
-                <option value="уп" />
-                <option value="кг" />
-                <option value="л" />
-                <option value="м" />
-              </datalist>
             </div>
 
             <div>
               <label htmlFor="pf-category" className="t-label">
                 Категория
               </label>
-              <input
-                id="pf-category"
-                value={draft.category}
-                onChange={setField('category')}
-                list="pf-categories"
-                placeholder="Общее"
-                className="t-input w-full"
-              />
-              <datalist id="pf-categories">
-                {categoryNames.map((c) => (
-                  <option key={c} value={c} />
-                ))}
-              </datalist>
+              {newCategory ? (
+                <input
+                  id="pf-category"
+                  autoFocus
+                  value={draft.category}
+                  onChange={setField('category')}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && categoryNames.length > 0) {
+                      e.stopPropagation();
+                      setNewCategory(false);
+                      setDraft((d) => (d ? { ...d, category: categoryNames[0] } : d));
+                    }
+                  }}
+                  placeholder="Новая категория"
+                  className="t-input w-full"
+                />
+              ) : (
+                <Select
+                  id="pf-category"
+                  title="Категория"
+                  value={draft.category || 'Общее'}
+                  options={[
+                    ...Array.from(new Set([...categoryNames, draft.category || 'Общее'])).map((c) => ({ value: c, label: c })),
+                    { value: NEW_CATEGORY, label: '+ Новая категория' }
+                  ]}
+                  onChange={(v) => {
+                    if (v === NEW_CATEGORY) {
+                      setNewCategory(true);
+                      setDraft((d) => (d ? { ...d, category: '' } : d));
+                    } else {
+                      setDraft((d) => (d ? { ...d, category: v } : d));
+                    }
+                  }}
+                  className="w-full"
+                />
+              )}
             </div>
             <div>
               <label htmlFor="pf-shelf" className="t-label">
@@ -763,7 +885,7 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
                 id="pf-sku"
                 value={draft.sku}
                 onChange={setField('sku')}
-                placeholder={draft.id ? '' : 'Пусто — присвоится сам'}
+                placeholder={draft.id ? '' : 'Присвоится сам, если пусто'}
                 className="t-input w-full"
               />
             </div>

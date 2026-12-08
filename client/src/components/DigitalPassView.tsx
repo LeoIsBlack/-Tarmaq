@@ -124,7 +124,7 @@ export function DigitalPassView({ token }: { token: string }) {
         ) : isCancelled ? (
           <div className="t-panel p-4 !bg-danger-soft">
             <div className="text-[16px] font-semibold text-danger">Накладная отменена</div>
-            <div className="text-[13px] text-ink mt-0.5">По ней товар не выдаётся. Вопросы — к продавцу.</div>
+            <div className="text-[13px] text-ink mt-0.5">По ней товар не выдаётся. С вопросами обратитесь к продавцу.</div>
           </div>
         ) : isReady ? (
           <div className="t-panel p-4 !bg-success-soft">
@@ -134,7 +134,7 @@ export function DigitalPassView({ token }: { token: string }) {
         ) : (
           <div className="t-panel p-4 !bg-warning-soft">
             <div className="text-[16px] font-semibold text-warning">Ждёт оплаты</div>
-            <div className="text-[13px] text-ink mt-0.5">Оплатите у продавца — после этого склад выдаст товар</div>
+            <div className="text-[13px] text-ink mt-0.5">Оплатите у продавца, после этого склад выдаст товар</div>
           </div>
         )}
 
@@ -167,7 +167,7 @@ export function DigitalPassView({ token }: { token: string }) {
 
         <section className="t-panel overflow-hidden">
           <div className="px-4 pt-3.5 pb-2 flex items-baseline justify-between">
-            <h2 className="text-[15px] font-semibold text-ink">Товары · {items.length}</h2>
+            <h2 className="text-[15px] font-semibold text-ink">Товары ({items.length})</h2>
             <span className="text-[17px] font-bold text-ink tabular-nums">{formatTenge(order.total_amount)}</span>
           </div>
           <ul className="divide-y divide-line">

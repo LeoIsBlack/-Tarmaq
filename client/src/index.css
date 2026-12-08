@@ -1,16 +1,18 @@
 /*
-  VOICE  рабочий инструмент: спокойный, понятный покупателю и продавцу с первого взгляда
-  IDEA   приложение iPhone / Kaspi: серый фон, белые карточки-группы, одно синее действие
-  COLOUR фон #F2F2F7, текст #1D1D1F, второстепенный #6E6E73, акцент — синий из логотипа #2F6BEA,
+  VOICE  рабочий инструмент оптовой базы: спокойный, понятный продавцу, кассиру и кладовщику с первого взгляда
+  IDEA   язык склада: бетонный пол, белые рабочие поверхности, наклейки полок. Каркас — ночной синий,
+         действие — синий Tarmaq, выбранное — ночной. Тени только у того, что всплывает поверх.
+  COLOUR бетон #EEF0F3, белый, графит #1D1D1F, синий Tarmaq #2F6BEA, ночной #0F1E36;
          бирюзовый (успех) / оранжевый (внимание) / красный (долг, ошибка) — только для статусов.
          Палитра — одна, в @theme ниже; в TS — lib/colors.ts
-  TYPE   SF Pro (на Apple-устройствах) → Inter; крупные жирные заголовки, подписи обычным регистром
-  LAYOUT светлое меню слева на компьютере, таб-бар снизу на телефоне; карточки со скруглением 18 px
+  TYPE   Onest (свой файл, работает без интернета); цифры одинаковой ширины
+  SHAPE  панели 14 px, поля и кнопки 10 px, метки и статусы 6 px — как наклейки
 */
+@import "@fontsource-variable/onest";
 @import "tailwindcss";
 
 @theme {
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter", "Segoe UI", Roboto, sans-serif;
+  --font-sans: "Onest Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 
   /* ===== Единая палитра Tarmaq =====
      Все цвета приложения — только отсюда. В разметке: text-ink, bg-accent-soft, border-line…
@@ -19,17 +21,19 @@
   /* Текст */
   --color-ink: #1D1D1F;         /* основной */
   --color-ink-2: #3A3A3C;       /* вторичный тёмный */
-  --color-muted: #6E6E73;       /* подписи */
+  --color-muted: #66666B;       /* подписи (5.7:1 на белом) */
   --color-faint: #8E8E93;       /* плейсхолдеры, неактивное */
 
   /* Поверхности и линии */
   --color-surface: #FFFFFF;
   --color-sidebar: #F9F9FB;
-  --color-fill: #F2F2F7;        /* фон страницы, поля ввода */
-  --color-fill-2: #E9E9EE;      /* дорожка переключателя, hover */
-  --color-row-hover: #FAFAFC;
-  --color-line: #E5E5EA;        /* разделители */
-  --color-line-strong: #D1D1D6;
+  --color-fill: #EEF0F3;        /* бетон: фон страницы, поля ввода */
+  --color-fill-2: #E2E5EA;      /* дорожка переключателя, hover */
+  --color-row-hover: #F7F8FA;
+  --color-line: #DCE0E6;        /* разделители и рамки панелей */
+  --color-line-strong: #C5CBD4;
+  --color-navy: #0F1E36;        /* каркас: боковое меню, выбранное */
+  --color-navy-2: #1B2D4C;
 
   /* Акцент — синий: действия, выбранное, текущий шаг */
   --color-accent: #2F6BEA;
@@ -38,12 +42,12 @@
   --color-accent-soft-2: #E1EAFD;
 
   /* Статусы */
-  --color-success: #0A7C86;     /* оплачено, выдано, в наличии */
+  --color-success: #08707A;     /* оплачено, выдано, в наличии */
   --color-success-hover: #086A72;
   --color-success-soft: #E5F4F5;
-  --color-warning: #F57C00;     /* мало, не оплачено, спеццена */
+  --color-warning: #B25000;     /* мало, не оплачено, спеццена (5.2:1) */
   --color-warning-soft: #FFF3E0;
-  --color-danger: #E53935;      /* долг, ошибки */
+  --color-danger: #C62828;      /* долг, ошибки (5.6:1) */
   --color-danger-soft: #FDECEC;
   --color-danger-soft-2: #FAD9DD;
   --color-danger-line: #F9C9CF;
@@ -86,7 +90,8 @@
     color: var(--text-primary);
     -webkit-tap-highlight-color: transparent;
     -webkit-font-smoothing: antialiased;
-    letter-spacing: -0.01em;
+    letter-spacing: 0;
+    font-feature-settings: "tnum" 0;
   }
   :focus-visible {
     outline: 3px solid color-mix(in srgb, var(--color-accent) 35%, transparent);
@@ -100,18 +105,48 @@
 
 /* Общие классы в слое components: классы Tailwind (pl-8, !h-11 …) должны их переопределять */
 @layer components {
-  /* Карточка-группа, как в «Настройках» iPhone */
+  /* Рабочая поверхность: белая, плоская, тонкая рамка. Без тени — тень только у всплывающего */
   .t-panel {
     background-color: var(--surface);
+    border: 1px solid var(--color-line);
+    border-radius: 14px;
+    box-shadow: none;
+  }
+
+  /* Сводка: показатели в одной полосе через тонкие разделители, а не россыпь карточек */
+  .kpi-strip {
+    display: grid;
+    gap: 1px;
+    background-color: var(--color-line);
+    border: 1px solid var(--color-line);
+    border-radius: 14px;
+    overflow: hidden;
+  }
+  .kpi-strip > .t-panel {
     border: 0;
-    border-radius: 18px;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+    border-radius: 0;
+  }
+
+  /* Наклейка полки — как на стеллаже: графит, белый текст */
+  .t-shelf {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 4px;
+    background-color: var(--color-ink);
+    color: #FFFFFF;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
 
   .t-toolbar {
     background-color: var(--surface);
-    border-radius: 18px;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+    border: 1px solid var(--color-line);
+    border-radius: 14px;
     padding: 12px 14px;
     display: flex;
     flex-wrap: wrap;
@@ -124,7 +159,7 @@
   .t-input,
   .t-select {
     height: 40px;
-    border-radius: 12px;
+    border-radius: 10px;
     border: 1px solid transparent;
     background-color: var(--fill);
     padding: 0 12px;
@@ -165,7 +200,7 @@
     align-items: center;
     justify-content: center;
     gap: 6px;
-    border-radius: 12px;
+    border-radius: 10px;
     border: 0;
     padding: 0 16px;
     font-size: 14px;
@@ -241,7 +276,7 @@
     height: 32px !important;
     padding: 0 12px !important;
     font-size: 13px !important;
-    border-radius: 10px !important;
+    border-radius: 8px !important;
   }
 
   /* Переключатель как в iOS: белая «таблетка» на сером */
@@ -249,7 +284,7 @@
     display: inline-flex;
     align-items: center;
     gap: 2px;
-    border-radius: 11px;
+    border-radius: 10px;
     background-color: var(--color-fill-2);
     padding: 2px;
     max-width: 100%;
@@ -261,7 +296,7 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    border-radius: 9px;
+    border-radius: 8px;
     padding: 0 12px;
     font-size: 13px;
     font-weight: 500;
@@ -281,7 +316,7 @@
     background-color: #FFFFFF;
     color: var(--text-primary) !important;
     font-weight: 600;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+    box-shadow: 0 0 0 1px var(--color-line);
   }
   /* «В долг» выбран — белая кнопка с красным текстом */
   .t-tab-active-danger,
@@ -317,15 +352,24 @@
     height: 32px;
     display: inline-flex;
     align-items: center;
-    border-radius: 999px;
-    padding: 0 14px;
+    border-radius: 8px;
+    padding: 0 12px;
     font-size: 13px;
     font-weight: 500;
     color: var(--text-primary);
     background-color: var(--color-fill);
     white-space: nowrap;
     cursor: pointer;
+    position: relative;
     transition: background-color 0.15s, color 0.15s;
+  }
+  /* Пальцем: зона нажатия 44 px при видимой высоте 32 px */
+  @media (pointer: coarse) {
+    .t-chip::after {
+      content: '';
+      position: absolute;
+      inset: -6px 0;
+    }
   }
   @media (hover: hover) {
     .t-chip:hover {
@@ -334,7 +378,7 @@
   }
   .t-chip-active,
   .t-chip-active:hover {
-    background-color: var(--color-accent);
+    background-color: var(--color-navy);
     color: #FFFFFF;
     font-weight: 600;
   }
@@ -351,8 +395,7 @@
     z-index: 10;
     height: 36px;
     padding: 0 12px;
-    background-color: rgba(255, 255, 255, 0.92);
-    backdrop-filter: blur(8px);
+    background-color: var(--surface);
     border-bottom: 1px solid var(--separator);
     color: var(--text-secondary);
     font-size: 12px;
@@ -387,9 +430,9 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    border-radius: 999px;
+    border-radius: 6px;
     border: 0;
-    padding: 3px 9px;
+    padding: 3px 8px;
     font-size: 12px;
     font-weight: 600;
     line-height: 1.25;
@@ -408,7 +451,7 @@
     background-color: var(--red-soft);
   }
   .badge-info {
-    color: var(--accent);
+    color: var(--color-accent-hover);
     background-color: var(--accent-soft);
   }
   .badge-neutral {
@@ -463,71 +506,39 @@
   /* Выполненный шаг: галочка, без внимания к себе */
   .step-num-done {
     background-color: var(--green);
-    animation: step-done-pop 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+    animation: step-done-pop 0.2s ease-out;
   }
   @keyframes step-done-pop {
-    0% { transform: scale(0.6); }
+    0% { transform: scale(0.85); }
     100% { transform: scale(1); }
   }
-  /* Текущий шаг: от номера расходятся мягкие круги */
-  .step-num-current::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    border-radius: 999px;
-    background-color: var(--accent);
-    animation: step-ripple 1.8s ease-out infinite;
-    z-index: -1;
-  }
-  @keyframes step-ripple {
-    0% { transform: scale(1); opacity: 0.45; }
-    100% { transform: scale(2.1); opacity: 0; }
-  }
-  /* Блок текущего шага: синяя рамка. Три мягких вспышки, чтобы заметили, дальше — спокойно */
+  /* Блок текущего шага: синяя рамка, без свечения */
   .step-current {
-    box-shadow: 0 0 0 2px var(--color-accent), 0 6px 24px color-mix(in srgb, var(--color-accent) 14%, transparent);
-    animation: step-glow 2.4s ease-in-out 3;
+    box-shadow: 0 0 0 2px var(--color-accent);
     isolation: isolate;
-  }
-  @keyframes step-glow {
-    0%, 100% { box-shadow: 0 0 0 2px var(--color-accent), 0 6px 24px color-mix(in srgb, var(--color-accent) 14%, transparent); }
-    50% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 40%, transparent), 0 6px 30px color-mix(in srgb, var(--color-accent) 30%, transparent); }
   }
   .step-hint {
     margin-left: auto;
     font-size: 13px;
     font-weight: 600;
     color: var(--color-accent);
-    animation: step-hint-nudge 1.6s ease-in-out 3;
-  }
-  @keyframes step-hint-nudge {
-    0%, 100% { transform: translateX(0); }
-    50% { transform: translateX(-4px); }
   }
   /* Поле, которое нужно заполнить: та же рамка, что у текущего шага */
   .t-input.field-attention,
   .t-input.field-attention:focus {
     border-color: var(--color-accent);
     box-shadow: 0 0 0 2px var(--color-accent);
-    animation: step-glow 2.4s ease-in-out 3;
   }
-  /* Всё готово: главная кнопка «дышит» и зовёт нажать */
+  /* Всё готово: главная кнопка один раз мягко появляется */
   .btn-ready {
-    animation: btn-ready-in 0.5s cubic-bezier(0.34, 1.56, 0.64, 1), btn-breathe 2s ease-in-out 0.5s infinite;
+    animation: btn-ready-in 0.15s ease-out;
   }
   @keyframes btn-ready-in {
-    0% { transform: scale(0.96); }
+    0% { transform: scale(0.98); }
     100% { transform: scale(1); }
   }
-  @keyframes btn-breathe {
-    0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-accent) 45%, transparent); }
-    50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--color-accent) 0%, transparent); }
-  }
   @media (prefers-reduced-motion: reduce) {
-    .step-num-current::after,
-    .step-current,
-    .step-hint,
-    .t-input.field-attention,
+    .step-num-done,
     .btn-ready {
       animation: none;
     }
@@ -682,6 +693,50 @@
   .t-table tbody tr.line-added {
     animation: line-added 1.2s ease-out;
   }
+  /* Живой список: новая накладная или смена статуса пришли с другого устройства */
+  @keyframes row-fresh {
+    0%, 35% { background-color: var(--color-accent-soft); }
+    100% { background-color: transparent; }
+  }
+  .t-table tbody tr.row-fresh {
+    animation: row-fresh 4s ease-out;
+  }
+  /* Счётчик в меню подпрыгивает, когда меняется */
+  @keyframes badge-pop {
+    0% { transform: scale(0.8); }
+    100% { transform: scale(1); }
+  }
+  .badge-pop {
+    animation: badge-pop 0.2s ease-out;
+  }
+  /* Накладная отправлена: панель поднимается, круг и галочка рисуются по очереди */
+  @keyframes sent-rise {
+    from { transform: translateY(8px); opacity: 0; }
+    to { transform: none; opacity: 1; }
+  }
+  .sent-panel {
+    animation: sent-rise 0.28s ease-out;
+  }
+  .sent-check circle {
+    stroke-dasharray: 73;
+    stroke-dashoffset: 73;
+    animation: draw-stroke 0.45s 0.1s ease-out forwards;
+  }
+  .sent-check path {
+    stroke-dasharray: 18;
+    stroke-dashoffset: 18;
+    animation: draw-stroke 0.3s 0.5s ease-out forwards;
+  }
+  @keyframes draw-stroke {
+    to { stroke-dashoffset: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .t-table tbody tr.row-fresh,
+    .badge-pop,
+    .sent-panel { animation: none; }
+    .sent-check circle,
+    .sent-check path { animation: none; stroke-dashoffset: 0; }
+  }
   @keyframes sheet-up {
     from { transform: translateY(24px); opacity: 0; }
     to { transform: none; opacity: 1; }
@@ -794,7 +849,7 @@ input[type='number'] {
 .tour-card {
   position: fixed;
   background: #FFFFFF;
-  border-radius: 18px;
+  border-radius: 14px;
   padding: 16px 18px;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.22);
   animation: tour-card-in 0.25s ease-out;

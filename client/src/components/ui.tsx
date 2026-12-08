@@ -111,10 +111,11 @@ export function KpiCard({ label, value, hint, tone = 'default', className = '' }
       : 'text-ink';
 
   return (
-    <div className={`t-panel px-3.5 py-3 sm:px-4 sm:py-3.5 min-w-0 ${className}`}>
+    <div className={`t-panel @container px-3.5 py-3 sm:px-4 sm:py-3.5 min-w-0 ${className}`}>
       <div className="text-[13px] font-medium text-muted leading-tight">{label}</div>
       <div
-        className={`text-[clamp(20px,5vw,26px)] font-bold tracking-tight tabular-nums leading-tight mt-1 whitespace-nowrap ${valueColor}`}
+        className={`text-[clamp(17px,11.5cqw,26px)] font-bold tracking-tight tabular-nums leading-tight mt-1 whitespace-nowrap overflow-hidden text-ellipsis ${valueColor}`}
+        title={typeof value === "string" || typeof value === "number" ? String(value) : undefined}
       >
         {value}
       </div>

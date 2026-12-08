@@ -232,7 +232,13 @@ function MainApp() {
         if (eventType === 'order_created') {
           const num = String(data.orderNumber || '');
           if (num && !ownOrderIds.current.has(String(data.offlineId || ''))) {
-            notify('info', `Новая накладная ${num}`, `${String(data.clientName || '')} · ${formatTenge(Number(data.totalAmount || 0))}`);
+            const payLabel: Record<string, string> = { paid: 'оплачена', debt: 'в долг', partial: 'частично оплачена', unpaid: 'ждёт оплаты' };
+            const pay = payLabel[String(data.paymentStatus || '')];
+            notify(
+              'info',
+              `Новая накладная ${num}`,
+              `${String(data.clientName || '')} · ${formatTenge(Number(data.totalAmount || 0))}${pay ? ` · ${pay}` : ''}`
+            );
           }
           scheduleReload();
         } else if (eventType === 'order_issued') {
@@ -354,12 +360,12 @@ function MainApp() {
     <div id="app-shell" className="min-h-screen flex flex-col lg:flex-row bg-fill">
       <ConfirmHost />
       {tourOpen && TOURS[role] && <Tour key={role} steps={TOURS[role]} onClose={closeTour} />}
-      {/* Светлое боковое меню, как в приложениях macOS */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-sidebar border-r border-line justify-between">
+      {/* Ночное боковое меню: каркас приложения в цвете бренда, рабочая область — светлая */}
+      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-navy text-white justify-between">
         <div className="p-4 space-y-6">
           <div className="px-2 pt-2">
-            <TarmaqLogo variant="light" />
-            <div className="mt-2 text-[13px] text-muted truncate">{settings.company_name}</div>
+            <TarmaqLogo variant="dark" />
+            <div className="mt-2.5 text-[13px] text-white/55 truncate">{settings.company_name}</div>
           </div>
 
           <nav className="space-y-0.5" aria-label="Разделы">
@@ -374,15 +380,18 @@ function MainApp() {
                   aria-current={active ? 'page' : undefined}
                   onClick={() => setRole(item.key)}
                   className={`w-full h-10 rounded-[10px] px-3 flex items-center justify-between gap-3 text-[15px] cursor-pointer transition-colors ${
-                    active ? 'bg-fill-2 text-ink font-semibold' : 'text-ink hover:bg-fill-2'
+                    active ? 'bg-white/[0.12] text-white font-semibold' : 'text-white/75 hover:bg-white/[0.06] hover:text-white'
                   }`}
                 >
                   <span className="flex items-center gap-3 min-w-0">
-                    <Icon className={`h-[18px] w-[18px] shrink-0 ${active ? 'text-accent' : 'text-muted'}`} strokeWidth={2} />
+                    <Icon className={`h-[18px] w-[18px] shrink-0 ${active ? 'text-white' : 'text-white/55'}`} strokeWidth={2} />
                     <span className="truncate">{item.label}</span>
                   </span>
                   {item.badge !== undefined && (
-                    <span className="min-w-5 h-5 px-1.5 rounded-full bg-accent text-white text-[12px] font-semibold tabular-nums flex items-center justify-center">
+                    <span
+                      key={item.badge}
+                      className="badge-pop min-w-5 h-5 px-1.5 rounded-full bg-accent text-white text-[12px] font-semibold tabular-nums flex items-center justify-center"
+                    >
                       {item.badge}
                     </span>
                   )}
@@ -393,12 +402,12 @@ function MainApp() {
         </div>
 
         <div className="p-4 space-y-2">
-          <div className="rounded-[14px] bg-white px-3.5 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+          <div className="rounded-[10px] bg-white/[0.06] px-3.5 py-3">
             <div className="flex items-center gap-2 text-[14px] font-semibold">
               <span className={`h-2 w-2 rounded-full ${statusDot}`} />
               {statusText}
             </div>
-            <div className="text-[12px] text-muted mt-0.5">
+            <div className="text-[12px] text-white/55 mt-0.5">
               {online
                 ? `Товаров в каталоге: ${products.length}`
                 : 'Накладные сохраняются и отправятся сами'}
@@ -533,7 +542,10 @@ function MainApp() {
               <span className="relative">
                 <Icon className="h-6 w-6" strokeWidth={active ? 2.2 : 1.8} />
                 {item.badge !== undefined && (
-                  <span className="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-danger text-white text-[11px] font-semibold tabular-nums flex items-center justify-center">
+                  <span
+                    key={item.badge}
+                    className="badge-pop absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-danger text-white text-[11px] font-semibold tabular-nums flex items-center justify-center"
+                  >
                     {item.badge}
                   </span>
                 )}

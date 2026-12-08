@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useFreshKeys } from '../hooks/useFreshKeys';
+import { PayIcon } from '../components/PayIcon';
 import { FileText, History, Printer, QrCode, Search, SlidersHorizontal, UserPlus, Users, Wallet } from 'lucide-react';
 import type { Client, ClientPrice, DebtTransaction, Order, OrderItem, PriceTier, Product, Settings } from '../types';
 import {
@@ -15,6 +17,7 @@ import {
   paymentMethodLabel
 } from '../lib/api';
 import { useHotkeys } from '../hooks/useHotkeys';
+import { MAX_PRICE, cleanPhoneInput, phoneError } from '../lib/limits';
 import { InvoiceA4Modal } from '../components/InvoiceA4Modal';
 import { QrCodeImg } from '../components/QrCodeImg';
 import { KpiCard, TarmaqModal } from '../components/ui';
@@ -129,6 +132,7 @@ export function OfficeView({
     Boolean(selected)
   );
 
+  const freshOrders = useFreshKeys(useMemo(() => orders.map((o) => String(o.id)), [orders]));
   const filteredOrders = useMemo(() => {
     const q = search.trim().toLowerCase();
     return orders.filter((o) => {
@@ -311,7 +315,7 @@ export function OfficeView({
   const cancelOrder = async () => {
     if (!order) return;
     const parts: string[] = [];
-    if (order.paid_amount > 0) parts.push(`Клиент уже заплатил ${formatTenge(order.paid_amount)} — верните ему деньги.`);
+    if (order.paid_amount > 0) parts.push(`Клиент уже заплатил ${formatTenge(order.paid_amount)}. Верните ему деньги.`);
     if (order.debt_amount > 0) parts.push(`Долг ${formatTenge(order.debt_amount)} по этой накладной спишется.`);
     parts.push('Склад её не выдаст.');
     const ok = await confirmDialog({
@@ -401,6 +405,10 @@ export function OfficeView({
     if (!pricesClient) return;
     const raw = (priceDrafts[productId] ?? '').trim();
     const next = raw && Number(raw) > 0 ? Number(raw) : null;
+    if (next !== null && next > MAX_PRICE) {
+      onNotify('error', `Цена не больше ${formatTenge(MAX_PRICE)}`);
+      return;
+    }
     const prev = customPriceOf(pricesClient.id, productId) ?? null;
     if (next === prev) return;
     try {
@@ -418,6 +426,11 @@ export function OfficeView({
   const createClient = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!ncName.trim()) return;
+    const phoneProblem = phoneError(ncPhone);
+    if (phoneProblem) {
+      onNotify('error', phoneProblem);
+      return;
+    }
     try {
       await apiFetch('/api/clients', {
         method: 'POST',
@@ -450,7 +463,7 @@ export function OfficeView({
 
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" data-tour="office-kpi">
+      <div className="kpi-strip grid-cols-2 lg:grid-cols-4" data-tour="office-kpi">
         <KpiCard
           label="Ждут оплаты"
           value={String(kpis.waiting)}
@@ -458,7 +471,7 @@ export function OfficeView({
           tone={kpis.waiting > 0 ? 'warning' : 'default'}
         />
         <KpiCard label="К выдаче" value={String(kpis.ready)} hint="Оплачены, ждут склад" />
-        <KpiCard label="Принято сегодня" value={formatTenge(kpis.paidToday)} hint="По накладным" />
+        <KpiCard label="Принято сегодня" value={formatTenge(kpis.paidToday)} />
         <KpiCard
           label="Долг клиентов"
           value={formatTenge(kpis.totalDebt)}
@@ -540,14 +553,14 @@ export function OfficeView({
             <table className="t-table">
               <thead className="max-sm:hidden">
                 <tr>
-                  <th className="text-left w-28">Накладная</th>
+                  <th className="text-left">Накладная</th>
                   <th className="text-left">Клиент</th>
-                  <th className="text-left w-36">Создана</th>
-                  <th className="text-left w-32">Статус</th>
-                  <th className="text-left w-32">Оплата</th>
-                  <th className="text-right w-32">Сумма</th>
-                  <th className="text-right w-28">Долг</th>
-                  <th className="w-48" />
+                  <th className="text-left max-[1360px]:hidden">Создана</th>
+                  <th className="text-left">Статус</th>
+                  <th className="text-left max-[1360px]:hidden">Оплата</th>
+                  <th className="text-right">Сумма</th>
+                  <th className="text-right max-[1360px]:hidden">Долг</th>
+                  <th className="w-px" />
                 </tr>
               </thead>
               <tbody>
@@ -569,16 +582,19 @@ export function OfficeView({
                           setActiveIndex(idx);
                           openOrder(o.id);
                         }}
-                        className={`cursor-pointer ${idx === highlightIdx ? 't-row-active' : ''}`}
+                        className={`cursor-pointer ${idx === highlightIdx ? 't-row-active' : ''} ${
+                          freshOrders.has(String(o.id)) ? 'row-fresh' : ''
+                        }`}
                       >
-                        <td className={`font-semibold tabular-nums whitespace-nowrap max-sm:hidden ${cancelled ? 'text-faint' : 'text-ink'}`}>
+                        <td className={`font-semibold tabular-nums whitespace-nowrap max-sm:hidden ${cancelled ? 'text-muted' : 'text-ink'}`}>
                           {o.order_number}
+                          <div className="min-[1360px]:hidden text-[12px] font-normal text-muted">{formatWhen(o.created_at)}</div>
                         </td>
-                        <td className="max-w-[260px] max-sm:max-w-0 max-sm:w-full max-sm:!py-2.5">
+                        <td className="w-full max-w-0 max-sm:!py-2.5">
                           <div className="sm:hidden text-[12px] text-muted tabular-nums">
                             {o.order_number} · {formatWhen(o.created_at)}
                           </div>
-                          <div className={`truncate max-sm:font-semibold ${cancelled ? 'text-faint' : 'text-ink'}`}>{o.client_name}</div>
+                          <div className={`truncate max-sm:font-semibold ${cancelled ? 'text-muted' : 'text-ink'}`}>{o.client_name}</div>
                           <div className="sm:hidden mt-1 flex flex-wrap gap-1">
                             <span className={`t-badge ${st.badgeClass}`}>{st.label}</span>
                             {o.payment_status !== 'unpaid' && !cancelled && (
@@ -586,46 +602,53 @@ export function OfficeView({
                             )}
                           </div>
                         </td>
-                        <td data-l="Создана" className="text-[13px] text-muted tabular-nums whitespace-nowrap max-sm:hidden">
+                        <td data-l="Создана" className="text-[13px] text-muted tabular-nums whitespace-nowrap max-[1360px]:hidden">
                           {formatWhen(o.created_at)}
                         </td>
                         <td data-l="Статус" className="max-sm:hidden">
-                          <span className={`t-badge ${st.badgeClass}`}>{st.label}</span>
+                          <div className="flex flex-col items-start gap-1">
+                            <span className={`t-badge ${st.badgeClass} whitespace-nowrap`}>{st.label}</span>
+                            {o.payment_status !== 'unpaid' && !cancelled && (
+                              <span className={`min-[1360px]:hidden t-badge ${pay.badgeClass} whitespace-nowrap`}>{pay.label}</span>
+                            )}
+                          </div>
                         </td>
-                        <td data-l="Оплата" className="max-sm:hidden">
+                        <td data-l="Оплата" className="max-[1360px]:hidden">
                           {o.payment_status !== 'unpaid' && !cancelled && (
-                            <span className={`t-badge ${pay.badgeClass}`}>{pay.label}</span>
+                            <span className={`t-badge ${pay.badgeClass} whitespace-nowrap`}>{pay.label}</span>
                           )}
                         </td>
                         <td
                           data-l="Сумма"
                           className={`text-right font-semibold tabular-nums whitespace-nowrap ${
-                            cancelled ? 'text-faint line-through' : 'text-ink'
+                            cancelled ? 'text-muted line-through' : 'text-ink'
                           }`}
                         >
-                          {formatTenge(o.total_amount)}
+                          <span className="inline-block max-w-[160px] truncate align-bottom" title={formatTenge(o.total_amount)}>
+                            {formatTenge(o.total_amount)}
+                          </span>
                           {o.debt_amount > 0 && !cancelled && (
-                            <div className="sm:hidden text-[12px] font-semibold text-danger no-underline">долг {formatTenge(o.debt_amount)}</div>
+                            <div className="min-[1360px]:hidden text-[12px] font-semibold text-danger">долг {formatTenge(o.debt_amount)}</div>
                           )}
                         </td>
-                        <td data-l="Долг" className="text-right tabular-nums whitespace-nowrap font-semibold text-danger max-sm:hidden">
+                        <td data-l="Долг" className="text-right tabular-nums whitespace-nowrap font-semibold text-danger max-[1360px]:hidden">
                           {o.debt_amount > 0 && o.status !== 'cancelled' ? formatTenge(o.debt_amount) : ''}
                         </td>
-                        <td className="text-right max-sm:hidden">
+                        <td className="text-right whitespace-nowrap max-sm:hidden">
                           <div className="inline-flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                             <button
                               type="button"
                               onClick={() => openOrder(o.id, true)}
                               aria-label={`Печать накладной ${o.order_number}`}
                               title="Печать A4"
-                              className="t-btn-secondary t-btn-sm !px-2.5"
+                              className="t-btn-secondary t-btn-sm !px-2.5 max-[1360px]:hidden"
                             >
                               <Printer className="h-4 w-4 text-muted" />
                             </button>
                             <button
                               type="button"
                               onClick={() => openOrder(o.id)}
-                              className={`${o.status === 'new' ? 't-btn-primary' : 't-btn-secondary'} t-btn-sm`}
+                              className={`${o.status === 'new' ? 't-btn-primary' : 't-btn-secondary max-[1360px]:hidden'} t-btn-sm`}
                             >
                               {o.status === 'new' ? 'Принять оплату' : 'Открыть'}
                             </button>
@@ -646,11 +669,11 @@ export function OfficeView({
               <thead>
                 <tr>
                   <th className="text-left">Клиент</th>
-                  <th className="text-left w-32">Город</th>
-                  <th className="text-left w-44">Телефон</th>
-                  <th className="text-left w-32">Цены</th>
-                  <th className="text-right w-32">Долг</th>
-                  <th className="w-72" />
+                  <th className="text-left max-xl:hidden">Город</th>
+                  <th className="text-left">Телефон</th>
+                  <th className="text-left max-xl:hidden">Цены</th>
+                  <th className="text-right">Долг</th>
+                  <th className="w-px" />
                 </tr>
               </thead>
               <tbody>
@@ -667,14 +690,21 @@ export function OfficeView({
                       onClick={() => setActiveIndex(idx)}
                       className={idx === highlightIdx ? 't-row-active' : ''}
                     >
-                      <td className="font-semibold text-ink">{c.name}</td>
-                      <td data-l="Город" className="text-[13px] text-muted">
+                      <td className="text-ink">
+                        <div className="font-semibold">{c.name}</div>
+                        <div className="xl:hidden text-[12px] text-muted">
+                          {[c.city, c.price_tier === 'bulk' ? 'Крупный опт' : 'Опт', c.custom_prices_count ? `спеццен: ${c.custom_prices_count}` : '']
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </div>
+                      </td>
+                      <td data-l="Город" className="text-[13px] text-muted max-xl:hidden">
                         {c.city}
                       </td>
                       <td data-l="Телефон" className="text-[13px] text-muted tabular-nums whitespace-nowrap">
                         {c.phone}
                       </td>
-                      <td data-l="Цены" className="text-[13px] text-ink whitespace-nowrap">
+                      <td data-l="Цены" className="text-[13px] text-ink whitespace-nowrap max-xl:hidden">
                         {c.price_tier === 'bulk' ? 'Крупный опт' : 'Опт'}
                         {c.custom_prices_count ? (
                           <span className="text-muted"> · спеццен: {c.custom_prices_count}</span>
@@ -683,12 +713,12 @@ export function OfficeView({
                       <td
                         data-l="Долг"
                         className={`text-right tabular-nums whitespace-nowrap ${
-                          c.debt > 0 ? 'font-semibold text-danger' : 'text-faint'
+                          c.debt > 0 ? 'font-semibold text-danger' : 'text-muted'
                         }`}
                       >
                         {c.debt > 0 ? formatTenge(c.debt) : 'нет'}
                       </td>
-                      <td className="text-right">
+                      <td className="text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
                           {c.debt > 0 && (
                             <button type="button" onClick={() => openRepay(c)} className="t-btn-primary t-btn-sm">
@@ -696,13 +726,25 @@ export function OfficeView({
                               Погасить
                             </button>
                           )}
-                          <button type="button" onClick={() => openCustomPrices(c)} className="t-btn-secondary t-btn-sm">
+                          <button
+                            type="button"
+                            onClick={() => openCustomPrices(c)}
+                            aria-label={`Цены: ${c.name}`}
+                            title="Свои цены клиента"
+                            className="t-btn-secondary t-btn-sm max-xl:!px-2.5"
+                          >
                             <SlidersHorizontal className="h-4 w-4 text-muted" />
-                            Цены
+                            <span className="max-xl:hidden">Цены</span>
                           </button>
-                          <button type="button" onClick={() => openLedger(c)} className="t-btn-secondary t-btn-sm">
+                          <button
+                            type="button"
+                            onClick={() => openLedger(c)}
+                            aria-label={`История: ${c.name}`}
+                            title="История долга и оплат"
+                            className="t-btn-secondary t-btn-sm max-xl:!px-2.5"
+                          >
                             <History className="h-4 w-4 text-muted" />
-                            История
+                            <span className="max-xl:hidden">История</span>
                           </button>
                         </div>
                       </td>
@@ -764,7 +806,7 @@ export function OfficeView({
 
             {order.status === 'cancelled' ? (
               <div className="rounded-[14px] bg-fill px-4 py-3 text-[14px] text-muted">
-                Накладная отменена — склад её не выдаст.
+                Накладная отменена. Склад её не выдаст.
               </div>
             ) : showPayForm ? (
               <section className="rounded-[16px] border border-line p-4 space-y-3" aria-labelledby="office-pay-title">
@@ -788,10 +830,11 @@ export function OfficeView({
                         disabled={needsClient || savingPayment}
                         title={needsClient ? 'Только для клиента из базы' : undefined}
                         onClick={() => pickChoice(m.id)}
-                        className={`t-tab justify-center !h-10 !px-2 disabled:opacity-35 disabled:cursor-not-allowed ${
+                        className={`t-tab justify-center gap-1.5 !h-11 !px-2 disabled:opacity-35 disabled:cursor-not-allowed ${
                           m.id === 'debt' || m.id === 'partial' ? 'col-span-3' : 'col-span-2'
                         } ${payChoice === m.id ? 't-tab-active' : ''}`}
                       >
+                        <PayIcon mode={m.id} className="h-[18px] w-[18px] shrink-0" />
                         {m.label}
                       </button>
                     );
@@ -799,7 +842,7 @@ export function OfficeView({
                 </div>
                 {!order.client_id && (
                   <p className="text-[13px] text-muted">
-                    Разовый покупатель — «В долг» и «Частично» недоступны.
+                    «В долг» и «Частично» недоступны разовому покупателю.
                   </p>
                 )}
                 {payChoice === 'debt' && (
@@ -832,7 +875,7 @@ export function OfficeView({
                     />
                     <span className="text-[13px] text-muted tabular-nums">
                       {partialSum >= total
-                        ? 'Это вся сумма — выберите способ оплаты'
+                        ? 'Это вся сумма. Выберите способ оплаты'
                         : `в долг ${formatTenge(Math.max(0, total - partialSum))}`}
                     </span>
                   </div>
@@ -876,7 +919,7 @@ export function OfficeView({
                     )}
                   </div>
                   {order.status === 'issued' && order.debt_amount > 0 && (
-                    <div className="text-[12px] text-muted mt-0.5">Товар выдан — долг гасится у клиента</div>
+                    <div className="text-[12px] text-muted mt-0.5">Товар выдан. Долг гасится во вкладке «Клиенты и долги»</div>
                   )}
                 </div>
                 {order.status !== 'issued' ? (
@@ -923,7 +966,7 @@ export function OfficeView({
                           {it.qty} {it.unit} × {formatTenge(it.unit_price)}
                         </div>
                       </td>
-                      <td className="text-[13px] text-muted hidden sm:table-cell">{it.shelf}</td>
+                      <td className="hidden sm:table-cell">{it.shelf && <span className="t-shelf">{it.shelf}</span>}</td>
                       <td className="text-right tabular-nums whitespace-nowrap hidden sm:table-cell">
                         {it.qty} {it.unit}
                       </td>
@@ -1168,7 +1211,7 @@ export function OfficeView({
                         <td className="text-ink">{p.name}</td>
                         <td
                           className={`text-right tabular-nums whitespace-nowrap ${
-                            saved !== undefined ? 'text-faint line-through' : 'text-muted'
+                            saved !== undefined ? 'text-muted line-through' : 'text-muted'
                           }`}
                         >
                           {formatTenge(base)}
@@ -1178,6 +1221,8 @@ export function OfficeView({
                             type="number"
                             inputMode="numeric"
                             min={0}
+                            max={MAX_PRICE}
+                            data-clamp
                             aria-label={`Своя цена: ${p.name}`}
                             value={priceDrafts[p.id] ?? ''}
                             onChange={(e) => setPriceDrafts((prev) => ({ ...prev, [p.id]: e.target.value }))}
@@ -1249,10 +1294,13 @@ export function OfficeView({
               <input
                 id="nc-phone"
                 type="tel"
+                inputMode="tel"
+                autoComplete="tel"
                 value={ncPhone}
-                onChange={(e) => setNcPhone(e.target.value)}
-                placeholder="+7 707 000 00 00"
-                className="t-input w-full"
+                onChange={(e) => setNcPhone(cleanPhoneInput(e.target.value))}
+                placeholder="+7 707 123 45 67"
+                aria-invalid={ncPhone.trim() !== '' && phoneError(ncPhone) !== null}
+                className="t-input w-full tabular-nums"
               />
             </div>
             <div>

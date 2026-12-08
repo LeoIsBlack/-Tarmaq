@@ -23,6 +23,8 @@ export function BarcodeScannerModal({
   const [manualCode, setManualCode] = useState('');
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
+  const [photoState, setPhotoState] = useState<'idle' | 'reading' | 'failed'>('idle');
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   // Родитель передаёт новую функцию при каждой перерисовке — камера от этого перезапускаться не должна
   const onDetectedRef = useRef(onDetected);
@@ -31,30 +33,32 @@ export function BarcodeScannerModal({
   useEffect(() => {
     if (!open) return;
     setManualCode('');
+    setPhotoState('idle');
     setCameraError(null);
     setCameraActive(false);
 
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-      setCameraError(
-        'Камера в браузере работает только по защищённому адресу (https). Здесь введите код вручную или сканером ТСД.'
-      );
+      setCameraError('Живая камера здесь недоступна. Сфотографируйте штрихкод, и код распознается с фото.');
       return;
     }
 
     let cancelled = false;
     let detected = false;
     const scanner = new Html5Qrcode(regionId);
+    const clearRegion = () => {
+      try {
+        scanner.clear();
+      } catch {
+        // камера уже освобождена
+      }
+    };
+    // stop() бросает ошибку сразу, если камера так и не запустилась
     const release = () => {
-      scanner
-        .stop()
+      if (!scanner.isScanning) return clearRegion();
+      Promise.resolve()
+        .then(() => scanner.stop())
         .catch(() => undefined)
-        .finally(() => {
-          try {
-            scanner.clear();
-          } catch {
-            // камера уже освобождена
-          }
-        });
+        .finally(clearRegion);
     };
 
     scanner
@@ -64,8 +68,8 @@ export function BarcodeScannerModal({
         (decodedText) => {
           if (detected) return;
           detected = true;
-          scanner
-            .stop()
+          Promise.resolve()
+            .then(() => scanner.stop())
             .catch(() => undefined)
             .finally(() => {
               setCameraActive(false);
@@ -80,7 +84,7 @@ export function BarcodeScannerModal({
         else setCameraActive(true);
       })
       .catch(() => {
-        if (!cancelled) setCameraError('Камера не включилась. Разрешите доступ к камере или введите код вручную.');
+        if (!cancelled) setCameraError('Камера не включилась. Сфотографируйте штрихкод или разрешите доступ к камере.');
       });
 
     return () => {
@@ -89,6 +93,27 @@ export function BarcodeScannerModal({
       setCameraActive(false);
     };
   }, [open, regionId]);
+
+  // Фото с камеры телефона работает и по обычному http: распознаём код с картинки
+  const readPhoto = async (file: File | undefined) => {
+    if (!file) return;
+    setPhotoState('reading');
+    const reader = new Html5Qrcode(`${regionId}-photo`);
+    try {
+      const text = await reader.scanFile(file, false);
+      setPhotoState('idle');
+      onDetectedRef.current(text.trim());
+    } catch {
+      setPhotoState('failed');
+    } finally {
+      try {
+        reader.clear();
+      } catch {
+        // нечего очищать
+      }
+      if (photoInputRef.current) photoInputRef.current.value = '';
+    }
+  };
 
   const submitManual = (e: React.FormEvent) => {
     e.preventDefault();
@@ -99,10 +124,35 @@ export function BarcodeScannerModal({
   return (
     <TarmaqModal open={open} title={title} icon={<Camera className="h-5 w-5" />} maxWidthClass="max-w-md" onClose={onClose}>
       <div className="space-y-3">
-        <p className="text-[14px] text-muted">{hint}</p>
+        {!cameraError && <p className="text-[14px] text-muted">{hint}</p>}
 
         {cameraError ? (
-          <div className="rounded-[12px] bg-warning-soft px-3.5 py-3 text-[14px] text-ink">{cameraError}</div>
+          <div className="space-y-2.5">
+            <p className="text-[14px] text-muted">{cameraError}</p>
+            <button
+              type="button"
+              onClick={() => photoInputRef.current?.click()}
+              disabled={photoState === 'reading'}
+              className="t-btn-primary w-full !h-12"
+            >
+              <Camera className="h-5 w-5" />
+              {photoState === 'reading' ? 'Распознаём…' : 'Сфотографировать штрихкод'}
+            </button>
+            {photoState === 'failed' && (
+              <p role="alert" className="text-[13px] text-danger">
+                Код на фото не найден. Снимите ближе, чтобы штрихкод занял почти весь кадр.
+              </p>
+            )}
+            <input
+              ref={photoInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              onChange={(e) => readPhoto(e.target.files?.[0])}
+            />
+            <div id={`${regionId}-photo`} className="hidden" />
+          </div>
         ) : (
           <div className="relative overflow-hidden rounded-[14px] bg-black min-h-[210px] flex items-center justify-center">
             <div id={regionId} className="w-full" />
@@ -121,7 +171,7 @@ export function BarcodeScannerModal({
             value={manualCode}
             onChange={(e) => setManualCode(e.target.value)}
             aria-label="Код вручную"
-            placeholder="Или введите код вручную"
+            placeholder="Или введите код"
             className="t-input flex-1"
           />
           <button type="submit" disabled={!manualCode.trim()} className="t-btn-primary">

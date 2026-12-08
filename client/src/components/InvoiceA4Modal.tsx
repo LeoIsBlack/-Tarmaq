@@ -74,7 +74,7 @@ function InvoiceSheet({
       </div>
 
       <div className="mt-4 flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-xl font-extrabold tracking-tight">Расходная накладная № {order.order_number}</h2>
+        <h2 className="text-xl font-bold tracking-tight">Расходная накладная № {order.order_number}</h2>
         <div className="text-xs text-muted tabular-nums">{formatDateTime(order.created_at)}</div>
       </div>
 
@@ -161,7 +161,7 @@ function InvoiceSheet({
           )}
         </div>
         <div className="text-right space-y-0.5 tabular-nums">
-          <div className="text-base font-extrabold">Итого: {formatTenge(order.total_amount)}</div>
+          <div className="text-base font-bold">Итого: {formatTenge(order.total_amount)}</div>
           {order.payment_status === 'partial' && (
             <div className="text-xs">Оплачено: {formatTenge(order.paid_amount)}</div>
           )}
@@ -231,7 +231,7 @@ export function InvoiceA4Modal({ open, order, items, client, settings, onClose, 
   const handleCopyLink = async () => {
     try {
       await navigator.clipboard.writeText(link);
-      onNotify?.('Ссылка скопирована', 'Отправьте её клиенту — там накладная и QR для склада');
+      onNotify?.('Ссылка скопирована', 'Отправьте её клиенту. По ссылке он откроет накладную и QR для склада');
     } catch {
       onNotify?.('Ссылка для клиента', link);
     }

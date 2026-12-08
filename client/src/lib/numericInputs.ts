@@ -46,6 +46,10 @@ export function installNumericInputBehavior(): void {
       if (/^0+\d/.test(value)) {
         setNativeValue.call(el, value.replace(/^0+(?=\d)/, ''));
       }
+      // data-clamp: число больше max сразу заменяется на max (цены, остатки, количество)
+      if (el.dataset.clamp !== undefined && el.max !== '' && Number(el.value) > Number(el.max)) {
+        setNativeValue.call(el, el.max);
+      }
     },
     true
   );

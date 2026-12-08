@@ -5,6 +5,9 @@ import { Check, Printer, Search } from 'lucide-react';
 import type { Product } from '../types';
 import { formatTenge } from '../lib/api';
 import { useHotkeys } from '../hooks/useHotkeys';
+import { useBarcodeWedge } from '../hooks/useBarcodeWedge';
+import { normalizeBarcode } from '../lib/limits';
+import { ScanButton } from './ScanButton';
 
 interface LabelPrintPanelProps {
   products: Product[];
@@ -83,7 +86,7 @@ function ThermalLabel({
         <div className="flex items-center justify-between gap-1 border-t border-black/15 pt-0.5">
           <span className="text-[8px] truncate">{footLeft}</span>
           {showPrice && (
-            <span className={`font-extrabold tabular-nums ${isLarge ? 'text-[11px]' : 'text-[9px]'}`}>
+            <span className={`font-bold tabular-nums ${isLarge ? 'text-[11px]' : 'text-[9px]'}`}>
               {formatTenge(codeType === 'box' ? product.wholesale_price * product.pack_size : product.wholesale_price)}
             </span>
           )}
@@ -176,6 +179,25 @@ export function LabelPrintPanel({ products, onNotify }: LabelPrintPanelProps) {
     });
   };
 
+  // Скан товара: отмечает его для печати, каждый следующий скан — ещё одна этикетка
+  const addByBarcode = (raw: string) => {
+    const code = normalizeBarcode(raw.trim());
+    if (!code) return;
+    const p = products.find((x) => x.barcode === code || x.box_barcode === code);
+    if (!p) {
+      onNotify?.('error', 'Товар не найден', `Штрихкода ${code} нет в каталоге`);
+      return;
+    }
+    if (!labelCode(p, codeType)) {
+      onNotify?.('warning', 'Нет штрихкода коробки', p.name);
+      return;
+    }
+    setSelected((prev) => ({ ...prev, [p.id]: Math.min(MAX_COPIES, (prev[p.id] || 0) + 1) }));
+    onNotify?.('success', p.name, `Этикеток: ${Math.min(MAX_COPIES, (selected[p.id] || 0) + 1)}`);
+  };
+
+  useBarcodeWedge(addByBarcode, true);
+
   const toggleAll = () => {
     setSelected((prev) => {
       const next = { ...prev };
@@ -222,10 +244,19 @@ export function LabelPrintPanel({ products, onNotify }: LabelPrintPanelProps) {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 aria-label="Поиск товара"
-                placeholder="Название или штрихкод"
+                placeholder="Название или код"
                 className="t-input w-full !pl-9"
+                onKeyDown={(e) => {
+                  // сканер в поле поиска: код и Enter
+                  if (e.key === 'Enter' && /^d{8,}$/.test(normalizeBarcode(query.trim()))) {
+                    e.preventDefault();
+                    addByBarcode(query);
+                    setQuery('');
+                  }
+                }}
               />
             </div>
+            <ScanButton onCode={addByBarcode} title="Добавить товар сканом" />
 
             <div className="t-tabs" role="radiogroup" aria-label="Размер этикетки">
               {(['58x40', '40x30'] as const).map((s) => (
@@ -401,7 +432,7 @@ export function LabelPrintPanel({ products, onNotify }: LabelPrintPanelProps) {
 
             <div className="p-4 bg-fill min-h-[280px]">
               {labelsQueue.length === 0 ? (
-                <div className="py-16 text-center text-[14px] text-muted">Отметьте товары — здесь появятся этикетки</div>
+                <div className="py-16 text-center text-[14px] text-muted">Отметьте товары, и здесь появятся этикетки</div>
               ) : (
                 <div className="flex flex-wrap gap-3 justify-center sm:justify-start">
                   {labelsQueue.slice(0, PREVIEW_LIMIT).map((item) => (
@@ -430,7 +461,7 @@ export function LabelPrintPanel({ products, onNotify }: LabelPrintPanelProps) {
             <button
               type="button"
               onClick={handlePrint}
-              className="t-btn-primary w-full !h-14 !rounded-[16px] !text-[17px] shadow-[0_8px_24px_rgba(47,107,234,0.35)]"
+              className="t-btn-primary w-full !h-14 !rounded-[16px] !text-[17px] shadow-[0_8px_24px_rgba(15,30,54,0.18)]"
             >
               <Printer className="h-5 w-5" />
               Печать · {labelsQueue.length}

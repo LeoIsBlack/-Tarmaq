@@ -152,7 +152,7 @@ export function Select<T extends string | number>({
       className="overflow-auto overscroll-contain outline-none p-1.5"
       style={mobile ? { maxHeight: '60vh' } : { maxHeight: pos ? pos.maxHeight - (withSearch ? 52 : 0) : 320 }}
     >
-      {filtered.length === 0 && <li className="px-3 py-3 text-[14px] text-faint">Ничего не найдено</li>}
+      {filtered.length === 0 && <li className="px-3 py-3 text-[14px] text-muted">Ничего не найдено</li>}
       {filtered.map((o, i) => {
         const isSel = o.value === value;
         return (
@@ -169,7 +169,7 @@ export function Select<T extends string | number>({
           >
             <span className="min-w-0 flex-1 py-1.5">
               <span className="block truncate">{o.label}</span>
-              {o.hint && <span className="block truncate text-[12px] font-normal text-faint">{o.hint}</span>}
+              {o.hint && <span className="block truncate text-[12px] font-normal text-muted">{o.hint}</span>}
             </span>
             {isSel && <Check className="h-4 w-4 shrink-0" strokeWidth={2.5} />}
           </li>

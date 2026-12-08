@@ -41,6 +41,49 @@ export function createApiRouter(port) {
 
   const toInt = (val, fallback = 0) => Math.trunc(toNum(val, fallback));
 
+  // Пределы для оптовой базы (те же в client/src/lib/limits.ts)
+  const MAX_PRICE = 100_000_000;
+  const MAX_LINE_QTY = 99_999;
+  const MAX_STOCK = 9_999_999;
+  const MAX_PACK = 10_000;
+  const MAX_ORDER_TOTAL = 100_000_000; // одна накладная, ₸
+  const fmtLimit = (n) => n.toLocaleString('ru-RU');
+
+  /** Проверка цен, коробки и остатка товара; возвращает текст ошибки или null */
+  const productLimitError = ({ wholesale, bulk, pack, stock }) => {
+    if (wholesale > MAX_PRICE || bulk > MAX_PRICE) return `Цена не больше ${fmtLimit(MAX_PRICE)} ₸`;
+    if (pack > MAX_PACK) return `В коробке не больше ${fmtLimit(MAX_PACK)} шт`;
+    if (stock < 0 || stock > MAX_STOCK) return `Остаток от 0 до ${fmtLimit(MAX_STOCK)}`;
+    return null;
+  };
+
+  // Штрихкод: только цифры, 8–14 знаков (EAN-8, UPC-12, EAN-13, ITF-14)
+  const barcodeError = (raw, label = 'Штрихкод') => {
+    const s = cleanStr(raw, '');
+    if (!s) return null;
+    return /^\d{8,14}$/.test(s) ? null : `${label}: от 8 до 14 цифр`;
+  };
+  // Сканер прислал один код несколько раз подряд — оставляем один
+  const normalizeScan = (raw) => {
+    const s = cleanStr(raw, '').replace(/\s+/g, '');
+    if (/^\d+$/.test(s) && s.length > 14) {
+      for (let len = 8; len <= 14; len++) {
+        if (s.length % len === 0 && s === s.slice(0, len).repeat(s.length / len)) return s.slice(0, len);
+      }
+    }
+    return s;
+  };
+
+  /** Телефон: только цифры, +, пробелы, скобки, дефис; если указан — 10–12 цифр */
+  const phoneError = (raw) => {
+    const s = cleanStr(raw, '');
+    if (!s) return null;
+    if (!/^[+\d\s()-]*$/.test(s)) return 'В телефоне могут быть только цифры';
+    const digits = s.replace(/\D/g, '').length;
+    if (digits < 10 || digits > 12) return 'Телефон: 10–12 цифр, например +7 701 123 45 67';
+    return null;
+  };
+
   function getOrderWithDetails(orderId) {
     const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId);
     if (!order) return null;
@@ -132,7 +175,7 @@ export function createApiRouter(port) {
   });
 
   router.get('/products/lookup', (req, res) => {
-    const code = cleanStr(req.query.code);
+    const code = normalizeScan(req.query.code);
     if (!code) {
       return res.status(400).json({ error: 'MISSING_CODE', message: 'Не указан штрихкод' });
     }
@@ -178,8 +221,24 @@ export function createApiRouter(port) {
     // Пустая или нулевая цена крупного опта = цена опта, иначе товар уйдёт крупному клиенту за 0 ₸
     const bulkRaw = toNum(body.bulk_price, 0);
     const bulk = bulkRaw > 0 ? bulkRaw : wholesale;
+    if (bulk > wholesale) {
+      return res.status(400).json({ error: 'VALIDATION', message: 'Крупный опт не может быть дороже опта' });
+    }
+    const limitErr = productLimitError({
+      wholesale,
+      bulk,
+      pack: toInt(body.pack_size, 1),
+      stock: toInt(body.stock, 0)
+    });
+    if (limitErr) {
+      return res.status(400).json({ error: 'VALIDATION', message: limitErr });
+    }
     const ownBarcode = nullableStr(body.barcode);
     const boxBarcode = nullableStr(body.box_barcode);
+    const codeErr = barcodeError(ownBarcode) || barcodeError(boxBarcode, 'Штрихкод коробки');
+    if (codeErr) {
+      return res.status(400).json({ error: 'VALIDATION', message: codeErr });
+    }
     const conflict = barcodeConflict(ownBarcode, boxBarcode, null);
     if (conflict) {
       return res.status(400).json({ error: 'DUPLICATE_BARCODE', message: conflict });
@@ -226,6 +285,15 @@ export function createApiRouter(port) {
     if (!name) {
       return res.status(400).json({ error: 'VALIDATION', message: 'Название не может быть пустым' });
     }
+    // проверяем только изменённые коды, чтобы старая запись не мешала поправить цену
+    const codeErr =
+      (body.barcode != null && cleanStr(body.barcode) !== (existing.barcode || '') ? barcodeError(body.barcode) : null) ||
+      (body.box_barcode != null && cleanStr(body.box_barcode) !== (existing.box_barcode || '')
+        ? barcodeError(body.box_barcode, 'Штрихкод коробки')
+        : null);
+    if (codeErr) {
+      return res.status(400).json({ error: 'VALIDATION', message: codeErr });
+    }
     const conflict = barcodeConflict(
       nullableStr(body.barcode ?? existing.barcode),
       nullableStr(body.box_barcode ?? existing.box_barcode),
@@ -240,6 +308,20 @@ export function createApiRouter(port) {
     }
     const bulkRaw = toNum(body.bulk_price ?? existing.bulk_price, 0);
     const bulk = bulkRaw > 0 ? bulkRaw : wholesale;
+    const pricesChanged = wholesale !== existing.wholesale_price || bulk !== existing.bulk_price;
+    if (pricesChanged && bulk > wholesale) {
+      return res.status(400).json({ error: 'VALIDATION', message: 'Крупный опт не может быть дороже опта' });
+    }
+    const limitErr = productLimitError({
+      wholesale,
+      bulk,
+      pack: toInt(body.pack_size ?? existing.pack_size, 1),
+      // старый остаток (может уйти в минус после выдачи) не мешает поменять цену
+      stock: body.stock != null && toInt(body.stock, 0) !== existing.stock ? toInt(body.stock, 0) : 0
+    });
+    if (limitErr) {
+      return res.status(400).json({ error: 'VALIDATION', message: limitErr });
+    }
     try {
       db.prepare(`
         UPDATE products
@@ -312,8 +394,10 @@ export function createApiRouter(port) {
           continue;
         }
         const sku = nullableStr(raw.sku);
-        let barcode = nullableStr(raw.barcode);
-        const boxBarcode = nullableStr(raw.box_barcode);
+        let barcode = nullableStr(normalizeScan(raw.barcode));
+        if (barcodeError(barcode)) barcode = null;
+        let boxBarcode = nullableStr(normalizeScan(raw.box_barcode));
+        if (barcodeError(boxBarcode)) boxBarcode = null;
         const packIn = given(raw.pack_size) ? Math.max(1, toInt(raw.pack_size, 1)) : null;
         const unitIn = nullableStr(raw.unit);
         const categoryIn = nullableStr(raw.category);
@@ -322,6 +406,10 @@ export function createApiRouter(port) {
         const bulkIn = Math.max(0, toNum(raw.bulk_price, 0));
         const stockIn = given(raw.stock) ? Math.max(0, toInt(raw.stock, 0)) : null;
         const emoji = cleanStr(raw.emoji, '📦') || '📦';
+        if (productLimitError({ wholesale: wholesaleIn, bulk: bulkIn, pack: packIn ?? 1, stock: stockIn ?? 0 })) {
+          skipped += 1;
+          continue;
+        }
 
         let existing = barcode ? findByBarcode.get(barcode) : null;
         if (!existing && sku) {
@@ -332,7 +420,10 @@ export function createApiRouter(port) {
           const wholesale = wholesaleIn > 0 ? wholesaleIn : existing.wholesale_price;
           // Крупный опт «как опт» следует за новой ценой опта; свой крупный опт сохраняется
           const bulk =
-            bulkIn > 0 ? bulkIn : existing.bulk_price === existing.wholesale_price ? wholesale : existing.bulk_price;
+            Math.min(
+              wholesale,
+              bulkIn > 0 ? bulkIn : existing.bulk_price === existing.wholesale_price ? wholesale : existing.bulk_price
+            );
           updateStmt.run(
             name,
             boxBarcode ?? existing.box_barcode,
@@ -351,7 +442,7 @@ export function createApiRouter(port) {
           noPrice += 1;
         } else {
           const wholesale = wholesaleIn;
-          const bulk = bulkIn > 0 ? bulkIn : wholesale;
+          const bulk = bulkIn > 0 ? Math.min(bulkIn, wholesale) : wholesale;
           const packSize = packIn ?? 1;
           const unit = unitIn ?? 'шт';
           const category = categoryIn ?? 'Общее';
@@ -404,6 +495,10 @@ export function createApiRouter(port) {
     if (!name) {
       return res.status(400).json({ error: 'VALIDATION', message: 'Введите название или имя клиента' });
     }
+    const phoneErr = phoneError(body.phone);
+    if (phoneErr) {
+      return res.status(400).json({ error: 'VALIDATION', message: phoneErr });
+    }
     const tier = body.price_tier === 'bulk' ? 'bulk' : 'wholesale';
     const info = db
       .prepare(`
@@ -431,6 +526,10 @@ export function createApiRouter(port) {
     }
     const body = req.body || {};
     const name = cleanStr(body.name, existing.name);
+    const phoneErr = body.phone !== undefined ? phoneError(body.phone) : null;
+    if (phoneErr) {
+      return res.status(400).json({ error: 'VALIDATION', message: phoneErr });
+    }
     const tier =
       body.price_tier === 'bulk'
         ? 'bulk'
@@ -467,6 +566,9 @@ export function createApiRouter(port) {
 
     if (!Number.isFinite(clientId) || !Number.isFinite(productId)) {
       return res.status(400).json({ error: 'VALIDATION', message: 'Некорректные ID' });
+    }
+    if (Number(customPriceRaw) > MAX_PRICE) {
+      return res.status(400).json({ error: 'VALIDATION', message: `Цена не больше ${fmtLimit(MAX_PRICE)} ₸` });
     }
 
     if (customPriceRaw === null || customPriceRaw === '' || customPriceRaw === undefined || Number(customPriceRaw) <= 0) {
@@ -645,6 +747,16 @@ export function createApiRouter(port) {
       return res.status(400).json({ error: 'EMPTY_CART', message: 'В заказе нет товаров' });
     }
 
+    const badLine = rawItems.find(
+      (it) => toInt(it?.qty, 1) > MAX_LINE_QTY || toNum(it?.unit_price, 0) > MAX_PRICE
+    );
+    if (badLine) {
+      return res.status(400).json({
+        error: 'VALIDATION',
+        message: `В строке накладной не больше ${fmtLimit(MAX_LINE_QTY)} шт и цена не больше ${fmtLimit(MAX_PRICE)} ₸`
+      });
+    }
+
     const clientId = body.client_id ? Number(body.client_id) : null;
     const client = clientId ? db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId) : null;
     const clientName = cleanStr(body.client_name, client?.name || 'Разовый покупатель');
@@ -719,6 +831,9 @@ export function createApiRouter(port) {
       }
 
       totalAmount = Math.round(totalAmount * 100) / 100;
+      if (totalAmount > MAX_ORDER_TOTAL) {
+        throw new HttpError(400, 'VALIDATION', `Сумма накладной не больше ${fmtLimit(MAX_ORDER_TOTAL)} ₸`);
+      }
 
       const info = db
         .prepare(`
@@ -777,7 +892,8 @@ export function createApiRouter(port) {
       orderNumber: details.order.order_number,
       offlineId: details.order.offline_id,
       clientName: details.order.client_name,
-      totalAmount: details.order.total_amount
+      totalAmount: details.order.total_amount,
+      paymentStatus: details.order.payment_status
     });
     if (payment) broadcast('client_updated', { clientId: details.order.client_id });
     res.status(201).json(details);
@@ -917,7 +1033,7 @@ export function createApiRouter(port) {
   // Per-unit scan check at the warehouse. A box barcode counts as pack_size units.
   router.post('/orders/:id/scan', (req, res) => {
     const orderId = Number(req.params.id);
-    const code = cleanStr(req.body?.code);
+    const code = normalizeScan(req.body?.code);
     if (!code) {
       return res.status(400).json({ error: 'MISSING_CODE', message: 'Пустой код' });
     }

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useFreshKeys } from '../hooks/useFreshKeys';
 import { ArrowLeft, Camera, CheckCircle2, Minus, PackageCheck, Printer, QrCode, ScanLine, XCircle } from 'lucide-react';
 import type { Client, Order, OrderItem, Product, Settings } from '../types';
 import {
@@ -82,6 +83,8 @@ interface WarehouseViewProps {
 
 export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: WarehouseViewProps) {
   const [queueTab, setQueueTab] = useState<'pending' | 'issued'>('pending');
+  // Новая накладная или «оплачена — можно выдавать» — строка мягко подсвечивается
+  const freshRows = useFreshKeys(useMemo(() => orders.map((o) => `${o.id}:${o.status}`), [orders]));
   const [qrInput, setQrInput] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   // Строку подсвечиваем и открываем по Enter, только если её выбрали стрелками или что-то ввели в поиск
@@ -374,7 +377,7 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
 
         {isIssued && warnIssued && (
           <div className="t-panel p-4 !bg-danger-soft" role="alert">
-            <div className="text-[17px] font-bold text-danger">Уже выдана — повторно не выдавать</div>
+            <div className="text-[17px] font-bold text-danger">Уже выдана. Повторно не выдавать</div>
             <div className="text-[14px] text-ink mt-0.5">
               {formatDateTime(order.issued_at)} · {order.issued_by || 'Кладовщик'}
             </div>
@@ -395,7 +398,7 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
 
         {isCancelled && (
           <div className="t-panel p-4 !bg-danger-soft" role="alert">
-            <div className="text-[17px] font-bold text-danger">Накладная отменена — не выдавать</div>
+            <div className="text-[17px] font-bold text-danger">Накладная отменена. Не выдавать</div>
           </div>
         )}
 
@@ -415,7 +418,7 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
                 <div className="text-[13px] text-muted">Проверено</div>
                 <div className="text-[28px] font-bold tracking-tight tabular-nums leading-none mt-1">
                   {pickedUnits}
-                  <span className="text-faint"> из {totalUnits} шт</span>
+                  <span className="text-muted"> из {totalUnits} шт</span>
                 </div>
               </div>
               <button type="button" onClick={() => setScannerOpen(true)} className="t-btn-secondary">
@@ -432,7 +435,7 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
               aria-label="Проверено товаров"
             >
               <div
-                className={`h-full rounded-full transition-all duration-300 ${allPicked ? 'bg-success' : 'bg-accent'}`}
+                className={`h-full rounded-full transition-[width] duration-300 ${allPicked ? 'bg-success' : 'bg-accent'}`}
                 style={{ width: `${pct}%` }}
               />
             </div>
@@ -451,7 +454,7 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
               {!lastScan ? (
                 <>
                   <ScanLine className="h-5 w-5 shrink-0" />
-                  {allPicked ? 'Всё проверено — можно выдавать' : 'Сканируйте каждый товар: 1 скан = 1 шт'}
+                  {allPicked ? 'Всё проверено, можно выдавать' : 'Сканируйте каждый товар: 1 скан = 1 шт'}
                 </>
               ) : lastScan.ok ? (
                 <>
@@ -481,7 +484,7 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
                 className={`flex items-center gap-3 px-4 py-3 ${done && !locked ? 'bg-success-soft' : ''} ${flash ? 'line-added' : ''}`}
               >
                 <span
-                  className="shrink-0 min-w-12 text-center rounded-[8px] bg-ink px-1.5 py-1 text-[12px] font-bold text-white tabular-nums"
+                  className="shrink-0 min-w-12 text-center rounded-[4px] bg-ink px-1.5 py-1 text-[12px] font-bold tracking-[0.02em] text-white tabular-nums"
                   title="Полка"
                 >
                   {it.shelf || '—'}
@@ -491,7 +494,7 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
                     {it.product_name}
                   </div>
                   <div className="text-[12px] text-muted tabular-nums truncate">
-                    {it.barcode || 'Без штрихкода — отметьте вручную'}
+                    {it.barcode || 'Без штрихкода, отметьте вручную'}
                     {boxes > 0 && (
                       <span className="text-ink font-medium">
                         {' '}
@@ -506,7 +509,7 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
                     onClick={() => setPicked(it, it.picked_qty - 1)}
                     className="h-10 w-10 shrink-0 rounded-full bg-fill text-ink flex items-center justify-center cursor-pointer hover:bg-line"
                     aria-label={`Убрать 1 шт: ${it.product_name}`}
-                    title="Лишний скан — убрать 1 шт"
+                    title="Убрать лишний скан"
                   >
                     <Minus className="h-4 w-4" />
                   </button>
@@ -519,7 +522,7 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
                     </span>
                   ) : (
                     <span className="text-[17px] font-bold">
-                      <span className={it.picked_qty > 0 ? 'text-accent' : 'text-faint'}>{it.picked_qty}</span>
+                      <span className={it.picked_qty > 0 ? 'text-accent' : 'text-muted'}>{it.picked_qty}</span>
                       <span className="text-ink"> / {it.qty}</span>
                     </span>
                   )}
@@ -551,7 +554,7 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
                       (e.target as HTMLInputElement).blur();
                     }
                   }}
-                  placeholder="Ваше имя — кто выдаёт"
+                  placeholder="Ваше имя"
                   className="t-input w-full"
                 />
               ) : (
@@ -590,7 +593,7 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
         <BarcodeScannerModal
           open={scannerOpen}
           title="Сканируйте товар"
-          hint="Каждый скан — 1 шт. QR другой накладной откроет её."
+          hint="Один скан добавляет 1 шт. QR другой накладной откроет её."
           onDetected={handleCode}
           onClose={() => setScannerOpen(false)}
         />
@@ -611,7 +614,7 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
   // ---------- Очередь ----------
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-3 gap-2 sm:gap-3" data-tour="wh-kpi">
+      <div className="kpi-strip grid-cols-3" data-tour="wh-kpi">
         <KpiCard label="К выдаче" value={String(kpis.ready)} hint="Оплачены" />
         <KpiCard
           label="Ждут оплаты"
@@ -667,13 +670,13 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
           <table className="t-table">
             <thead className="max-sm:hidden">
               <tr>
-                <th className="text-left w-28">Накладная</th>
+                <th className="text-left">Накладная</th>
                 <th className="text-left">Клиент</th>
-                <th className="text-left w-36">{queueTab === 'issued' ? 'Выдана' : 'Создана'}</th>
-                <th className="text-right w-24">Товаров</th>
-                <th className="text-left w-32">Статус</th>
-                <th className="text-right w-28">Сумма</th>
-                <th className="w-32" />
+                <th className="text-left max-xl:hidden">{queueTab === 'issued' ? 'Выдана' : 'Создана'}</th>
+                <th className="text-right max-xl:hidden">Товаров</th>
+                <th className="text-left">Статус</th>
+                <th className="text-right">Сумма</th>
+                <th className="w-px" />
               </tr>
             </thead>
             <tbody>
@@ -697,32 +700,40 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
                         setActiveIndex(idx);
                         openOrderById(o.id);
                       }}
-                      className={`cursor-pointer ${idx === highlightIdx ? 't-row-active' : ''}`}
+                      className={`cursor-pointer ${idx === highlightIdx ? 't-row-active' : ''} ${
+                        freshRows.has(`${o.id}:${o.status}`) ? 'row-fresh' : ''
+                      }`}
                     >
-                      <td className="font-semibold text-ink tabular-nums whitespace-nowrap max-sm:hidden">{o.order_number}</td>
-                      <td className="max-w-[260px] max-sm:max-w-0 max-sm:w-full max-sm:!py-2.5">
+                      <td className="font-semibold text-ink tabular-nums whitespace-nowrap max-sm:hidden">
+                        {o.order_number}
+                        <div className="xl:hidden text-[12px] font-normal text-muted">
+                          {formatWhen(queueTab === 'issued' ? o.issued_at : o.created_at)}
+                        </div>
+                      </td>
+                      <td className="w-full max-w-0 max-sm:!py-2.5">
                         <div className="sm:hidden text-[12px] text-muted tabular-nums">
                           {o.order_number} · {formatWhen(queueTab === 'issued' ? o.issued_at : o.created_at)}
                         </div>
                         <div className="truncate text-ink max-sm:font-semibold">{o.client_name}</div>
+                        <div className="max-sm:hidden xl:hidden text-[12px] text-muted tabular-nums">{o.total_qty || 0} шт</div>
                         <div className="sm:hidden mt-1 flex items-center gap-2 text-[13px] text-muted tabular-nums">
                           <span className={`t-badge ${st.badgeClass}`}>{st.label}</span>
                           {o.total_qty || 0} шт
                         </div>
                       </td>
-                      <td data-l={queueTab === 'issued' ? 'Выдана' : 'Создана'} className="text-[13px] text-muted tabular-nums whitespace-nowrap max-sm:hidden">
+                      <td data-l={queueTab === 'issued' ? 'Выдана' : 'Создана'} className="text-[13px] text-muted tabular-nums whitespace-nowrap max-xl:hidden">
                         {formatWhen(queueTab === 'issued' ? o.issued_at : o.created_at)}
                       </td>
-                      <td data-l="Товаров" className="text-right text-[13px] text-muted tabular-nums whitespace-nowrap max-sm:hidden">
+                      <td data-l="Товаров" className="text-right text-[13px] text-muted tabular-nums whitespace-nowrap max-xl:hidden">
                         {o.total_qty || 0} шт
                       </td>
                       <td data-l="Статус" className="max-sm:hidden">
-                        <span className={`t-badge ${st.badgeClass}`}>{st.label}</span>
+                        <span className={`t-badge ${st.badgeClass} whitespace-nowrap`}>{st.label}</span>
                       </td>
                       <td data-l="Сумма" className="text-right font-semibold tabular-nums text-ink whitespace-nowrap max-sm:hidden">
                         {formatTenge(o.total_amount)}
                       </td>
-                      <td className="text-right">
+                      <td className="text-right whitespace-nowrap">
                         <button
                           type="button"
                           onClick={(e) => {
