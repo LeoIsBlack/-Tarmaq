@@ -611,7 +611,7 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
   // ---------- Очередь ----------
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-3 gap-3" data-tour="wh-kpi">
+      <div className="grid grid-cols-3 gap-2 sm:gap-3" data-tour="wh-kpi">
         <KpiCard label="К выдаче" value={String(kpis.ready)} hint="Оплачены" />
         <KpiCard
           label="Ждут оплаты"
@@ -664,8 +664,8 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
 
       <div className="t-panel overflow-hidden" data-tour="wh-list">
         <div className="lg:max-h-[calc(100vh-280px)] lg:overflow-auto">
-          <table className="t-table t-table-stack">
-            <thead>
+          <table className="t-table">
+            <thead className="max-sm:hidden">
               <tr>
                 <th className="text-left w-28">Накладная</th>
                 <th className="text-left">Клиент</th>
@@ -699,20 +699,27 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
                       }}
                       className={`cursor-pointer ${idx === highlightIdx ? 't-row-active' : ''}`}
                     >
-                      <td className="font-semibold text-ink tabular-nums whitespace-nowrap">{o.order_number}</td>
-                      <td className="max-w-[260px]">
-                        <div className="truncate text-ink">{o.client_name}</div>
+                      <td className="font-semibold text-ink tabular-nums whitespace-nowrap max-sm:hidden">{o.order_number}</td>
+                      <td className="max-w-[260px] max-sm:max-w-0 max-sm:w-full max-sm:!py-2.5">
+                        <div className="sm:hidden text-[12px] text-muted tabular-nums">
+                          {o.order_number} · {formatWhen(queueTab === 'issued' ? o.issued_at : o.created_at)}
+                        </div>
+                        <div className="truncate text-ink max-sm:font-semibold">{o.client_name}</div>
+                        <div className="sm:hidden mt-1 flex items-center gap-2 text-[13px] text-muted tabular-nums">
+                          <span className={`t-badge ${st.badgeClass}`}>{st.label}</span>
+                          {o.total_qty || 0} шт
+                        </div>
                       </td>
-                      <td data-l={queueTab === 'issued' ? 'Выдана' : 'Создана'} className="text-[13px] text-muted tabular-nums whitespace-nowrap">
+                      <td data-l={queueTab === 'issued' ? 'Выдана' : 'Создана'} className="text-[13px] text-muted tabular-nums whitespace-nowrap max-sm:hidden">
                         {formatWhen(queueTab === 'issued' ? o.issued_at : o.created_at)}
                       </td>
-                      <td data-l="Товаров" className="text-right text-[13px] text-muted tabular-nums whitespace-nowrap">
+                      <td data-l="Товаров" className="text-right text-[13px] text-muted tabular-nums whitespace-nowrap max-sm:hidden">
                         {o.total_qty || 0} шт
                       </td>
-                      <td data-l="Статус">
+                      <td data-l="Статус" className="max-sm:hidden">
                         <span className={`t-badge ${st.badgeClass}`}>{st.label}</span>
                       </td>
-                      <td data-l="Сумма" className="text-right font-semibold tabular-nums text-ink whitespace-nowrap">
+                      <td data-l="Сумма" className="text-right font-semibold tabular-nums text-ink whitespace-nowrap max-sm:hidden">
                         {formatTenge(o.total_amount)}
                       </td>
                       <td className="text-right">

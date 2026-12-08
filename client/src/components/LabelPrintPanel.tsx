@@ -390,7 +390,10 @@ export function LabelPrintPanel({ products, onNotify }: LabelPrintPanelProps) {
             </div>
           </section>
 
-          <section className="lg:col-span-5 t-panel overflow-hidden" data-tour="labels-preview">
+          <section
+            className={`lg:col-span-5 t-panel overflow-hidden ${labelsQueue.length === 0 ? 'max-lg:hidden' : ''}`}
+            data-tour="labels-preview"
+          >
             <div className="h-12 px-4 border-b border-line flex items-center justify-between">
               <h2 className="section-title">Так будет на этикетке</h2>
               <span className="text-[13px] text-muted tabular-nums">{labelSize.replace('x', '×')} мм</span>
@@ -420,6 +423,20 @@ export function LabelPrintPanel({ products, onNotify }: LabelPrintPanelProps) {
             </div>
           </section>
         </div>
+
+        {/* Телефон: кнопка печати всегда под пальцем, без прокрутки наверх */}
+        {labelsQueue.length > 0 && (
+          <div className="lg:hidden sticky bottom-[calc(3.5rem+env(safe-area-inset-bottom,0px)+10px)] z-20">
+            <button
+              type="button"
+              onClick={handlePrint}
+              className="t-btn-primary w-full !h-14 !rounded-[16px] !text-[17px] shadow-[0_8px_24px_rgba(47,107,234,0.35)]"
+            >
+              <Printer className="h-5 w-5" />
+              Печать · {labelsQueue.length}
+            </button>
+          </div>
+        )}
       </div>
 
       {createPortal(

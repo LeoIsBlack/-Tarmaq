@@ -342,8 +342,8 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
     <div className="space-y-3">
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" data-tour="prod-kpi">
         <KpiCard label="Товаров" value={String(products.length)} hint={`Категорий: ${categoryNames.length}`} />
-        <KpiCard label="Штук на складе" value={stats.units.toLocaleString('ru-RU')} />
-        <KpiCard label="Склад по оптовой цене" value={formatTenge(stats.value)} />
+        <KpiCard label="Штук на складе" value={stats.units.toLocaleString('ru-RU')} className="max-sm:hidden" />
+        <KpiCard label="Склад по оптовой цене" value={formatTenge(stats.value)} className="max-sm:hidden" />
         <KpiCard
           label="Заканчиваются"
           value={String(stats.low)}
@@ -449,18 +449,18 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
       </div>
 
       <div className="t-panel overflow-hidden" data-tour="prod-list">
-        <div className="max-h-[calc(100vh-280px)] overflow-auto">
-          <table className="t-table t-table-stack stack-one">
+        <div className="sm:max-h-[calc(100vh-280px)] sm:overflow-auto">
+          <table className="t-table">
             <thead>
               <tr>
                 <th className="text-left">Товар</th>
-                <th className="text-left w-40">Штрихкод</th>
-                <th className="text-left w-20">Полка</th>
-                <th className="text-right w-24">В коробке</th>
-                <th className="text-right w-28">Опт</th>
-                <th className="text-right w-28">Крупный опт</th>
+                <th className="text-left w-40 max-sm:hidden">Штрихкод</th>
+                <th className="text-left w-20 max-sm:hidden">Полка</th>
+                <th className="text-right w-24 max-sm:hidden">В коробке</th>
+                <th className="text-right w-28 max-sm:hidden">Опт</th>
+                <th className="text-right w-28 max-sm:hidden">Крупный опт</th>
                 <th className="text-right w-28">Остаток</th>
-                <th className="w-24" />
+                <th className="w-24 max-sm:hidden" />
               </tr>
             </thead>
             <tbody>
@@ -483,28 +483,33 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
                     }}
                     className={`cursor-pointer ${idx === highlightIdx ? 't-row-active' : ''}`}
                   >
-                    <td className="min-w-0">
-                      <div className="font-semibold text-ink leading-snug">{p.name}</div>
-                      <div className="text-[12px] text-muted font-normal">
+                    <td className="min-w-0 max-sm:w-full max-sm:max-w-0 max-sm:!py-2.5">
+                      <div className="font-semibold text-ink leading-snug max-sm:line-clamp-2">{p.name}</div>
+                      <div className="text-[12px] text-muted font-normal max-sm:hidden">
                         {[p.sku, p.category].filter(Boolean).join(' · ')}
                       </div>
+                      <div className="sm:hidden text-[13px] text-muted tabular-nums truncate">
+                        {p.shelf && <>{p.shelf} · </>}
+                        <span className="font-semibold text-ink">{formatTenge(p.wholesale_price)}</span>
+                        {p.bulk_price !== p.wholesale_price && <> · кр. опт {formatTenge(p.bulk_price)}</>}
+                      </div>
                     </td>
-                    <td data-l="Штрихкод" className="text-[13px] text-ink tabular-nums leading-snug">
+                    <td data-l="Штрихкод" className="text-[13px] text-ink tabular-nums leading-snug max-sm:hidden">
                       <div className="text-right sm:text-left">
                         <div>{p.barcode || <span className="text-faint">нет</span>}</div>
                         {p.box_barcode && <div className="text-muted">кор. {p.box_barcode}</div>}
                       </div>
                     </td>
-                    <td data-l="Полка" className="text-[13px] font-semibold text-ink">
+                    <td data-l="Полка" className="text-[13px] font-semibold text-ink max-sm:hidden">
                       {p.shelf}
                     </td>
-                    <td data-l="В коробке" className="text-right tabular-nums text-[13px] text-muted whitespace-nowrap">
+                    <td data-l="В коробке" className="text-right tabular-nums text-[13px] text-muted whitespace-nowrap max-sm:hidden">
                       {p.pack_size > 1 ? `${p.pack_size} ${p.unit}` : ''}
                     </td>
-                    <td data-l="Опт" className="text-right tabular-nums font-semibold text-ink whitespace-nowrap">
+                    <td data-l="Опт" className="text-right tabular-nums font-semibold text-ink whitespace-nowrap max-sm:hidden">
                       {formatTenge(p.wholesale_price)}
                     </td>
-                    <td data-l="Крупный опт" className="text-right tabular-nums text-ink whitespace-nowrap">
+                    <td data-l="Крупный опт" className="text-right tabular-nums text-ink whitespace-nowrap max-sm:hidden">
                       {formatTenge(p.bulk_price)}
                     </td>
                     <td
@@ -515,7 +520,7 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
                     >
                       {p.stock === 0 ? 'Нет' : `${p.stock.toLocaleString('ru-RU')} ${p.unit}`}
                     </td>
-                    <td className="text-right">
+                    <td className="text-right max-sm:hidden">
                       <div className="inline-flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
@@ -554,7 +559,22 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
         onClose={() => setDraft(null)}
         footer={
           <>
-            <button type="button" onClick={() => setDraft(null)} className="t-btn-secondary">
+            {draft?.id ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const p = products.find((x) => x.id === draft.id);
+                  if (p) {
+                    setDraft(null);
+                    void deleteProduct(p);
+                  }
+                }}
+                className="t-btn-secondary !text-danger sm:mr-auto"
+              >
+                Удалить
+              </button>
+            ) : null}
+            <button type="button" onClick={() => setDraft(null)} className="t-btn-secondary max-sm:hidden">
               Отмена
             </button>
             <button

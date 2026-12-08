@@ -537,8 +537,8 @@ export function OfficeView({
       {tab === 'orders' ? (
         <div className="t-panel overflow-hidden" data-tour="office-list">
           <div className="lg:max-h-[calc(100vh-280px)] lg:overflow-auto">
-            <table className="t-table t-table-stack">
-              <thead>
+            <table className="t-table">
+              <thead className="max-sm:hidden">
                 <tr>
                   <th className="text-left w-28">Накладная</th>
                   <th className="text-left">Клиент</th>
@@ -571,19 +571,28 @@ export function OfficeView({
                         }}
                         className={`cursor-pointer ${idx === highlightIdx ? 't-row-active' : ''}`}
                       >
-                        <td className={`font-semibold tabular-nums whitespace-nowrap ${cancelled ? 'text-faint' : 'text-ink'}`}>
+                        <td className={`font-semibold tabular-nums whitespace-nowrap max-sm:hidden ${cancelled ? 'text-faint' : 'text-ink'}`}>
                           {o.order_number}
                         </td>
-                        <td className="max-w-[260px]">
-                          <div className={`truncate ${cancelled ? 'text-faint' : 'text-ink'}`}>{o.client_name}</div>
+                        <td className="max-w-[260px] max-sm:max-w-0 max-sm:w-full max-sm:!py-2.5">
+                          <div className="sm:hidden text-[12px] text-muted tabular-nums">
+                            {o.order_number} · {formatWhen(o.created_at)}
+                          </div>
+                          <div className={`truncate max-sm:font-semibold ${cancelled ? 'text-faint' : 'text-ink'}`}>{o.client_name}</div>
+                          <div className="sm:hidden mt-1 flex flex-wrap gap-1">
+                            <span className={`t-badge ${st.badgeClass}`}>{st.label}</span>
+                            {o.payment_status !== 'unpaid' && !cancelled && (
+                              <span className={`t-badge ${pay.badgeClass}`}>{pay.label}</span>
+                            )}
+                          </div>
                         </td>
-                        <td data-l="Создана" className="text-[13px] text-muted tabular-nums whitespace-nowrap">
+                        <td data-l="Создана" className="text-[13px] text-muted tabular-nums whitespace-nowrap max-sm:hidden">
                           {formatWhen(o.created_at)}
                         </td>
-                        <td data-l="Статус">
+                        <td data-l="Статус" className="max-sm:hidden">
                           <span className={`t-badge ${st.badgeClass}`}>{st.label}</span>
                         </td>
-                        <td data-l="Оплата">
+                        <td data-l="Оплата" className="max-sm:hidden">
                           {o.payment_status !== 'unpaid' && !cancelled && (
                             <span className={`t-badge ${pay.badgeClass}`}>{pay.label}</span>
                           )}
@@ -595,11 +604,14 @@ export function OfficeView({
                           }`}
                         >
                           {formatTenge(o.total_amount)}
+                          {o.debt_amount > 0 && !cancelled && (
+                            <div className="sm:hidden text-[12px] font-semibold text-danger no-underline">долг {formatTenge(o.debt_amount)}</div>
+                          )}
                         </td>
-                        <td data-l="Долг" className="text-right tabular-nums whitespace-nowrap font-semibold text-danger">
+                        <td data-l="Долг" className="text-right tabular-nums whitespace-nowrap font-semibold text-danger max-sm:hidden">
                           {o.debt_amount > 0 && o.status !== 'cancelled' ? formatTenge(o.debt_amount) : ''}
                         </td>
-                        <td className="text-right">
+                        <td className="text-right max-sm:hidden">
                           <div className="inline-flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                             <button
                               type="button"
@@ -713,15 +725,15 @@ export function OfficeView({
         onClose={closeOrder}
         footer={
           order && (
-            <div className="w-full flex flex-wrap items-center justify-between gap-2">
+            <div className="w-full flex flex-wrap items-center justify-between gap-2 max-sm:flex-col-reverse max-sm:items-stretch">
               {order.status === 'new' || order.status === 'ready' ? (
-                <button type="button" onClick={cancelOrder} className="t-btn-danger">
+                <button type="button" onClick={cancelOrder} className="t-btn-danger max-sm:!bg-transparent max-sm:!h-10">
                   Отменить накладную
                 </button>
               ) : (
-                <span />
+                <span className="max-sm:hidden" />
               )}
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2 max-sm:grid max-sm:grid-cols-2">
                 <button type="button" onClick={() => setQrOpen(true)} className="t-btn-secondary">
                   <QrCode className="h-4 w-4 text-muted" />
                   QR для клиента

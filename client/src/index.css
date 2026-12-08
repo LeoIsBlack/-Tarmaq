@@ -295,6 +295,24 @@
     flex-wrap: wrap;
     gap: 6px;
   }
+  /* Окно накладной на телефоне выезжает снизу */
+  @keyframes sheet-in {
+    from { transform: translateY(24px); opacity: 0; }
+    to { transform: none; opacity: 1; }
+  }
+  .sheet-in {
+    animation: sheet-in 0.22s ease-out;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .sheet-in { animation: none; }
+  }
+  /* Лента, которую листают пальцем: полоса прокрутки не нужна */
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
   .t-chip {
     height: 32px;
     display: inline-flex;

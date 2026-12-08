@@ -4,6 +4,8 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Minus,
   Plus,
   Printer,
@@ -179,6 +181,14 @@ export function SellerView({
 
   // «Очистить» стирает всю накладную: первое нажатие только спрашивает
   const [confirmClear, setConfirmClear] = useState(false);
+  // Телефон: накладная и оплата открываются окном поверх каталога
+  const [sheetOpen, setSheetOpen] = useState(false);
+  // Имя продавца вводят один раз: в окне накладной поле показываем, только пока оно пустое
+  const [sellerNameSaved, setSellerNameSaved] = useState(false);
+  useEffect(() => {
+    if (sheetOpen) setSellerNameSaved(sellerName.trim() !== '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sheetOpen]);
   useEffect(() => {
     if (!confirmClear) return;
     const t = setTimeout(() => setConfirmClear(false), 3000);
@@ -493,6 +503,7 @@ export function SellerView({
         if (printOpen) setPrintOpen(false);
         else if (scannerOpen) setScannerOpen(false);
         else if (newClientModal) setNewClientModal(false);
+        else if (sheetOpen) setSheetOpen(false);
       }
     },
     true
@@ -523,9 +534,6 @@ export function SellerView({
       onNotify('error', 'Не удалось создать клиента', err instanceof Error ? err.message : undefined);
     }
   };
-
-  // На телефоне/ТСД каталог показываем только при поиске: иначе он отодвигает накладную за экран
-  const showCatalogOnMobile = scanQuery.trim() !== '' || category !== 'Все';
 
   const payModes: { id: FastPayMode; label: string }[] = [
     { id: 'cash', label: 'Наличные' },
@@ -563,6 +571,80 @@ export function SellerView({
   } as const;
   const readyToSubmit = payDone && !submitting;
 
+  // Накладная опустела (оформили или очистили) — окно больше не нужно
+  useEffect(() => {
+    if (cartLines.length === 0) setSheetOpen(false);
+  }, [cartLines.length]);
+
+  // Пока окно открыто, страница под ним не прокручивается
+  useEffect(() => {
+    if (!sheetOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [sheetOpen]);
+
+  const renderClient = (sfx: string) => (
+    <section className="t-panel p-4 sm:p-5 space-y-3" aria-labelledby={`step-client${sfx}`} data-tour="seller-client">
+      <div className="flex items-center justify-between gap-3">
+        <h2 id={`step-client${sfx}`} className="section-title flex items-center gap-2.5">
+          <StepNum n={1} state={stepState.client} />
+          Покупатель
+        </h2>
+        <button type="button" onClick={() => setNewClientModal(true)} className="t-btn-secondary t-btn-sm !text-accent">
+          <UserPlus className="h-4 w-4" />
+          Новый
+        </button>
+      </div>
+      <Select
+        id={`seller-client${sfx}`}
+        ariaLabel="Покупатель"
+        title="Покупатель"
+        value={selectedClient?.id || 0}
+        onChange={(v) => setSelectedClientId(v)}
+        muted={!selectedClient}
+        searchable={clients.length > 5}
+        className="w-full !font-semibold"
+        options={[
+          { value: 0, label: 'Разовый покупатель (без долга)' },
+          ...clients.map((c) => ({
+            value: c.id,
+            label: c.name,
+            hint: [c.phone, c.debt > 0 ? `долг ${formatTenge(c.debt)}` : ''].filter(Boolean).join(' · ') || undefined
+          }))
+        ]}
+      />
+      {selectedClient && (
+        <div className="flex flex-wrap items-center gap-2 text-[13px]">
+          <span className={`t-badge ${selectedClient.price_tier === 'bulk' ? 'badge-info' : 'badge-neutral'}`}>
+            Цены: {selectedClient.price_tier === 'bulk' ? 'крупный опт' : 'опт'}
+          </span>
+          {selectedClient.debt > 0 ? (
+            <span className="t-badge badge-danger tabular-nums">Долг {formatTenge(selectedClient.debt)}</span>
+          ) : (
+            <span className="t-badge badge-success">Долгов нет</span>
+          )}
+          {selectedClient.phone && <span className="text-muted">{selectedClient.phone}</span>}
+        </div>
+      )}
+      <div className={`items-center gap-2 pt-1 ${sfx && sellerNameSaved ? 'hidden' : 'flex'}`}>
+        <label htmlFor={`seller-name${sfx}`} className="text-[13px] text-muted shrink-0">
+          Продавец
+        </label>
+        <input
+          id={`seller-name${sfx}`}
+          type="text"
+          value={sellerName}
+          onChange={(e) => setSellerName(e.target.value)}
+          placeholder="Введите ваше имя один раз"
+          className={`t-input flex-1 min-w-0 !h-9 !text-[14px] ${sellerName.trim() ? '' : '!bg-warning-soft'}`}
+        />
+      </div>
+    </section>
+  );
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
       {/* ЛЕВАЯ КОЛОНКА: шаг 1 и 2 */}
@@ -596,63 +678,8 @@ export function SellerView({
           </div>
         )}
 
-        {/* Шаг 1. Покупатель */}
-        <section className="t-panel p-4 sm:p-5 space-y-3" aria-labelledby="step-client" data-tour="seller-client">
-          <div className="flex items-center justify-between gap-3">
-            <h2 id="step-client" className="section-title flex items-center gap-2.5">
-              <StepNum n={1} state={stepState.client} />
-              Покупатель
-            </h2>
-            <button type="button" onClick={() => setNewClientModal(true)} className="t-btn-secondary t-btn-sm !text-accent">
-              <UserPlus className="h-4 w-4" />
-              Новый
-            </button>
-          </div>
-          <Select
-            id="seller-client"
-            ariaLabel="Покупатель"
-            title="Покупатель"
-            value={selectedClient?.id || 0}
-            onChange={(v) => setSelectedClientId(v)}
-            muted={!selectedClient}
-            searchable={clients.length > 5}
-            className="w-full !font-semibold"
-            options={[
-              { value: 0, label: 'Разовый покупатель (без долга)' },
-              ...clients.map((c) => ({
-                value: c.id,
-                label: c.name,
-                hint: [c.phone, c.debt > 0 ? `долг ${formatTenge(c.debt)}` : ''].filter(Boolean).join(' · ') || undefined
-              }))
-            ]}
-          />
-          {selectedClient && (
-            <div className="flex flex-wrap items-center gap-2 text-[13px]">
-              <span className={`t-badge ${selectedClient.price_tier === 'bulk' ? 'badge-info' : 'badge-neutral'}`}>
-                Цены: {selectedClient.price_tier === 'bulk' ? 'крупный опт' : 'опт'}
-              </span>
-              {selectedClient.debt > 0 ? (
-                <span className="t-badge badge-danger tabular-nums">Долг {formatTenge(selectedClient.debt)}</span>
-              ) : (
-                <span className="t-badge badge-success">Долгов нет</span>
-              )}
-              {selectedClient.phone && <span className="text-muted">{selectedClient.phone}</span>}
-            </div>
-          )}
-          <div className="flex items-center gap-2 pt-1">
-            <label htmlFor="seller-name" className="text-[13px] text-muted shrink-0">
-              Продавец
-            </label>
-            <input
-              id="seller-name"
-              type="text"
-              value={sellerName}
-              onChange={(e) => setSellerName(e.target.value)}
-              placeholder="Введите ваше имя один раз"
-              className={`t-input flex-1 min-w-0 !h-9 !text-[14px] ${sellerName.trim() ? '' : '!bg-warning-soft'}`}
-            />
-          </div>
-        </section>
+        {/* Шаг 1. Покупатель (на телефоне он внутри окна накладной) */}
+        <div className="hidden lg:block">{renderClient('')}</div>
 
         {/* Шаг 2. Товары */}
         <section
@@ -661,7 +688,7 @@ export function SellerView({
           data-tour="seller-goods"
         >
           <div className="p-4 sm:p-5 space-y-3">
-            <h2 id="step-goods" className="section-title flex items-center gap-2.5">
+            <h2 id="step-goods" className="section-title flex items-center gap-2.5 max-lg:sr-only">
               <StepNum n={2} state={stepState.goods} />
               Товары
             </h2>
@@ -697,7 +724,7 @@ export function SellerView({
                 <span className="hidden sm:inline">Камера</span>
               </button>
             </div>
-            <div className="t-chips">
+            <div className="t-chips max-lg:!flex-nowrap max-lg:overflow-x-auto max-lg:-mx-4 max-lg:px-4 max-lg:sm:-mx-5 max-lg:sm:px-5 no-scrollbar">
               {categories.map((cat) => (
                 <button
                   key={cat}
@@ -707,29 +734,22 @@ export function SellerView({
                     setActiveRowIdx(0);
                     setRowPicked(false);
                   }}
-                  className={`t-chip ${category === cat ? 't-chip-active' : ''}`}
+                  className={`t-chip shrink-0 ${category === cat ? 't-chip-active' : ''}`}
                 >
                   {cat}
                 </button>
               ))}
             </div>
-            {!showCatalogOnMobile && (
-              <p className="lg:hidden text-[13px] text-muted">
-                Отсканируйте штрихкод или найдите товар по названию.
-              </p>
-            )}
           </div>
 
           <div
-            className={`border-t border-line max-h-[55vh] lg:max-h-[calc(100vh-430px)] lg:min-h-[280px] overflow-auto ${
-              showCatalogOnMobile ? '' : 'hidden lg:block'
-            }`}
+            className="border-t border-line lg:max-h-[calc(100vh-430px)] lg:min-h-[280px] lg:overflow-auto"
           >
             <table className="t-table">
-              <thead>
+              <thead className="max-sm:hidden">
                 <tr>
                   <th className="text-left">Товар</th>
-                  <th className="text-right">Цена</th>
+                  <th className="text-right hidden sm:table-cell">Цена</th>
                   <th className="text-right">
                     <span className="sr-only">Добавить</span>
                   </th>
@@ -762,17 +782,25 @@ export function SellerView({
                         className={`cursor-pointer ${isActive ? 't-row-active' : ''}`}
                       >
                         <td className="w-full max-w-0">
-                          <div className="font-medium text-ink truncate">{p.name}</div>
-                          <div className="text-[13px] text-muted flex items-center gap-1.5 whitespace-nowrap">
-                            {p.shelf && <span>Полка {p.shelf}</span>}
+                          <div className="font-medium text-ink line-clamp-2 sm:truncate leading-snug">{p.name}</div>
+                          <div className="sm:hidden mt-0.5 font-semibold text-ink tabular-nums">
+                            {formatTenge(price)}
+                            {source === 'custom' && <span className="ml-1.5 text-[12px] font-medium text-accent">спеццена</span>}
+                          </div>
+                          <div className="text-[13px] text-muted flex items-center gap-1.5 whitespace-nowrap overflow-hidden">
+                            {p.shelf && <span><span className="max-sm:hidden">Полка </span>{p.shelf}</span>}
                             {p.shelf && <span aria-hidden="true">·</span>}
                             <span className={stockClass}>
-                              {p.stock <= 0 ? 'Нет на складе' : p.stock <= 10 ? `Осталось ${p.stock}` : `В наличии ${p.stock}`}
+                              {p.stock <= 0
+                                ? 'Нет на складе'
+                                : p.stock <= 10
+                                ? `Осталось ${p.stock}`
+                                : <><span className="max-sm:hidden">В наличии </span>{p.stock.toLocaleString('ru-RU')}<span className="sm:hidden"> {p.unit}</span></>}
                             </span>
-                            {inCart > 0 && <span className="t-badge badge-info !py-0.5">В накладной {inCart}</span>}
+                            {inCart > 0 && <span className="hidden lg:inline-flex t-badge badge-info !py-0.5">В накладной {inCart}</span>}
                           </div>
                         </td>
-                        <td className="text-right tabular-nums whitespace-nowrap">
+                        <td className="text-right tabular-nums whitespace-nowrap hidden sm:table-cell">
                           <div className="font-semibold text-ink">{formatTenge(price)}</div>
                           {source === 'custom' && <div className="text-[12px] font-medium text-accent">Спеццена</div>}
                         </td>
@@ -791,6 +819,22 @@ export function SellerView({
                                 Кор. ×{p.pack_size}
                               </button>
                             )}
+                            {inCart > 0 && (
+                              <span className="lg:hidden inline-flex items-center rounded-full bg-accent-soft text-accent">
+                                <button
+                                  type="button"
+                                  aria-label={inCart === 1 ? `Убрать: ${p.name}` : `Меньше на 1: ${p.name}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    updateCartQty(p.id, inCart - 1);
+                                  }}
+                                  className="h-10 w-10 rounded-full inline-flex items-center justify-center cursor-pointer"
+                                >
+                                  {inCart === 1 ? <Trash2 className="h-4 w-4" /> : <Minus className="h-4 w-4" strokeWidth={2.5} />}
+                                </button>
+                                <span className="min-w-[1.75rem] text-center text-[16px] font-semibold tabular-nums">{inCart}</span>
+                              </span>
+                            )}
                             <button
                               type="button"
                               aria-label={`Добавить 1: ${p.name}`}
@@ -798,7 +842,7 @@ export function SellerView({
                                 e.stopPropagation();
                                 addProductQty(p, 1, 'unit');
                               }}
-                              className="h-9 w-9 rounded-full bg-accent text-white inline-flex items-center justify-center hover:bg-accent-hover cursor-pointer"
+                              className="h-10 w-10 lg:h-9 lg:w-9 rounded-full bg-accent text-white inline-flex items-center justify-center hover:bg-accent-hover cursor-pointer shrink-0"
                             >
                               <Plus className="h-5 w-5" strokeWidth={2.5} />
                             </button>
@@ -816,11 +860,51 @@ export function SellerView({
             коробку · двойной щелчок — тоже 1 шт
           </div>
         </section>
+
+        {/* Телефон: накладная свёрнута в строку над нижним меню */}
+        {cartLines.length > 0 && (
+          <div className="lg:hidden sticky bottom-[calc(3.5rem+env(safe-area-inset-bottom,0px)+10px)] z-20">
+            <button
+              type="button"
+              onClick={() => setSheetOpen(true)}
+              data-tour="seller-cart-bar"
+              className="w-full h-14 rounded-[16px] bg-accent text-white pl-3 pr-3 flex items-center gap-3 shadow-[0_8px_24px_rgba(47,107,234,0.35)] cursor-pointer active:scale-[0.99] transition-transform"
+            >
+              <span className="h-8 min-w-8 px-2 rounded-full bg-white/20 text-[15px] font-bold tabular-nums inline-flex items-center justify-center">
+                {cartLines.length}
+              </span>
+              <span className="text-[16px] font-semibold">Накладная</span>
+              <span className="ml-auto text-[18px] font-bold tabular-nums whitespace-nowrap">{formatTenge(totalAmount)}</span>
+              <ChevronRight className="h-5 w-5 opacity-80" />
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* ПРАВАЯ КОЛОНКА: накладная и шаг 3 */}
-      <div className="lg:col-span-5 lg:sticky lg:top-[72px] space-y-4 min-w-0">
-        <section className="t-panel" aria-labelledby="cart-title" data-tour="seller-cart">
+      {/* ПРАВАЯ КОЛОНКА: накладная и шаг 3. На телефоне — окно на весь экран */}
+      <div
+        className={`lg:col-span-5 lg:sticky lg:top-[72px] lg:space-y-4 min-w-0 lg:block ${
+          sheetOpen ? 'max-lg:fixed max-lg:inset-0 max-lg:z-40 max-lg:flex max-lg:flex-col max-lg:bg-[var(--bg-main)] sheet-in' : 'max-lg:hidden'
+        }`}
+        role={sheetOpen ? 'dialog' : undefined}
+        aria-label={sheetOpen ? 'Накладная' : undefined}
+      >
+        <div className="lg:hidden safe-top shrink-0 bg-white border-b border-line">
+          <div className="relative h-14 flex items-center px-1">
+            <button
+              type="button"
+              onClick={() => setSheetOpen(false)}
+              className="h-11 pl-1 pr-3 inline-flex items-center text-[16px] text-accent cursor-pointer"
+            >
+              <ChevronLeft className="h-6 w-6" />
+              Товары
+            </button>
+            <span className="absolute left-1/2 -translate-x-1/2 text-[17px] font-semibold">Накладная</span>
+          </div>
+        </div>
+        <div className="max-lg:flex-1 max-lg:overflow-y-auto max-lg:overscroll-contain max-lg:p-3 flex flex-col gap-3 lg:gap-4">
+        <div className="lg:hidden">{renderClient('-m')}</div>
+        <section className="t-panel max-lg:order-2" aria-labelledby="cart-title" data-tour="seller-cart">
           <div className="px-4 sm:px-5 pt-4 sm:pt-5 pb-3 flex items-center justify-between gap-3">
             <div>
               <h2 id="cart-title" className="section-title">Накладная</h2>
@@ -861,12 +945,12 @@ export function SellerView({
                     ref={(el) => {
                       cartRowRefs.current[line.product.id] = el;
                     }}
-                    className={`px-4 sm:px-5 py-3 border-b border-line last:border-b-0 flex items-center gap-3 ${
+                    className={`px-4 sm:px-5 py-3 border-b border-line last:border-b-0 flex items-center gap-2 lg:gap-3 ${
                       flash ? 'line-added' : ''
                     }`}
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="font-medium text-[15px] text-ink truncate">{line.product.name}</div>
+                      <div className="font-medium text-[15px] text-ink line-clamp-2 lg:truncate leading-snug">{line.product.name}</div>
                       <div className="text-[13px] text-muted tabular-nums whitespace-nowrap">
                         {formatTenge(line.unitPrice)} × {line.qty} ={' '}
                         <span className="font-semibold text-ink">{formatTenge(line.qty * line.unitPrice)}</span>
@@ -881,11 +965,14 @@ export function SellerView({
                     <div className="flex items-center rounded-full bg-fill p-0.5 shrink-0">
                       <button
                         type="button"
-                        aria-label="Меньше на 1"
+                        aria-label={line.qty === 1 ? `Удалить: ${line.product.name}` : 'Меньше на 1'}
                         onClick={() => updateCartQty(line.product.id, line.qty - 1)}
-                        className="h-9 w-9 rounded-full flex items-center justify-center text-ink hover:bg-white cursor-pointer"
+                        className="h-10 w-10 lg:h-9 lg:w-9 rounded-full flex items-center justify-center text-ink hover:bg-white cursor-pointer"
                       >
-                        <Minus className="h-4 w-4" strokeWidth={2.5} />
+                        {line.qty === 1 ? (
+                          <Trash2 className="h-4 w-4 lg:hidden" />
+                        ) : null}
+                        <Minus className={`h-4 w-4 ${line.qty === 1 ? 'max-lg:hidden' : ''}`} strokeWidth={2.5} />
                       </button>
                       <QtyInput
                         value={line.qty}
@@ -896,7 +983,7 @@ export function SellerView({
                         type="button"
                         aria-label="Больше на 1"
                         onClick={() => updateCartQty(line.product.id, line.qty + 1)}
-                        className="h-9 w-9 rounded-full flex items-center justify-center text-ink hover:bg-white cursor-pointer"
+                        className="h-10 w-10 lg:h-9 lg:w-9 rounded-full flex items-center justify-center text-ink hover:bg-white cursor-pointer"
                       >
                         <Plus className="h-4 w-4" strokeWidth={2.5} />
                       </button>
@@ -905,7 +992,7 @@ export function SellerView({
                       type="button"
                       aria-label={`Удалить: ${line.product.name}`}
                       onClick={() => updateCartQty(line.product.id, 0)}
-                      className="h-9 w-9 rounded-full inline-flex items-center justify-center text-faint hover:text-danger hover:bg-danger-soft cursor-pointer shrink-0"
+                      className="hidden lg:inline-flex h-9 w-9 rounded-full items-center justify-center text-faint hover:text-danger hover:bg-danger-soft cursor-pointer shrink-0"
                     >
                       <Trash2 className="h-[18px] w-[18px]" />
                     </button>
@@ -919,7 +1006,7 @@ export function SellerView({
         {/* Шаг 3. Оплата */}
         <section
           ref={payRef}
-          className={`t-panel p-4 sm:p-5 space-y-3 ${stepState.pay === 'current' ? 'step-current' : ''}`}
+          className={`t-panel p-4 sm:p-5 space-y-3 max-lg:order-1 scroll-mt-3 ${stepState.pay === 'current' ? 'step-current' : ''}`}
           aria-labelledby="step-pay"
           data-tour="seller-pay"
         >
@@ -988,9 +1075,11 @@ export function SellerView({
           />
         </section>
 
-        {/* Итог: на телефоне прилипает над таб-баром */}
-        <div className="sticky bottom-[calc(3.5rem+env(safe-area-inset-bottom,0px))] lg:static z-20 -mx-3 sm:mx-0 lg:mx-0">
-          <div className="bg-white sm:rounded-[18px] border-t border-line sm:border-0 px-4 sm:px-5 py-3 sm:py-4 shadow-[0_-6px_20px_rgba(0,0,0,0.06)] lg:shadow-[0_1px_2px_rgba(0,0,0,0.04)] space-y-2.5">
+        </div>
+
+        {/* Итог: на телефоне — низ окна накладной */}
+        <div className="shrink-0">
+          <div className="bg-white lg:rounded-[18px] border-t border-line lg:border-0 px-4 lg:px-5 pt-3 pb-[calc(12px+env(safe-area-inset-bottom,0px))] lg:py-4 shadow-[0_-6px_20px_rgba(0,0,0,0.06)] lg:shadow-[0_1px_2px_rgba(0,0,0,0.04)] space-y-2.5">
             <div className="flex items-baseline justify-between gap-3">
               <span className="text-[15px] text-muted">Итого к оплате</span>
               <span className="text-[28px] font-bold tracking-tight tabular-nums whitespace-nowrap">
@@ -999,10 +1088,10 @@ export function SellerView({
             </div>
             <button
               type="button"
-              disabled={cartLines.length === 0 || submitting || !fastPayMode}
+              disabled={cartLines.length === 0 || submitting}
               onClick={() => submitOrder(online)}
               data-tour="submit"
-              className={`t-btn-primary w-full !h-[52px] !text-[17px] !rounded-[14px] ${readyToSubmit ? 'btn-ready' : ''}`}
+              className={`${fastPayMode || !online ? 't-btn-primary' : 't-btn-secondary !text-accent'} w-full !h-[52px] !text-[17px] !rounded-[14px] ${readyToSubmit ? 'btn-ready' : ''}`}
             >
               {!online ? <WifiOff className="h-5 w-5" /> : !submitting && fastPayMode && <Printer className="h-5 w-5" />}
               {submitting ? 'Отправляем…' : mainActionLabel}
@@ -1124,12 +1213,12 @@ export function SellerView({
 function StepNum({ n, state }: { n: number; state: 'done' | 'current' | 'todo' }) {
   if (state === 'done') {
     return (
-      <span className="step-num step-num-done" aria-label={`Шаг ${n} выполнен`}>
+      <span className="step-num step-num-done max-lg:!hidden" aria-label={`Шаг ${n} выполнен`}>
         <Check className="h-3.5 w-3.5" strokeWidth={3} />
       </span>
     );
   }
-  return <span className={`step-num ${state === 'current' ? 'step-num-current' : ''}`}>{n}</span>;
+  return <span className={`step-num max-lg:!hidden ${state === 'current' ? 'step-num-current' : ''}`}>{n}</span>;
 }
 
 /**

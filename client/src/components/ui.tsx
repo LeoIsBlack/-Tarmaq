@@ -94,10 +94,11 @@ interface KpiCardProps {
   value: string;
   hint?: string;
   tone?: 'default' | 'accent' | 'success' | 'warning' | 'danger';
+  className?: string;
 }
 
 /** Показатель: подпись обычным текстом, крупное число, пояснение. Цвет — только у числа. */
-export function KpiCard({ label, value, hint, tone = 'default' }: KpiCardProps) {
+export function KpiCard({ label, value, hint, tone = 'default', className = '' }: KpiCardProps) {
   const valueColor =
     tone === 'accent'
       ? 'text-accent'
@@ -110,14 +111,14 @@ export function KpiCard({ label, value, hint, tone = 'default' }: KpiCardProps) 
       : 'text-ink';
 
   return (
-    <div className="t-panel px-4 py-3.5 min-w-0">
+    <div className={`t-panel px-3.5 py-3 sm:px-4 sm:py-3.5 min-w-0 ${className}`}>
       <div className="text-[13px] font-medium text-muted leading-tight">{label}</div>
       <div
         className={`text-[clamp(20px,5vw,26px)] font-bold tracking-tight tabular-nums leading-tight mt-1 whitespace-nowrap ${valueColor}`}
       >
         {value}
       </div>
-      {hint && <div className="text-[12px] text-muted leading-snug mt-1">{hint}</div>}
+      {hint && <div className="text-[12px] text-muted leading-snug mt-1 max-sm:hidden">{hint}</div>}
     </div>
   );
 }
