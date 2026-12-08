@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
+import { COLORS } from '../lib/colors';
 
 interface QrCodeImgProps {
   value: string;
@@ -22,8 +23,8 @@ export function QrCodeImg({ value, size = 180, className = '', alt = 'QR код'
       margin: 1,
       errorCorrectionLevel: 'M',
       color: {
-        dark: '#1D1D1F',
-        light: '#FFFFFF'
+        dark: COLORS.ink,
+        light: COLORS.white
       }
     })
       .then((url) => {
@@ -42,10 +43,9 @@ export function QrCodeImg({ value, size = 180, className = '', alt = 'QR код'
     return (
       <div
         style={{ width: size, height: size }}
-        className={`flex items-center justify-center rounded-lg border border-slate-200 bg-slate-100 text-xs text-slate-400 ${className}`}
-      >
-        QR...
-      </div>
+        className={`rounded-[10px] bg-fill ${className}`}
+        aria-hidden="true"
+      />
     );
   }
 

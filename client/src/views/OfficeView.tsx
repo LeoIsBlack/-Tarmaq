@@ -1,38 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Banknote,
-  BookOpen,
-  CreditCard,
-  FileText,
-  History,
-  Printer,
-  QrCode,
-  Search,
-  Smartphone,
-  SlidersHorizontal,
-  UserPlus,
-  Users,
-  Wallet,
-  XCircle
-} from 'lucide-react';
-import type {
-  Client,
-  ClientPrice,
-  DebtTransaction,
-  Order,
-  OrderItem,
-  PriceTier,
-  Product,
-  Settings
-} from '../types';
+import { FileText, History, Printer, QrCode, Search, SlidersHorizontal, UserPlus, Users, Wallet } from 'lucide-react';
+import type { Client, ClientPrice, DebtTransaction, Order, OrderItem, PriceTier, Product, Settings } from '../types';
 import {
   apiFetch,
   formatDateTime,
-  formatWhen,
   formatTenge,
+  formatWhen,
+  hasPhysicalKeyboard,
+  isToday,
   orderStatusMeta,
-  paymentMethodLabel,
-  paymentStatusMeta
+  orderVersion,
+  passUrl,
+  paymentMeta,
+  paymentMethodLabel
 } from '../lib/api';
 import { useHotkeys } from '../hooks/useHotkeys';
 import { InvoiceA4Modal } from '../components/InvoiceA4Modal';
@@ -51,6 +31,43 @@ interface OfficeViewProps {
   onNotify: (type: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
 }
 
+type OrderDetails = { order: Order; items: OrderItem[]; client: Client | null };
+type PayChoice = 'cash' | 'kaspi' | 'card' | 'debt' | 'partial';
+
+const PAY_CHOICES: { id: PayChoice; label: string }[] = [
+  { id: 'cash', label: 'Наличные' },
+  { id: 'kaspi', label: 'Kaspi' },
+  { id: 'card', label: 'Карта' },
+  { id: 'debt', label: 'В долг' },
+  { id: 'partial', label: 'Частично' }
+];
+
+const STATUS_FILTERS = [
+  { key: 'all', label: 'Все' },
+  { key: 'new', label: 'К оплате' },
+  { key: 'ready', label: 'К выдаче' },
+  { key: 'issued', label: 'Выдано' },
+  { key: 'debt', label: 'С долгом' }
+] as const;
+
+type StatusFilter = (typeof STATUS_FILTERS)[number]['key'];
+
+/** Как накладная оплачена сейчас — для формы «Изменить оплату» */
+function currentChoice(order: Order): PayChoice | null {
+  if (order.payment_status === 'debt') return 'debt';
+  if (order.payment_status === 'partial') return 'partial';
+  if (order.payment_status === 'paid') {
+    return order.payment_method === 'kaspi' || order.payment_method === 'card' ? order.payment_method : 'cash';
+  }
+  return null;
+}
+
+const LEDGER_LABELS: Record<DebtTransaction['type'], string> = {
+  order_debt: 'Покупка в долг',
+  repayment: 'Погашение',
+  adjustment: 'Списание долга'
+};
+
 export function OfficeView({
   orders,
   clients,
@@ -61,34 +78,35 @@ export function OfficeView({
   onNotify
 }: OfficeViewProps) {
   const [tab, setTab] = useState<'orders' | 'clients'>('orders');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'new' | 'ready' | 'issued' | 'debt'>('all');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [onlyDebtors, setOnlyDebtors] = useState(false);
   const [search, setSearch] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
+  // Строку подсвечиваем и открываем по Enter, только если её выбрали стрелками или что-то ввели в поиск
+  const [navigated, setNavigated] = useState(false);
 
-  const [selectedOrderData, setSelectedOrderData] = useState<{
-    order: Order;
-    items: OrderItem[];
-    client: Client | null;
-  } | null>(null);
+  const [selected, setSelected] = useState<OrderDetails | null>(null);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
-  const [qrPassModalOpen, setQrPassModalOpen] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
 
-  const [payMode, setPayMode] = useState<'paid' | 'debt' | 'partial'>('paid');
-  const [payMethod, setPayMethod] = useState<'cash' | 'kaspi' | 'card' | 'debt' | 'mixed'>('cash');
-  const [partialPaid, setPartialPaid] = useState<string>('');
+  const [payChoice, setPayChoice] = useState<PayChoice | null>(null);
+  const [partialPaid, setPartialPaid] = useState('');
+  const [editingPayment, setEditingPayment] = useState(false);
   const [savingPayment, setSavingPayment] = useState(false);
+  const partialRef = useRef<HTMLInputElement | null>(null);
 
   const [repayClient, setRepayClient] = useState<Client | null>(null);
   const [repayAmount, setRepayAmount] = useState('');
-  const [repayMethod, setRepayMethod] = useState('cash');
+  const [repayMethod, setRepayMethod] = useState<'cash' | 'kaspi' | 'card'>('cash');
   const [repayNote, setRepayNote] = useState('');
+  const [savingRepay, setSavingRepay] = useState(false);
 
   const [ledgerClient, setLedgerClient] = useState<Client | null>(null);
-  const [ledgerRows, setLedgerRows] = useState<DebtTransaction[]>([]);
+  const [ledgerRows, setLedgerRows] = useState<DebtTransaction[] | null>(null);
 
   const [pricesClient, setPricesClient] = useState<Client | null>(null);
   const [priceDrafts, setPriceDrafts] = useState<Record<number, string>>({});
+  const [priceSearch, setPriceSearch] = useState('');
 
   const [newClientOpen, setNewClientOpen] = useState(false);
   const [ncName, setNcName] = useState('');
@@ -99,23 +117,23 @@ export function OfficeView({
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    searchRef.current?.focus();
+    if (hasPhysicalKeyboard()) searchRef.current?.focus();
   }, [tab]);
 
   useHotkeys(
     {
       F9: () => {
-        if (selectedOrderData) setInvoiceOpen(true);
+        if (selected) setInvoiceOpen(true);
       }
     },
-    Boolean(selectedOrderData)
+    Boolean(selected)
   );
 
   const filteredOrders = useMemo(() => {
     const q = search.trim().toLowerCase();
     return orders.filter((o) => {
       if (statusFilter === 'debt') {
-        if (o.payment_status !== 'debt' && o.payment_status !== 'partial') return false;
+        if (o.debt_amount <= 0 || o.status === 'cancelled') return false;
       } else if (statusFilter !== 'all' && o.status !== statusFilter) {
         return false;
       }
@@ -133,53 +151,67 @@ export function OfficeView({
     return clients.filter((c) => {
       if (onlyDebtors && (c.debt || 0) <= 0) return false;
       if (!q) return true;
-      return (
-        c.name.toLowerCase().includes(q) ||
-        c.city.toLowerCase().includes(q) ||
-        c.phone.toLowerCase().includes(q)
-      );
+      return c.name.toLowerCase().includes(q) || c.city.toLowerCase().includes(q) || c.phone.toLowerCase().includes(q);
     });
   }, [clients, onlyDebtors, search]);
 
   useEffect(() => {
     setActiveIndex(0);
+    setNavigated(false);
   }, [tab, statusFilter, onlyDebtors, search]);
+  const highlightIdx = navigated || search.trim() ? activeIndex : -1;
 
   const kpis = useMemo(() => {
-    const newCount = orders.filter((o) => o.status === 'new').length;
-    const readyCount = orders.filter((o) => o.status === 'ready').length;
-    const paidSum = orders
-      .filter((o) => o.status !== 'cancelled')
-      .reduce((s, o) => s + (o.paid_amount || 0), 0);
-    const totalDebt = clients.reduce((sum, c) => sum + (c.debt || 0), 0);
-    const debtorsCount = clients.filter((c) => (c.debt || 0) > 0).length;
-    return { newCount, readyCount, paidSum, totalDebt, debtorsCount };
+    const active = orders.filter((o) => o.status !== 'cancelled');
+    return {
+      waiting: active.filter((o) => o.status === 'new').length,
+      ready: active.filter((o) => o.status === 'ready').length,
+      paidToday: active
+        .filter((o) => o.paid_amount > 0 && isToday(o.processed_at || o.created_at))
+        .reduce((s, o) => s + o.paid_amount, 0),
+      totalDebt: clients.reduce((s, c) => s + (c.debt || 0), 0),
+      debtors: clients.filter((c) => (c.debt || 0) > 0).length
+    };
   }, [orders, clients]);
 
-  const openOrder = async (orderId: number, openInvoiceAfter = false) => {
+  // Накладная открыта, а её оплатили, выдали или отменили с другого устройства — подтягиваем свежие данные.
+  // Срабатывает только когда меняется версия из общего списка, поэтому не зацикливается.
+  const selectedRef = useRef<OrderDetails | null>(null);
+  selectedRef.current = selected;
+  const selectedId = selected?.order.id;
+  const liveOrder = selectedId ? orders.find((o) => o.id === selectedId) : undefined;
+  const liveSig = liveOrder ? orderVersion(liveOrder) : '';
+  useEffect(() => {
+    const current = selectedRef.current;
+    if (!current || !liveSig || orderVersion(current.order) === liveSig) return;
+    let cancelled = false;
+    apiFetch<OrderDetails>(`/api/orders/${current.order.id}`)
+      .then((fresh) => {
+        if (!cancelled && selectedRef.current?.order.id === fresh.order.id) setSelected(fresh);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [liveSig]);
+
+  const openOrder = async (orderId: number, printAfter = false) => {
     try {
-      const data = await apiFetch<{ order: Order; items: OrderItem[]; client: Client | null }>(
-        `/api/orders/${orderId}`
-      );
-      setSelectedOrderData(data);
-      if (data.order.payment_status === 'debt') {
-        setPayMode('debt');
-        setPayMethod('debt');
-      } else if (data.order.payment_status === 'partial') {
-        setPayMode('partial');
-        setPayMethod('mixed');
-        setPartialPaid(String(data.order.paid_amount));
-      } else {
-        setPayMode('paid');
-        setPayMethod((data.order.payment_method as 'cash' | 'kaspi' | 'card') || 'cash');
-        setPartialPaid(String(Math.round(data.order.total_amount / 2)));
-      }
-      if (openInvoiceAfter) {
-        setInvoiceOpen(true);
-      }
+      const data = await apiFetch<OrderDetails>(`/api/orders/${orderId}`);
+      setSelected(data);
+      setEditingPayment(false);
+      setPayChoice(null);
+      setPartialPaid('');
+      if (printAfter) setInvoiceOpen(true);
     } catch (err) {
-      onNotify('error', 'Ошибка загрузки заказа', err instanceof Error ? err.message : undefined);
+      onNotify('error', 'Не удалось открыть накладную', err instanceof Error ? err.message : undefined);
     }
+  };
+
+  const closeOrder = () => {
+    setSelected(null);
+    setEditingPayment(false);
+    setPayChoice(null);
   };
 
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -187,141 +219,199 @@ export function OfficeView({
     if (listLen === 0) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setActiveIndex((i) => Math.min(listLen - 1, i + 1));
+      // Первое нажатие только показывает текущую строку, дальше — шаг вниз
+      if (highlightIdx < 0) setNavigated(true);
+      else setActiveIndex((i) => Math.min(listLen - 1, i + 1));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setActiveIndex((i) => Math.max(0, i - 1));
+      if (highlightIdx < 0) setNavigated(true);
+      else setActiveIndex((i) => Math.max(0, i - 1));
     } else if (e.key === 'Enter') {
       e.preventDefault();
+      if (highlightIdx < 0) return;
       if (tab === 'orders') {
-        const target = filteredOrders[activeIndex];
+        const target = filteredOrders[highlightIdx];
         if (target) openOrder(target.id);
       } else {
-        const target = filteredClients[activeIndex];
+        const target = filteredClients[highlightIdx];
         if (target) openLedger(target);
       }
     }
   };
 
-  const applyPayment = async (
-    mode: 'paid' | 'debt' | 'partial',
-    method: 'cash' | 'kaspi' | 'card' | 'debt' | 'mixed',
-    paidNum?: number
-  ) => {
-    if (!selectedOrderData) return;
+  // ---------- Оплата накладной ----------
+  const order = selected?.order;
+  const total = order?.total_amount ?? 0;
+  const partialSum = Number(partialPaid) || 0;
+  const partialValid = partialSum > 0 && partialSum < total;
+  const showPayForm = Boolean(order && order.status !== 'cancelled' && (order.payment_status === 'unpaid' || editingPayment));
+  const unchanged =
+    Boolean(order) &&
+    order!.payment_status !== 'unpaid' &&
+    payChoice === currentChoice(order!) &&
+    (payChoice !== 'partial' || partialSum === order!.paid_amount);
+
+  const payButtonLabel = !payChoice
+    ? 'Выберите способ оплаты'
+    : payChoice === 'debt'
+    ? `Записать ${formatTenge(total)} в долг`
+    : payChoice === 'partial'
+    ? partialValid
+      ? `Принять ${formatTenge(partialSum)}, остаток в долг`
+      : 'Введите, сколько оплачено'
+    : `Принять ${formatTenge(total)}`;
+
+  const startEditPayment = () => {
+    if (!order) return;
+    const choice = currentChoice(order);
+    setPayChoice(choice);
+    setPartialPaid(choice === 'partial' ? String(order.paid_amount) : '');
+    setEditingPayment(true);
+  };
+
+  const pickChoice = (choice: PayChoice) => {
+    setPayChoice(choice);
+    if (choice === 'partial') setTimeout(() => partialRef.current?.focus(), 0);
+  };
+
+  const confirmPayment = async () => {
+    if (!order || !payChoice || savingPayment) return;
+    if (payChoice === 'partial' && !partialValid) {
+      partialRef.current?.focus();
+      return;
+    }
+    const wasUnpaid = order.payment_status === 'unpaid';
+    const body =
+      payChoice === 'debt'
+        ? { payment_status: 'debt', payment_method: 'debt' }
+        : payChoice === 'partial'
+        ? { payment_status: 'partial', payment_method: 'mixed', paid_amount: partialSum }
+        : { payment_status: 'paid', payment_method: payChoice };
+
     setSavingPayment(true);
     try {
-      const updated = await apiFetch<{ order: Order; items: OrderItem[]; client: Client | null }>(
-        `/api/orders/${selectedOrderData.order.id}/payment`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            payment_status: mode,
-            payment_method: method,
-            paid_amount: paidNum
-          })
-        }
-      );
-      setSelectedOrderData(updated);
+      const updated = await apiFetch<OrderDetails>(`/api/orders/${order.id}/payment`, {
+        method: 'POST',
+        body: JSON.stringify(body)
+      });
+      setSelected(updated);
+      setEditingPayment(false);
       await onRefreshAll();
-      onNotify(
-        'success',
-        `Оплата по ${updated.order.order_number} проведена`,
-        'Заказ готов к выдаче на складе'
-      );
+      const num = updated.order.order_number;
+      if (!wasUnpaid) onNotify('success', `${num}: оплата изменена`);
+      else if (payChoice === 'debt') onNotify('success', `${num} записана в долг`, 'Склад может выдавать товар');
+      else onNotify('success', `${num} оплачена`, 'Склад может выдавать товар');
     } catch (err) {
-      onNotify('error', 'Не удалось провести оплату', err instanceof Error ? err.message : undefined);
+      onNotify('error', 'Оплата не прошла', err instanceof Error ? err.message : undefined);
     } finally {
       setSavingPayment(false);
     }
   };
 
   const cancelOrder = async () => {
-    if (!selectedOrderData) return;
+    if (!order) return;
+    const parts: string[] = [];
+    if (order.paid_amount > 0) parts.push(`Клиент уже заплатил ${formatTenge(order.paid_amount)} — верните ему деньги.`);
+    if (order.debt_amount > 0) parts.push(`Долг ${formatTenge(order.debt_amount)} по этой накладной спишется.`);
+    parts.push('Склад её не выдаст.');
     const ok = await confirmDialog({
-      title: `Отменить заказ ${selectedOrderData.order.order_number}?`,
-      message: 'Долг клиента по этому заказу будет списан. Действие нельзя отменить.',
-      confirmLabel: 'Отменить заказ',
-      cancelLabel: 'Назад',
+      title: `Отменить накладную ${order.order_number}?`,
+      message: parts.join(' '),
+      confirmLabel: 'Отменить накладную',
+      cancelLabel: 'Не отменять',
       danger: true
     });
     if (!ok) return;
     try {
-      const updated = await apiFetch<{ order: Order; items: OrderItem[]; client: Client | null }>(
-        `/api/orders/${selectedOrderData.order.id}/cancel`,
-        { method: 'POST' }
-      );
-      setSelectedOrderData(updated);
+      const updated = await apiFetch<OrderDetails>(`/api/orders/${order.id}/cancel`, { method: 'POST' });
+      setSelected(updated);
+      setEditingPayment(false);
       await onRefreshAll();
-      onNotify('info', `Заказ ${updated.order.order_number} отменён`);
+      onNotify('info', `Накладная ${updated.order.order_number} отменена`);
     } catch (err) {
-      onNotify('error', 'Ошибка отмены', err instanceof Error ? err.message : undefined);
+      onNotify('error', 'Не удалось отменить', err instanceof Error ? err.message : undefined);
     }
   };
 
+  // ---------- Клиенты ----------
+  const openRepay = (client: Client) => {
+    setRepayClient(client);
+    setRepayAmount(String(Math.round(client.debt)));
+    setRepayMethod('cash');
+    setRepayNote('');
+  };
+
+  const repaySum = Number(repayAmount) || 0;
+  const repayTooMuch = Boolean(repayClient) && repaySum > (repayClient?.debt ?? 0);
+  const repayValid = repaySum > 0 && !repayTooMuch;
+
   const handleRepay = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!repayClient) return;
-    const amount = Number(repayAmount);
-    if (!amount || amount <= 0) return;
-
+    if (!repayClient || !repayValid || savingRepay) return;
+    setSavingRepay(true);
     try {
       await apiFetch(`/api/clients/${repayClient.id}/repay`, {
         method: 'POST',
         body: JSON.stringify({
-          amount,
+          amount: repaySum,
           payment_method: repayMethod,
-          note: repayNote.trim() || 'Погашение долга в офисе'
+          note: repayNote.trim() || 'Погашение долга'
         })
       });
       await onRefreshAll();
-      onNotify('success', `Долг погашен на ${formatTenge(amount)}`, repayClient.name);
+      const left = Math.max(0, repayClient.debt - repaySum);
+      onNotify(
+        'success',
+        `Принято ${formatTenge(repaySum)}`,
+        left > 0 ? `${repayClient.name}: осталось ${formatTenge(left)}` : `${repayClient.name}: долг закрыт`
+      );
       setRepayClient(null);
-      setRepayAmount('');
-      setRepayNote('');
     } catch (err) {
-      onNotify('error', 'Ошибка погашения', err instanceof Error ? err.message : undefined);
+      onNotify('error', 'Не удалось принять оплату', err instanceof Error ? err.message : undefined);
+    } finally {
+      setSavingRepay(false);
     }
   };
 
   const openLedger = async (client: Client) => {
     setLedgerClient(client);
+    setLedgerRows(null);
     try {
-      const res = await apiFetch<{ transactions: DebtTransaction[] }>(
-        `/api/clients/${client.id}/ledger`
-      );
+      const res = await apiFetch<{ transactions: DebtTransaction[] }>(`/api/clients/${client.id}/ledger`);
       setLedgerRows(res.transactions);
     } catch {
       setLedgerRows([]);
     }
   };
 
+  const customPriceOf = (clientId: number, productId: number) =>
+    clientPrices.find((cp) => cp.client_id === clientId && cp.product_id === productId)?.custom_price;
+
   const openCustomPrices = (client: Client) => {
     setPricesClient(client);
+    setPriceSearch('');
     const map: Record<number, string> = {};
     for (const cp of clientPrices) {
-      if (cp.client_id === client.id) {
-        map[cp.product_id] = String(cp.custom_price);
-      }
+      if (cp.client_id === client.id) map[cp.product_id] = String(cp.custom_price);
     }
     setPriceDrafts(map);
   };
 
   const saveCustomPrice = async (productId: number) => {
     if (!pricesClient) return;
-    const val = priceDrafts[productId];
+    const raw = (priceDrafts[productId] ?? '').trim();
+    const next = raw && Number(raw) > 0 ? Number(raw) : null;
+    const prev = customPriceOf(pricesClient.id, productId) ?? null;
+    if (next === prev) return;
     try {
       await apiFetch(`/api/clients/${pricesClient.id}/prices`, {
         method: 'PUT',
-        body: JSON.stringify({
-          product_id: productId,
-          custom_price: val && Number(val) > 0 ? Number(val) : null
-        })
+        body: JSON.stringify({ product_id: productId, custom_price: next })
       });
       await onRefreshAll();
-      onNotify('success', 'Спеццена сохранена');
+      onNotify('success', next === null ? 'Спеццена убрана' : `Спеццена ${formatTenge(next)} сохранена`);
     } catch (err) {
-      onNotify('error', 'Ошибка сохранения цены', err instanceof Error ? err.message : undefined);
+      onNotify('error', 'Цена не сохранилась', err instanceof Error ? err.message : undefined);
     }
   };
 
@@ -340,56 +430,53 @@ export function OfficeView({
       });
       await onRefreshAll();
       setNewClientOpen(false);
+      onNotify('success', 'Клиент добавлен', ncName.trim());
       setNcName('');
       setNcPhone('');
       setNcCity('');
-      onNotify('success', 'Клиент добавлен');
+      setNcTier('wholesale');
     } catch (err) {
-      onNotify('error', 'Ошибка создания клиента', err instanceof Error ? err.message : undefined);
+      onNotify('error', 'Клиент не добавлен', err instanceof Error ? err.message : undefined);
     }
   };
 
+  const visiblePriceProducts = useMemo(() => {
+    const q = priceSearch.trim().toLowerCase();
+    if (!q) return products;
+    return products.filter((p) => p.name.toLowerCase().includes(q) || (p.sku || '').toLowerCase().includes(q));
+  }, [products, priceSearch]);
+
+  const orderClient = order?.client_id ? clients.find((c) => c.id === order.client_id) ?? null : null;
+
   return (
     <div className="space-y-3">
-      {/* Unified KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" data-tour="office-kpi">
         <KpiCard
-          label="Не оплачены"
-          value={`${kpis.newCount}`}
-          hint="Склад их не выдаст"
-          tone={kpis.newCount > 0 ? 'warning' : 'default'}
+          label="Ждут оплаты"
+          value={String(kpis.waiting)}
+          hint="Склад не выдаст, пока не оплачено"
+          tone={kpis.waiting > 0 ? 'warning' : 'default'}
         />
+        <KpiCard label="К выдаче" value={String(kpis.ready)} hint="Оплачены, ждут склад" />
+        <KpiCard label="Принято сегодня" value={formatTenge(kpis.paidToday)} hint="По накладным" />
         <KpiCard
-          label="К выдаче на складе"
-          value={`${kpis.readyCount}`}
-          hint="Оформлены и ждут отгрузки"
-          tone="accent"
-        />
-        <KpiCard
-          label="Принято оплат"
-          value={formatTenge(kpis.paidSum)}
-          hint="Наличные, Kaspi, карта"
-          tone="success"
-        />
-        <KpiCard
-          label="Общий долг клиентов"
+          label="Долг клиентов"
           value={formatTenge(kpis.totalDebt)}
-          hint={`Должников: ${kpis.debtorsCount} из ${clients.length}`}
-          tone={kpis.totalDebt > 0 ? 'danger' : 'success'}
+          hint={kpis.debtors > 0 ? `Должников: ${kpis.debtors}` : 'Никто не должен'}
+          tone={kpis.totalDebt > 0 ? 'danger' : 'default'}
         />
       </div>
 
-      {/* Unified Toolbar */}
       <div className="t-toolbar">
         <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
-          <div className="t-tabs">
+          <div className="t-tabs" data-tour="office-tabs">
             <button
               type="button"
               onClick={() => setTab('orders')}
               className={`t-tab ${tab === 'orders' ? 't-tab-active' : ''}`}
             >
               <FileText className="h-3.5 w-3.5" />
-              Накладные ({orders.length})
+              Накладные
             </button>
             <button
               type="button"
@@ -397,41 +484,32 @@ export function OfficeView({
               className={`t-tab ${tab === 'clients' ? 't-tab-active' : ''}`}
             >
               <Users className="h-3.5 w-3.5" />
-              Клиенты и долги ({clients.length})
+              Клиенты и долги
             </button>
           </div>
 
-          <div className="relative flex-1 min-w-[200px] max-w-md">
-            <Search className="h-4 w-4 text-[#6E6E73] absolute left-2.5 top-1/2 -translate-y-1/2" />
+          <div className="relative flex-1 min-w-[200px] max-w-md" data-tour="office-search">
+            <Search className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               ref={searchRef}
-              type="text"
+              type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               onKeyDown={handleSearchKeyDown}
-              placeholder={
-                tab === 'orders'
-                  ? 'Поиск по № накладной, клиенту, менеджеру...'
-                  : 'Поиск по названию ИП/ТОО, городу, телефону...'
-              }
-              className="t-input w-full pl-8 pr-3 bg-[#F5F5F7] focus:bg-white"
+              aria-label={tab === 'orders' ? 'Поиск накладной' : 'Поиск клиента'}
+              placeholder={tab === 'orders' ? 'Номер, клиент или продавец' : 'Название, город или телефон'}
+              className="t-input w-full !pl-9"
             />
           </div>
         </div>
 
         {tab === 'orders' ? (
-          <div className="t-tabs overflow-x-auto">
-            {[
-              { key: 'all', label: 'Все' },
-              { key: 'new', label: 'Не оплачены' },
-              { key: 'ready', label: 'К выдаче' },
-              { key: 'issued', label: 'Выдано' },
-              { key: 'debt', label: 'Долги' }
-            ].map((f) => (
+          <div className="t-tabs">
+            {STATUS_FILTERS.map((f) => (
               <button
                 key={f.key}
                 type="button"
-                onClick={() => setStatusFilter(f.key as typeof statusFilter)}
+                onClick={() => setStatusFilter(f.key)}
                 className={`t-tab ${statusFilter === f.key ? 't-tab-active' : ''}`}
               >
                 {f.label}
@@ -439,108 +517,105 @@ export function OfficeView({
             ))}
           </div>
         ) : (
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setOnlyDebtors((v) => !v)}
-              className={onlyDebtors ? 't-badge badge-danger !h-9 !px-3 cursor-pointer' : 't-btn-secondary'}
+              aria-pressed={onlyDebtors}
+              className={`t-btn-secondary ${onlyDebtors ? 'is-on-danger' : ''}`}
             >
-              Только с долгом ({kpis.debtorsCount})
+              Только должники ({kpis.debtors})
             </button>
-            <button
-              type="button"
-              onClick={() => setNewClientOpen(true)}
-              className="t-btn-primary"
-            >
-              <UserPlus className="h-3.5 w-3.5" />
+            <button type="button" onClick={() => setNewClientOpen(true)} className="t-btn-primary">
+              <UserPlus className="h-4 w-4" />
               Клиент
             </button>
           </div>
         )}
       </div>
 
-      {/* Main High-Density Table */}
       {tab === 'orders' ? (
-        <div className="t-panel overflow-hidden">
+        <div className="t-panel overflow-hidden" data-tour="office-list">
           <div className="lg:max-h-[calc(100vh-280px)] lg:overflow-auto">
             <table className="t-table t-table-stack">
               <thead>
                 <tr>
-                  <th className="text-left w-28">№ Накладной</th>
+                  <th className="text-left w-28">Накладная</th>
                   <th className="text-left">Клиент</th>
-                  <th className="text-left w-36">Дата</th>
-                  <th className="text-center w-20">Поз / Ед</th>
-                  <th className="text-center w-28">Статус</th>
-                  <th className="text-center w-36">Оплата</th>
-                  <th className="text-right w-28">Сумма</th>
-                  <th className="text-right w-24">Долг</th>
-                  <th className="text-right w-36">Действия</th>
+                  <th className="text-left w-36">Создана</th>
+                  <th className="text-left w-32">Статус</th>
+                  <th className="text-left w-32">Оплата</th>
+                  <th className="text-right w-32">Сумма</th>
+                  <th className="text-right w-28">Долг</th>
+                  <th className="w-48" />
                 </tr>
               </thead>
               <tbody>
                 {filteredOrders.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="text-center py-8 text-xs text-[#6E6E73]">
-                      Накладных по выбранному фильтру нет
+                    <td colSpan={8} className="text-center !py-10 text-[14px] text-muted">
+                      {search.trim() ? 'Ничего не найдено' : 'Здесь пока пусто'}
                     </td>
                   </tr>
                 ) : (
                   filteredOrders.map((o, idx) => {
-                    const stMeta = orderStatusMeta(o.status);
-                    const payMeta = paymentStatusMeta(o.payment_status);
-                    const isActive = idx === activeIndex;
+                    const st = orderStatusMeta(o.status);
+                    const pay = paymentMeta(o);
+                    const cancelled = o.status === 'cancelled';
                     return (
                       <tr
                         key={o.id}
-                        onClick={() => setActiveIndex(idx)}
-                        onDoubleClick={() => openOrder(o.id)}
-                        className={`cursor-pointer ${isActive ? 't-row-active' : ''}`}
+                        onClick={() => {
+                          setActiveIndex(idx);
+                          openOrder(o.id);
+                        }}
+                        className={`cursor-pointer ${idx === highlightIdx ? 't-row-active' : ''}`}
                       >
-                        <td className="font-mono font-bold text-[#1D1D1F]">{o.order_number}</td>
-                        <td className="font-semibold text-[#1D1D1F] max-w-[240px] truncate">
-                          {o.client_name}
+                        <td className={`font-semibold tabular-nums whitespace-nowrap ${cancelled ? 'text-faint' : 'text-ink'}`}>
+                          {o.order_number}
                         </td>
-                        <td className="text-xs text-[#6E6E73] tabular-nums whitespace-nowrap">
+                        <td className="max-w-[260px]">
+                          <div className={`truncate ${cancelled ? 'text-faint' : 'text-ink'}`}>{o.client_name}</div>
+                        </td>
+                        <td data-l="Создана" className="text-[13px] text-muted tabular-nums whitespace-nowrap">
                           {formatWhen(o.created_at)}
                         </td>
-                        <td className="text-center text-xs text-[#6E6E73] tabular-nums">
-                          {o.items_count || 0} / {o.total_qty || 0}
+                        <td data-l="Статус">
+                          <span className={`t-badge ${st.badgeClass}`}>{st.label}</span>
                         </td>
-                        <td className="text-center">
-                          <span className={`t-badge ${stMeta.badgeClass}`}>{stMeta.label}</span>
-                        </td>
-                        <td className="text-center">
-                          <span className={`t-badge ${payMeta.badgeClass}`}>{payMeta.label}</span>
-                        </td>
-                        <td className="text-right font-bold text-[#1D1D1F] tabular-nums whitespace-nowrap">
-                          {formatTenge(o.total_amount)}
+                        <td data-l="Оплата">
+                          {o.payment_status !== 'unpaid' && !cancelled && (
+                            <span className={`t-badge ${pay.badgeClass}`}>{pay.label}</span>
+                          )}
                         </td>
                         <td
-                          className={`text-right tabular-nums whitespace-nowrap ${
-                            o.debt_amount > 0 ? 'font-semibold text-[#D70015]' : 'text-[#C7C7CC]'
+                          data-l="Сумма"
+                          className={`text-right font-semibold tabular-nums whitespace-nowrap ${
+                            cancelled ? 'text-faint line-through' : 'text-ink'
                           }`}
                         >
-                          {o.debt_amount > 0 ? formatTenge(o.debt_amount) : '—'}
+                          {formatTenge(o.total_amount)}
+                        </td>
+                        <td data-l="Долг" className="text-right tabular-nums whitespace-nowrap font-semibold text-danger">
+                          {o.debt_amount > 0 && o.status !== 'cancelled' ? formatTenge(o.debt_amount) : ''}
                         </td>
                         <td className="text-right">
-                          <div
-                            className="inline-flex items-center gap-1"
-                            onClick={(e) => e.stopPropagation()}
-                          >
+                          <div className="inline-flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                             <button
                               type="button"
                               onClick={() => openOrder(o.id, true)}
+                              aria-label={`Печать накладной ${o.order_number}`}
                               title="Печать A4"
-                              className="t-btn-secondary t-btn-sm !px-2"
+                              className="t-btn-secondary t-btn-sm !px-2.5"
                             >
-                              <Printer className="h-3.5 w-3.5 text-[#6E6E73]" />
+                              <Printer className="h-4 w-4 text-muted" />
                             </button>
                             <button
                               type="button"
                               onClick={() => openOrder(o.id)}
-                              className="t-btn-primary t-btn-sm"
+                              className={`${o.status === 'new' ? 't-btn-primary' : 't-btn-secondary'} t-btn-sm`}
                             >
-                              {o.status === 'new' ? 'Оплата' : 'Открыть'}
+                              {o.status === 'new' ? 'Принять оплату' : 'Открыть'}
                             </button>
                           </div>
                         </td>
@@ -553,24 +628,24 @@ export function OfficeView({
           </div>
         </div>
       ) : (
-        <div className="t-panel overflow-hidden">
+        <div className="t-panel overflow-hidden" data-tour="office-list">
           <div className="lg:max-h-[calc(100vh-280px)] lg:overflow-auto">
             <table className="t-table t-table-stack stack-one">
               <thead>
                 <tr>
-                  <th className="text-left">Клиент (ИП / ТОО)</th>
+                  <th className="text-left">Клиент</th>
                   <th className="text-left w-32">Город</th>
-                  <th className="text-left w-40">Телефон</th>
-                  <th className="text-center w-32">Прайс</th>
-                  <th className="text-right w-32">Текущий долг</th>
-                  <th className="text-right w-64">Действия</th>
+                  <th className="text-left w-44">Телефон</th>
+                  <th className="text-left w-32">Цены</th>
+                  <th className="text-right w-32">Долг</th>
+                  <th className="w-72" />
                 </tr>
               </thead>
               <tbody>
                 {filteredClients.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="text-center py-8 text-xs text-[#6E6E73]">
-                      Клиенты не найдены
+                    <td colSpan={6} className="text-center !py-10 text-[14px] text-muted">
+                      {search.trim() || onlyDebtors ? 'Никого не нашли' : 'Клиентов пока нет'}
                     </td>
                   </tr>
                 ) : (
@@ -578,56 +653,43 @@ export function OfficeView({
                     <tr
                       key={c.id}
                       onClick={() => setActiveIndex(idx)}
-                      className={idx === activeIndex ? 't-row-active' : ''}
+                      className={idx === highlightIdx ? 't-row-active' : ''}
                     >
-                      <td className="font-semibold text-[#1D1D1F]">{c.name}</td>
-                      <td className="text-xs text-[#6E6E73]">{c.city || '—'}</td>
-                      <td className="font-mono text-xs text-[#6E6E73]">{c.phone || '—'}</td>
-                      <td className="text-center">
-                        <span
-                          className={`t-badge ${
-                            c.price_tier === 'bulk' ? 'badge-info' : 'badge-neutral'
-                          }`}
-                        >
-                          {c.price_tier === 'bulk' ? 'Крупный опт' : 'Опт'}
-                        </span>
+                      <td className="font-semibold text-ink">{c.name}</td>
+                      <td data-l="Город" className="text-[13px] text-muted">
+                        {c.city}
+                      </td>
+                      <td data-l="Телефон" className="text-[13px] text-muted tabular-nums whitespace-nowrap">
+                        {c.phone}
+                      </td>
+                      <td data-l="Цены" className="text-[13px] text-ink whitespace-nowrap">
+                        {c.price_tier === 'bulk' ? 'Крупный опт' : 'Опт'}
+                        {c.custom_prices_count ? (
+                          <span className="text-muted"> · спеццен: {c.custom_prices_count}</span>
+                        ) : null}
                       </td>
                       <td
-                        className={`text-right tabular-nums font-bold ${
-                          c.debt > 0 ? 'text-[#D70015]' : 'text-[#248A3D]'
+                        data-l="Долг"
+                        className={`text-right tabular-nums whitespace-nowrap ${
+                          c.debt > 0 ? 'font-semibold text-danger' : 'text-faint'
                         }`}
                       >
-                        {formatTenge(c.debt)}
+                        {c.debt > 0 ? formatTenge(c.debt) : 'нет'}
                       </td>
                       <td className="text-right">
-                        <div className="inline-flex items-center gap-1">
+                        <div className="inline-flex items-center gap-1.5">
                           {c.debt > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setRepayClient(c);
-                                setRepayAmount(String(Math.round(c.debt)));
-                              }}
-                              className="t-btn-success t-btn-sm"
-                            >
-                              <Wallet className="h-3 w-3" />
+                            <button type="button" onClick={() => openRepay(c)} className="t-btn-primary t-btn-sm">
+                              <Wallet className="h-4 w-4" />
                               Погасить
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => openCustomPrices(c)}
-                            className="t-btn-secondary t-btn-sm"
-                          >
-                            <SlidersHorizontal className="h-3 w-3 text-[#6E6E73]" />
-                            Цены{c.custom_prices_count ? ` (${c.custom_prices_count})` : ''}
+                          <button type="button" onClick={() => openCustomPrices(c)} className="t-btn-secondary t-btn-sm">
+                            <SlidersHorizontal className="h-4 w-4 text-muted" />
+                            Цены
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => openLedger(c)}
-                            className="t-btn-secondary t-btn-sm"
-                          >
-                            <History className="h-3 w-3 text-[#6E6E73]" />
+                          <button type="button" onClick={() => openLedger(c)} className="t-btn-secondary t-btn-sm">
+                            <History className="h-4 w-4 text-muted" />
                             История
                           </button>
                         </div>
@@ -641,88 +703,222 @@ export function OfficeView({
         </div>
       )}
 
-      {/* Order Detail Modal */}
+      {/* Накладная */}
       <TarmaqModal
-        open={Boolean(selectedOrderData && !invoiceOpen && !qrPassModalOpen)}
-        title={selectedOrderData ? `Накладная ${selectedOrderData.order.order_number}` : ''}
-        subtitle={selectedOrderData?.order.client_name}
-        icon={<FileText className="h-4 w-4" />}
+        open={Boolean(selected && !invoiceOpen && !qrOpen)}
+        title={order ? `Накладная ${order.order_number}` : ''}
+        subtitle={order?.client_name}
+        icon={<FileText className="h-5 w-5" />}
         maxWidthClass="max-w-2xl"
-        onClose={() => setSelectedOrderData(null)}
+        onClose={closeOrder}
         footer={
-          selectedOrderData && (
+          order && (
             <div className="w-full flex flex-wrap items-center justify-between gap-2">
-              {selectedOrderData.order.status !== 'issued' &&
-              selectedOrderData.order.status !== 'cancelled' ? (
+              {order.status === 'new' || order.status === 'ready' ? (
                 <button type="button" onClick={cancelOrder} className="t-btn-danger">
-                  <XCircle className="h-4 w-4" />
-                  Отменить заказ
+                  Отменить накладную
                 </button>
               ) : (
-                <div />
+                <span />
               )}
-
               <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => setQrPassModalOpen(true)}
-                  className="t-btn-secondary"
-                >
-                  <QrCode className="h-4 w-4 text-[#6E6E73]" />
+                <button type="button" onClick={() => setQrOpen(true)} className="t-btn-secondary">
+                  <QrCode className="h-4 w-4 text-muted" />
                   QR для клиента
                 </button>
                 <button
                   type="button"
                   onClick={() => setInvoiceOpen(true)}
-                  className="t-btn-primary"
+                  className={order.payment_status === 'unpaid' && order.status !== 'cancelled' ? 't-btn-secondary' : 't-btn-primary'}
                 >
                   <Printer className="h-4 w-4" />
-                  Накладная A4 (F9)
+                  Печать A4
                 </button>
               </div>
             </div>
           )
         }
       >
-        {selectedOrderData && (
-          <div className="space-y-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6E6E73]">
+        {selected && order && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-muted">
               <span>
-                {formatDateTime(selectedOrderData.order.created_at)} • Менеджер:{' '}
-                <strong className="text-[#1D1D1F]">{selectedOrderData.order.seller_name}</strong>
+                {formatDateTime(order.created_at)} · продавец {order.seller_name}
               </span>
-              <span
-                className={`t-badge ${orderStatusMeta(selectedOrderData.order.status).badgeClass}`}
-              >
-                {orderStatusMeta(selectedOrderData.order.status).label}
+              <span className={`t-badge ${orderStatusMeta(order.status).badgeClass}`}>
+                {orderStatusMeta(order.status).label}
               </span>
             </div>
 
-            <div className="border border-[#E5E5EA] rounded-md overflow-hidden">
+            {order.status === 'cancelled' ? (
+              <div className="rounded-[14px] bg-fill px-4 py-3 text-[14px] text-muted">
+                Накладная отменена — склад её не выдаст.
+              </div>
+            ) : showPayForm ? (
+              <section className="rounded-[16px] border border-line p-4 space-y-3" aria-labelledby="office-pay-title">
+                <div className="flex items-baseline justify-between gap-3">
+                  <h4 id="office-pay-title" className="text-[15px] font-semibold text-ink">
+                    {editingPayment ? 'Изменить оплату' : 'Как платит клиент'}
+                  </h4>
+                  <span className="text-[24px] font-bold tracking-tight tabular-nums text-ink whitespace-nowrap">
+                    {formatTenge(total)}
+                  </span>
+                </div>
+                <div className="grid grid-cols-6 gap-0.5 rounded-[12px] bg-fill-2 p-0.5" role="radiogroup" aria-label="Способ оплаты">
+                  {PAY_CHOICES.map((m) => {
+                    const needsClient = (m.id === 'debt' || m.id === 'partial') && !order.client_id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={payChoice === m.id}
+                        disabled={needsClient || savingPayment}
+                        title={needsClient ? 'Только для клиента из базы' : undefined}
+                        onClick={() => pickChoice(m.id)}
+                        className={`t-tab justify-center !h-10 !px-2 disabled:opacity-35 disabled:cursor-not-allowed ${
+                          m.id === 'debt' || m.id === 'partial' ? 'col-span-3' : 'col-span-2'
+                        } ${payChoice === m.id ? 't-tab-active' : ''}`}
+                      >
+                        {m.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {!order.client_id && (
+                  <p className="text-[13px] text-muted">
+                    Разовый покупатель — «В долг» и «Частично» недоступны.
+                  </p>
+                )}
+                {payChoice === 'debt' && (
+                  <p className="text-[13px] text-muted">
+                    Вся сумма добавится к долгу клиента
+                    {orderClient && orderClient.debt > 0 ? ` (сейчас ${formatTenge(orderClient.debt)})` : ''}.
+                  </p>
+                )}
+                {payChoice === 'partial' && (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label htmlFor="office-partial" className="text-[14px] text-ink">
+                      Оплачено сейчас
+                    </label>
+                    <input
+                      id="office-partial"
+                      ref={partialRef}
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={total - 1}
+                      value={partialPaid}
+                      onChange={(e) => setPartialPaid(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          confirmPayment();
+                        }
+                      }}
+                      className={`t-input w-36 font-semibold tabular-nums ${partialValid ? '' : 'field-attention'}`}
+                    />
+                    <span className="text-[13px] text-muted tabular-nums">
+                      {partialSum >= total
+                        ? 'Это вся сумма — выберите способ оплаты'
+                        : `в долг ${formatTenge(Math.max(0, total - partialSum))}`}
+                    </span>
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={confirmPayment}
+                    disabled={!payChoice || savingPayment || unchanged || (payChoice === 'partial' && !partialValid)}
+                    className="t-btn-primary flex-1 !h-11"
+                  >
+                    {savingPayment ? 'Проводим…' : payButtonLabel}
+                  </button>
+                  {editingPayment && (
+                    <button
+                      type="button"
+                      onClick={() => setEditingPayment(false)}
+                      disabled={savingPayment}
+                      className="t-btn-secondary !h-11"
+                    >
+                      Отмена
+                    </button>
+                  )}
+                </div>
+              </section>
+            ) : (
+              <section className="rounded-[16px] border border-line px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[13px] text-muted">Оплата</div>
+                  <div className="text-[15px] font-semibold text-ink tabular-nums">
+                    {order.payment_status === 'paid' &&
+                      `${paymentMethodLabel(order.payment_method) === '—' ? 'Оплачено' : paymentMethodLabel(order.payment_method)} · ${formatTenge(order.paid_amount)}`}
+                    {order.payment_status === 'debt' && (
+                      <span className="text-danger">В долг · {formatTenge(order.debt_amount)}</span>
+                    )}
+                    {order.payment_status === 'partial' && (
+                      <>
+                        Оплачено {formatTenge(order.paid_amount)} ·{' '}
+                        <span className="text-danger">в долг {formatTenge(order.debt_amount)}</span>
+                      </>
+                    )}
+                  </div>
+                  {order.status === 'issued' && order.debt_amount > 0 && (
+                    <div className="text-[12px] text-muted mt-0.5">Товар выдан — долг гасится у клиента</div>
+                  )}
+                </div>
+                {order.status !== 'issued' ? (
+                  <button type="button" onClick={startEditPayment} className="t-btn-secondary">
+                    Изменить оплату
+                  </button>
+                ) : (
+                  orderClient &&
+                  orderClient.debt > 0 &&
+                  order.debt_amount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeOrder();
+                        openRepay(orderClient);
+                      }}
+                      className="t-btn-secondary"
+                    >
+                      <Wallet className="h-4 w-4 text-muted" />
+                      Погасить долг
+                    </button>
+                  )
+                )}
+              </section>
+            )}
+
+            <div className="rounded-[14px] border border-line overflow-hidden">
               <table className="t-table">
                 <thead>
                   <tr>
                     <th className="text-left">Товар</th>
-                    <th className="text-center">Полка</th>
-                    <th className="text-right">Кол-во</th>
-                    <th className="text-right">Цена</th>
-                    <th className="text-right">Сумма</th>
+                    <th className="text-left w-16 hidden sm:table-cell">Полка</th>
+                    <th className="text-right w-20 hidden sm:table-cell">Кол-во</th>
+                    <th className="text-right w-24 hidden sm:table-cell">Цена</th>
+                    <th className="text-right w-28">Сумма</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {selectedOrderData.items.map((it) => (
+                  {selected.items.map((it) => (
                     <tr key={it.id}>
-                      <td className="font-medium text-[#1D1D1F]">{it.product_name}</td>
-                      <td className="text-center font-mono text-xs text-[#6E6E73]">
-                        {it.shelf || '—'}
+                      <td className="text-ink">
+                        {it.product_name}
+                        <div className="sm:hidden text-[13px] text-muted tabular-nums">
+                          {it.qty} {it.unit} × {formatTenge(it.unit_price)}
+                        </div>
                       </td>
-                      <td className="text-right tabular-nums font-semibold">
+                      <td className="text-[13px] text-muted hidden sm:table-cell">{it.shelf}</td>
+                      <td className="text-right tabular-nums whitespace-nowrap hidden sm:table-cell">
                         {it.qty} {it.unit}
                       </td>
-                      <td className="text-right tabular-nums text-[#6E6E73]">
+                      <td className="text-right tabular-nums text-muted whitespace-nowrap hidden sm:table-cell">
                         {formatTenge(it.unit_price)}
                       </td>
-                      <td className="text-right tabular-nums font-bold text-[#1D1D1F]">
+                      <td className="text-right tabular-nums font-semibold text-ink whitespace-nowrap">
                         {formatTenge(it.line_total)}
                       </td>
                     </tr>
@@ -731,227 +927,108 @@ export function OfficeView({
               </table>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-[#F5F5F7] border border-[#E5E5EA] px-3 py-2.5">
-              <div className="text-xs text-[#6E6E73] flex items-center gap-2">
-                <span>Оплата:</span>
-                <span
-                  className={`t-badge ${
-                    paymentStatusMeta(selectedOrderData.order.payment_status).badgeClass
-                  }`}
-                >
-                  {paymentStatusMeta(selectedOrderData.order.payment_status).label}
-                </span>
-                {selectedOrderData.order.debt_amount > 0 && (
-                  <span className="t-badge badge-danger tabular-nums">
-                    Долг: {formatTenge(selectedOrderData.order.debt_amount)}
-                  </span>
-                )}
-              </div>
-              <div className="text-lg font-extrabold text-[#1D1D1F] tabular-nums">
-                {formatTenge(selectedOrderData.order.total_amount)}
-              </div>
-            </div>
-
-            {selectedOrderData.order.status !== 'cancelled' && (
-              <div className="rounded-md border border-[#E5E5EA] p-3 space-y-2.5">
-                <div className="text-[11px] font-bold text-[#6E6E73]">
-                  Приём оплаты и разрешение отгрузки со склада
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  <button
-                    type="button"
-                    disabled={savingPayment}
-                    onClick={() => {
-                      setPayMode('paid');
-                      setPayMethod('cash');
-                      applyPayment('paid', 'cash');
-                    }}
-                    className={
-                      payMode === 'paid' && payMethod === 'cash'
-                        ? 't-badge badge-success !h-9 justify-center cursor-pointer'
-                        : 't-btn-secondary'
-                    }
-                  >
-                    <Banknote className="h-4 w-4" />
-                    Наличные
-                  </button>
-                  <button
-                    type="button"
-                    disabled={savingPayment}
-                    onClick={() => {
-                      setPayMode('paid');
-                      setPayMethod('kaspi');
-                      applyPayment('paid', 'kaspi');
-                    }}
-                    className={
-                      payMode === 'paid' && payMethod === 'kaspi'
-                        ? 't-badge badge-success !h-9 justify-center cursor-pointer'
-                        : 't-btn-secondary'
-                    }
-                  >
-                    <Smartphone className="h-4 w-4" />
-                    Kaspi
-                  </button>
-                  <button
-                    type="button"
-                    disabled={savingPayment}
-                    onClick={() => {
-                      setPayMode('paid');
-                      setPayMethod('card');
-                      applyPayment('paid', 'card');
-                    }}
-                    className={
-                      payMode === 'paid' && payMethod === 'card'
-                        ? 't-badge badge-success !h-9 justify-center cursor-pointer'
-                        : 't-btn-secondary'
-                    }
-                  >
-                    <CreditCard className="h-4 w-4" />
-                    Карта
-                  </button>
-                  <button
-                    type="button"
-                    disabled={savingPayment}
-                    onClick={() => {
-                      setPayMode('debt');
-                      setPayMethod('debt');
-                      applyPayment('debt', 'debt');
-                    }}
-                    className={
-                      payMode === 'debt'
-                        ? 't-badge badge-danger !h-9 justify-center cursor-pointer'
-                        : 't-btn-secondary'
-                    }
-                  >
-                    <BookOpen className="h-4 w-4" />
-                    В долг
-                  </button>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#E5E5EA]">
-                  <span className="text-xs font-medium text-[#6E6E73]">Частично:</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={selectedOrderData.order.total_amount}
-                    value={partialPaid}
-                    onChange={(e) => setPartialPaid(e.target.value)}
-                    placeholder="Оплачено сейчас (₸)"
-                    className="t-input !h-8 w-40 font-semibold tabular-nums"
-                  />
-                  <button
-                    type="button"
-                    disabled={savingPayment}
-                    onClick={() => {
-                      setPayMode('partial');
-                      setPayMethod('mixed');
-                      applyPayment('partial', 'mixed', Number(partialPaid) || 0);
-                    }}
-                    className="t-btn-dark !h-8"
-                  >
-                    Принять часть, остаток в долг
-                  </button>
-                </div>
+            {order.comment && (
+              <div className="text-[14px] text-ink">
+                <span className="text-muted">Комментарий: </span>
+                {order.comment}
               </div>
             )}
           </div>
         )}
       </TarmaqModal>
 
-      {/* A4 Invoice Modal */}
-      {selectedOrderData && (
+      {selected && (
         <InvoiceA4Modal
           open={invoiceOpen}
-          order={selectedOrderData.order}
-          items={selectedOrderData.items}
-          client={selectedOrderData.client}
+          order={selected.order}
+          items={selected.items}
+          client={selected.client}
           settings={settings}
           onClose={() => setInvoiceOpen(false)}
           onNotify={(title, detail) => onNotify('info', title, detail)}
         />
       )}
 
-      {/* QR Pass Modal */}
+      {/* QR-пропуск */}
       <TarmaqModal
-        open={Boolean(selectedOrderData && qrPassModalOpen)}
-        title="QR-пропуск на склад"
-        subtitle={selectedOrderData?.order.order_number}
-        icon={<QrCode className="h-4 w-4" />}
+        open={Boolean(selected && qrOpen)}
+        title="QR для клиента"
+        subtitle={order ? `Накладная ${order.order_number}` : undefined}
+        icon={<QrCode className="h-5 w-5" />}
         maxWidthClass="max-w-sm"
-        onClose={() => setQrPassModalOpen(false)}
+        onClose={() => setQrOpen(false)}
         footer={
-          selectedOrderData && (
-            <a
-              href={`/pass/${encodeURIComponent(selectedOrderData.order.qr_token)}`}
-              target="_blank"
-              rel="noreferrer"
-              className="t-btn-primary w-full"
-            >
-              Открыть экран клиента
+          order && (
+            <a href={passUrl(order.qr_token)} target="_blank" rel="noreferrer" className="t-btn-secondary w-full">
+              Открыть страницу клиента
             </a>
           )
         }
       >
-        {selectedOrderData && (
-          <div className="text-center space-y-2.5">
+        {order && (
+          <div className="text-center space-y-3">
+            <p className="text-[14px] text-muted">Клиент фотографирует код и показывает его на складе</p>
             <div className="flex justify-center">
-              <div className="rounded-md border border-[#E5E5EA] p-2.5 bg-white">
-                <QrCodeImg
-                  value={`${window.location.origin}/pass/${encodeURIComponent(
-                    selectedOrderData.order.qr_token
-                  )}`}
-                  size={196}
-                />
+              <div className="rounded-[14px] border border-line p-3 bg-white">
+                <QrCodeImg value={passUrl(order.qr_token)} size={200} alt={`QR накладной ${order.order_number}`} />
               </div>
-            </div>
-            <div className="font-mono text-xs text-[#6E6E73]">
-              {selectedOrderData.order.qr_token}
             </div>
           </div>
         )}
       </TarmaqModal>
 
-      {/* Repay Debt Modal */}
+      {/* Погашение долга */}
       <TarmaqModal
         open={Boolean(repayClient)}
         title="Погашение долга"
         subtitle={repayClient?.name}
-        icon={<Wallet className="h-4 w-4" />}
+        icon={<Wallet className="h-5 w-5" />}
         maxWidthClass="max-w-md"
         onClose={() => setRepayClient(null)}
         footer={
           <>
-            <button
-              type="button"
-              onClick={() => setRepayClient(null)}
-              className="t-btn-secondary"
-            >
+            <button type="button" onClick={() => setRepayClient(null)} className="t-btn-secondary">
               Отмена
             </button>
-            <button type="submit" form="repay-debt-form" className="t-btn-success">
-              Зачесть оплату
+            <button type="submit" form="repay-debt-form" disabled={!repayValid || savingRepay} className="t-btn-primary">
+              {savingRepay ? 'Сохраняем…' : repayValid ? `Принять ${formatTenge(repaySum)}` : 'Принять'}
             </button>
           </>
         }
       >
         {repayClient && (
-          <form id="repay-debt-form" onSubmit={handleRepay} className="space-y-3">
-            <div className="rounded-md border px-3 py-2 text-xs badge-danger">
-              Текущий долг: <strong className="tabular-nums">{formatTenge(repayClient.debt)}</strong>
+          <form id="repay-debt-form" onSubmit={handleRepay} className="space-y-4">
+            <div className="flex items-baseline justify-between rounded-[14px] bg-fill px-4 py-3">
+              <span className="text-[14px] text-muted">Долг сейчас</span>
+              <span className="text-[20px] font-bold tabular-nums text-danger">{formatTenge(repayClient.debt)}</span>
             </div>
             <div>
-              <label className="t-label">Сумма оплаты (₸)</label>
+              <label htmlFor="repay-amount" className="t-label">
+                Сколько принимаем, ₸
+              </label>
               <input
+                id="repay-amount"
                 type="number"
+                inputMode="numeric"
                 required
                 min={1}
+                max={Math.round(repayClient.debt)}
                 value={repayAmount}
                 onChange={(e) => setRepayAmount(e.target.value)}
-                className="t-input w-full font-bold tabular-nums"
+                className={`t-input w-full font-semibold tabular-nums ${repayTooMuch ? '!border-danger' : ''}`}
               />
+              <div className={`mt-1.5 text-[13px] tabular-nums ${repayTooMuch ? 'text-danger' : 'text-muted'}`}>
+                {repayTooMuch
+                  ? `Больше долга. Максимум ${formatTenge(repayClient.debt)}`
+                  : repaySum > 0 && repaySum < repayClient.debt
+                  ? `Останется ${formatTenge(repayClient.debt - repaySum)}`
+                  : repaySum > 0
+                  ? 'Долг будет закрыт полностью'
+                  : ' '}
+              </div>
             </div>
             <div>
-              <label className="t-label">Способ оплаты</label>
+              <span className="t-label">Способ оплаты</span>
               <Segmented
                 ariaLabel="Способ оплаты"
                 value={repayMethod}
@@ -964,11 +1041,14 @@ export function OfficeView({
               />
             </div>
             <div>
-              <label className="t-label">Комментарий</label>
+              <label htmlFor="repay-note" className="t-label">
+                Комментарий
+              </label>
               <input
+                id="repay-note"
                 value={repayNote}
                 onChange={(e) => setRepayNote(e.target.value)}
-                placeholder="Внёс оплату за прошлую неделю"
+                placeholder="Необязательно"
                 className="t-input w-full"
               />
             </div>
@@ -976,63 +1056,138 @@ export function OfficeView({
         )}
       </TarmaqModal>
 
-      {/* Debt Ledger Modal */}
+      {/* История долга */}
       <TarmaqModal
         open={Boolean(ledgerClient)}
-        title="История взаиморасчётов"
+        title="История долга"
         subtitle={ledgerClient?.name}
-        icon={<History className="h-4 w-4" />}
+        icon={<History className="h-5 w-5" />}
         maxWidthClass="max-w-lg"
         onClose={() => setLedgerClient(null)}
       >
         {ledgerClient && (
           <div className="space-y-3">
-            <div className="flex items-center justify-between rounded-md bg-[#F5F5F7] border border-[#E5E5EA] px-3 py-2 text-xs">
-              <span className="text-[#6E6E73]">Текущий баланс долга</span>
-              <strong className="text-[#D70015] tabular-nums text-sm">
-                {formatTenge(ledgerClient.debt)}
-              </strong>
+            <div className="flex items-baseline justify-between rounded-[14px] bg-fill px-4 py-3">
+              <span className="text-[14px] text-muted">Долг сейчас</span>
+              <span
+                className={`text-[18px] font-bold tabular-nums ${ledgerClient.debt > 0 ? 'text-danger' : 'text-ink'}`}
+              >
+                {ledgerClient.debt > 0 ? formatTenge(ledgerClient.debt) : 'Нет долга'}
+              </span>
             </div>
-            <div className="border border-[#E5E5EA] rounded-md overflow-hidden">
+            {ledgerRows === null ? (
+              <div className="py-8 text-center text-[14px] text-muted">Загружаем…</div>
+            ) : ledgerRows.length === 0 ? (
+              <div className="py-8 text-center text-[14px] text-muted">Операций с долгом не было</div>
+            ) : (
+              <ul className="divide-y divide-line">
+                {ledgerRows.map((tx) => {
+                  const plus = tx.type === 'order_debt';
+                  return (
+                    <li key={tx.id} className="flex items-center justify-between gap-3 py-2.5">
+                      <div className="min-w-0">
+                        <div className="text-[14px] text-ink truncate">{tx.note || LEDGER_LABELS[tx.type]}</div>
+                        <div className="text-[12px] text-muted tabular-nums">
+                          {formatDateTime(tx.created_at)}
+                          {tx.type === 'repayment' && tx.payment_method && ` · ${paymentMethodLabel(tx.payment_method)}`}
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 text-[15px] font-semibold tabular-nums ${
+                          plus ? 'text-danger' : tx.type === 'repayment' ? 'text-success' : 'text-muted'
+                        }`}
+                      >
+                        {plus ? '+' : '−'}
+                        {formatTenge(tx.amount)}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        )}
+      </TarmaqModal>
+
+      {/* Спеццены */}
+      <TarmaqModal
+        open={Boolean(pricesClient)}
+        title="Цены для клиента"
+        subtitle={
+          pricesClient
+            ? `${pricesClient.name} · ${pricesClient.price_tier === 'bulk' ? 'крупный опт' : 'опт'}`
+            : undefined
+        }
+        icon={<SlidersHorizontal className="h-5 w-5" />}
+        maxWidthClass="max-w-2xl"
+        onClose={() => setPricesClient(null)}
+      >
+        {pricesClient && (
+          <div className="space-y-3">
+            <p className="text-[13px] text-muted">
+              Впишите свою цену — она сохранится, когда уйдёте из поля. Пустое поле — обычная цена из прайса.
+            </p>
+            <div className="relative">
+              <Search className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={priceSearch}
+                onChange={(e) => setPriceSearch(e.target.value)}
+                placeholder="Найти товар"
+                aria-label="Найти товар"
+                className="t-input w-full !pl-9"
+              />
+            </div>
+            <div className="rounded-[14px] border border-line overflow-hidden">
               <table className="t-table">
                 <thead>
                   <tr>
-                    <th className="text-left">Операция</th>
-                    <th className="text-left w-36">Дата</th>
-                    <th className="text-right w-28">Сумма</th>
+                    <th className="text-left">Товар</th>
+                    <th className="text-right w-28">По прайсу</th>
+                    <th className="text-right w-36">Своя цена</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {ledgerRows.length === 0 ? (
-                    <tr>
-                      <td colSpan={3} className="py-8 text-center text-xs text-[#6E6E73]">
-                        Операций нет
-                      </td>
-                    </tr>
-                  ) : (
-                    ledgerRows.map((tx) => (
-                      <tr key={tx.id}>
-                        <td className="text-xs">
-                          <div className="font-semibold text-[#1D1D1F]">{tx.note || tx.type}</div>
-                          {tx.payment_method && (
-                            <div className="text-[11px] text-[#6E6E73]">
-                              {paymentMethodLabel(tx.payment_method)}
-                            </div>
-                          )}
-                        </td>
-                        <td className="text-xs text-[#6E6E73] tabular-nums">
-                          {formatDateTime(tx.created_at)}
-                        </td>
+                  {visiblePriceProducts.map((p) => {
+                    const base = pricesClient.price_tier === 'bulk' ? p.bulk_price : p.wholesale_price;
+                    const saved = customPriceOf(pricesClient.id, p.id);
+                    return (
+                      <tr key={p.id}>
+                        <td className="text-ink">{p.name}</td>
                         <td
-                          className={`text-right font-bold tabular-nums ${
-                            tx.type === 'repayment' ? 'text-[#248A3D]' : 'text-[#D70015]'
+                          className={`text-right tabular-nums whitespace-nowrap ${
+                            saved !== undefined ? 'text-faint line-through' : 'text-muted'
                           }`}
                         >
-                          {tx.type === 'repayment' ? '−' : '+'}
-                          {formatTenge(tx.amount)}
+                          {formatTenge(base)}
+                        </td>
+                        <td className="text-right">
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            min={0}
+                            aria-label={`Своя цена: ${p.name}`}
+                            value={priceDrafts[p.id] ?? ''}
+                            onChange={(e) => setPriceDrafts((prev) => ({ ...prev, [p.id]: e.target.value }))}
+                            onBlur={() => saveCustomPrice(p.id)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                            }}
+                            placeholder="—"
+                            className={`t-input !h-9 w-28 text-right tabular-nums ${
+                              saved !== undefined ? 'font-semibold text-accent' : ''
+                            }`}
+                          />
                         </td>
                       </tr>
-                    ))
+                    );
+                  })}
+                  {visiblePriceProducts.length === 0 && (
+                    <tr>
+                      <td colSpan={3} className="text-center !py-8 text-[14px] text-muted">
+                        Ничего не найдено
+                      </td>
+                    </tr>
                   )}
                 </tbody>
               </table>
@@ -1041,100 +1196,31 @@ export function OfficeView({
         )}
       </TarmaqModal>
 
-      {/* Custom Client Prices Modal */}
-      <TarmaqModal
-        open={Boolean(pricesClient)}
-        title="Индивидуальные спеццены"
-        subtitle={pricesClient?.name}
-        icon={<SlidersHorizontal className="h-4 w-4" />}
-        maxWidthClass="max-w-2xl"
-        onClose={() => setPricesClient(null)}
-      >
-        {pricesClient && (
-          <div className="space-y-2.5">
-            <div className="text-xs text-[#6E6E73]">
-              Оставьте поле пустым, чтобы действовала базовая колонка клиента (
-              <strong className="text-[#1D1D1F]">
-                {pricesClient.price_tier === 'bulk' ? 'Крупный опт' : 'Опт'}
-              </strong>
-              ).
-            </div>
-            <div className="border border-[#E5E5EA] rounded-md overflow-hidden">
-              <table className="t-table">
-                <thead>
-                  <tr>
-                    <th className="text-left">Товар</th>
-                    <th className="text-right">Опт</th>
-                    <th className="text-right">Крупн.</th>
-                    <th className="text-right">Своя цена</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {products.map((p) => (
-                    <tr key={p.id}>
-                      <td className="font-medium text-[#1D1D1F]">{p.name}</td>
-                      <td className="text-right tabular-nums text-[#6E6E73]">
-                        {formatTenge(p.wholesale_price)}
-                      </td>
-                      <td className="text-right tabular-nums text-[#6E6E73]">
-                        {formatTenge(p.bulk_price)}
-                      </td>
-                      <td className="text-right">
-                        <div className="inline-flex items-center gap-1">
-                          <input
-                            type="number"
-                            min={0}
-                            value={priceDrafts[p.id] ?? ''}
-                            onChange={(e) =>
-                              setPriceDrafts((prev) => ({ ...prev, [p.id]: e.target.value }))
-                            }
-                            placeholder="₸"
-                            className="t-input !h-7 w-24 text-xs font-semibold tabular-nums"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => saveCustomPrice(p.id)}
-                            className="t-btn-primary t-btn-sm"
-                          >
-                            OK
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-      </TarmaqModal>
-
-      {/* New Client Modal */}
+      {/* Новый клиент */}
       <TarmaqModal
         open={newClientOpen}
-        title="Новый оптовый клиент"
-        icon={<UserPlus className="h-4 w-4" />}
+        title="Новый клиент"
+        icon={<UserPlus className="h-5 w-5" />}
         maxWidthClass="max-w-md"
         onClose={() => setNewClientOpen(false)}
         footer={
           <>
-            <button
-              type="button"
-              onClick={() => setNewClientOpen(false)}
-              className="t-btn-secondary"
-            >
+            <button type="button" onClick={() => setNewClientOpen(false)} className="t-btn-secondary">
               Отмена
             </button>
-            <button type="submit" form="office-new-client-form" className="t-btn-primary">
-              Создать клиента
+            <button type="submit" form="office-new-client-form" disabled={!ncName.trim()} className="t-btn-primary">
+              Добавить
             </button>
           </>
         }
       >
         <form id="office-new-client-form" onSubmit={createClient} className="space-y-3">
           <div>
-            <label className="t-label">ИП / ТОО *</label>
+            <label htmlFor="nc-name" className="t-label">
+              ИП или ТОО
+            </label>
             <input
+              id="nc-name"
               required
               autoFocus
               value={ncName}
@@ -1143,19 +1229,26 @@ export function OfficeView({
               className="t-input w-full"
             />
           </div>
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="t-label">Телефон</label>
+              <label htmlFor="nc-phone" className="t-label">
+                Телефон
+              </label>
               <input
+                id="nc-phone"
+                type="tel"
                 value={ncPhone}
                 onChange={(e) => setNcPhone(e.target.value)}
-                placeholder="+7 (707) ..."
+                placeholder="+7 707 000 00 00"
                 className="t-input w-full"
               />
             </div>
             <div>
-              <label className="t-label">Город</label>
+              <label htmlFor="nc-city" className="t-label">
+                Город
+              </label>
               <input
+                id="nc-city"
                 value={ncCity}
                 onChange={(e) => setNcCity(e.target.value)}
                 placeholder="Алматы"
@@ -1164,7 +1257,7 @@ export function OfficeView({
             </div>
           </div>
           <div>
-            <label className="t-label">Колонка цен</label>
+            <span className="t-label">Цены</span>
             <Segmented<PriceTier>
               ariaLabel="Колонка цен"
               value={ncTier}

@@ -1,22 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
-import {
-  Database,
-  Download,
-  Edit3,
-  FileSpreadsheet,
-  Package,
-  Plus,
-  Search,
-  Sparkles,
-  Trash2,
-  Upload
-} from 'lucide-react';
+import { Barcode, Download, FileSpreadsheet, Package, Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
 import type { Product } from '../types';
-import { apiFetch, formatTenge } from '../lib/api';
+import { apiFetch, formatTenge, hasPhysicalKeyboard } from '../lib/api';
 import { searchProductsFast } from '../lib/db';
 import { KpiCard, TarmaqModal } from '../components/ui';
 import { Select } from '../components/Select';
+import { MenuButton } from '../components/Menu';
 import { confirmDialog } from '../components/ConfirmDialog';
 
 interface ProductsViewProps {
@@ -25,13 +15,66 @@ interface ProductsViewProps {
   onNotify: (type: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
 }
 
+const LOW_STOCK = 10;
+
+/** Форма хранит числа строками: поле можно очистить и набрать заново, не борясь с «0» */
+interface ProductDraft {
+  id?: number;
+  name: string;
+  sku: string;
+  barcode: string;
+  box_barcode: string;
+  pack_size: string;
+  unit: string;
+  category: string;
+  shelf: string;
+  wholesale_price: string;
+  bulk_price: string;
+  stock: string;
+}
+
+function toDraft(p: Product): ProductDraft {
+  return {
+    id: p.id,
+    name: p.name,
+    sku: p.sku || '',
+    barcode: p.barcode || '',
+    box_barcode: p.box_barcode || '',
+    pack_size: String(p.pack_size || 1),
+    unit: p.unit || 'шт',
+    category: p.category || '',
+    shelf: p.shelf || '',
+    wholesale_price: String(p.wholesale_price),
+    bulk_price: p.bulk_price && p.bulk_price !== p.wholesale_price ? String(p.bulk_price) : '',
+    stock: String(p.stock)
+  };
+}
+
+function emptyDraft(category: string): ProductDraft {
+  return {
+    name: '',
+    sku: '',
+    barcode: '',
+    box_barcode: '',
+    pack_size: '1',
+    unit: 'шт',
+    category,
+    shelf: '',
+    wholesale_price: '',
+    bulk_price: '',
+    stock: ''
+  };
+}
+
 export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewProps) {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('Все');
   const [onlyLowStock, setOnlyLowStock] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  // Строку подсвечиваем и открываем по Enter, только если её выбрали стрелками или что-то ввели в поиск
+  const [navigated, setNavigated] = useState(false);
 
-  const [editingProduct, setEditingProduct] = useState<Partial<Product> | null>(null);
+  const [draft, setDraft] = useState<ProductDraft | null>(null);
   const [savingProduct, setSavingProduct] = useState(false);
 
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -39,17 +82,15 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
   const rowRefs = useRef<Record<number, HTMLTableRowElement | null>>({});
 
   useEffect(() => {
-    searchRef.current?.focus();
+    if (hasPhysicalKeyboard()) searchRef.current?.focus();
   }, []);
 
+  // «/» — быстро в поиск, как в большинстве каталогов
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (editingProduct) return;
+      if (draft) return;
       const target = e.target as HTMLElement | null;
-      const isInput =
-        target?.tagName === 'INPUT' ||
-        target?.tagName === 'TEXTAREA' ||
-        target?.tagName === 'SELECT';
+      const isInput = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT';
       if (e.key === '/' && !isInput) {
         e.preventDefault();
         searchRef.current?.focus();
@@ -57,27 +98,25 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [editingProduct]);
+  }, [draft]);
 
-  const categories = useMemo(() => {
+  const categoryNames = useMemo(() => {
     const set = new Set<string>();
-    for (const p of products) {
-      if (p.category) set.add(p.category);
-    }
-    return ['Все', ...Array.from(set)];
+    for (const p of products) if (p.category) set.add(p.category);
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'ru'));
   }, [products]);
 
   const stats = useMemo(() => {
-    let totalStock = 0;
-    let totalStockValue = 0;
-    let lowCount = 0;
+    let units = 0;
+    let value = 0;
+    let low = 0;
     for (const p of products) {
       const s = Math.max(0, p.stock || 0);
-      totalStock += s;
-      totalStockValue += s * (p.wholesale_price || 0);
-      if (p.stock <= 10) lowCount += 1;
+      units += s;
+      value += s * (p.wholesale_price || 0);
+      if (p.stock <= LOW_STOCK) low += 1;
     }
-    return { totalStock, totalStockValue, lowCount };
+    return { units, value, low };
   }, [products]);
 
   const { items: filteredProducts } = useMemo(
@@ -86,70 +125,91 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
   );
 
   useEffect(() => {
-    setActiveIndex((prev) => {
-      if (filteredProducts.length === 0) return 0;
-      return Math.min(prev, filteredProducts.length - 1);
-    });
+    setActiveIndex((prev) => (filteredProducts.length === 0 ? 0 : Math.min(prev, filteredProducts.length - 1)));
   }, [filteredProducts.length]);
 
   useEffect(() => {
     const active = filteredProducts[activeIndex];
-    if (active && rowRefs.current[active.id]) {
-      rowRefs.current[active.id]?.scrollIntoView({ block: 'nearest' });
-    }
+    if (active) rowRefs.current[active.id]?.scrollIntoView({ block: 'nearest' });
   }, [activeIndex, filteredProducts]);
 
-  const handleTableKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+  const highlightIdx = navigated || search.trim() ? activeIndex : -1;
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Escape') {
+      setSearch('');
+      setNavigated(false);
+      return;
+    }
     if (filteredProducts.length === 0) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setActiveIndex((i) => Math.min(filteredProducts.length - 1, i + 1));
+      // Первое нажатие только показывает текущую строку, дальше — шаг вниз
+      if (highlightIdx < 0) setNavigated(true);
+      else setActiveIndex((i) => Math.min(filteredProducts.length - 1, i + 1));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setActiveIndex((i) => Math.max(0, i - 1));
+      if (highlightIdx < 0) setNavigated(true);
+      else setActiveIndex((i) => Math.max(0, i - 1));
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      const target = filteredProducts[activeIndex];
-      if (target) setEditingProduct(target);
-    } else if (e.key === 'Escape') {
-      setSearch('');
+      const target = highlightIdx >= 0 ? filteredProducts[highlightIdx] : undefined;
+      if (target) setDraft(toDraft(target));
     }
+  };
+
+  const setField = (key: keyof ProductDraft) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    const value = e.target.value;
+    setDraft((d) => (d ? { ...d, [key]: value } : d));
   };
 
   const generateBarcode = async () => {
     try {
-      const res = await apiFetch<{ barcode: string }>('/api/products/generate-barcode', {
-        method: 'POST'
-      });
-      setEditingProduct((prev) => (prev ? { ...prev, barcode: res.barcode } : prev));
+      const res = await apiFetch<{ barcode: string }>('/api/products/generate-barcode', { method: 'POST' });
+      setDraft((d) => (d ? { ...d, barcode: res.barcode } : d));
     } catch (err) {
-      onNotify('error', 'Ошибка генерации штрихкода', err instanceof Error ? err.message : undefined);
+      onNotify('error', 'Штрихкод не создан', err instanceof Error ? err.message : undefined);
     }
   };
 
+  const wholesaleNum = Number(draft?.wholesale_price) || 0;
+  const bulkNum = draft?.bulk_price.trim() ? Number(draft.bulk_price) || 0 : 0;
+
   const saveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingProduct || !editingProduct.name?.trim()) return;
+    if (!draft || !draft.name.trim() || savingProduct) return;
+    if (wholesaleNum <= 0) {
+      onNotify('error', 'Укажите оптовую цену');
+      return;
+    }
+    const payload = {
+      name: draft.name.trim(),
+      sku: draft.sku.trim(),
+      barcode: draft.barcode.trim(),
+      box_barcode: draft.box_barcode.trim(),
+      pack_size: Math.max(1, Math.floor(Number(draft.pack_size) || 1)),
+      unit: draft.unit.trim() || 'шт',
+      category: draft.category.trim(),
+      shelf: draft.shelf.trim(),
+      wholesale_price: wholesaleNum,
+      // пусто — та же цена, что и опт
+      bulk_price: bulkNum > 0 ? bulkNum : wholesaleNum,
+      stock: Math.floor(Number(draft.stock) || 0)
+    };
     setSavingProduct(true);
     try {
-      if (editingProduct.id) {
-        await apiFetch(`/api/products/${editingProduct.id}`, {
-          method: 'PUT',
-          body: JSON.stringify(editingProduct)
-        });
-        onNotify('success', 'Товар обновлён', editingProduct.name);
+      if (draft.id) {
+        await apiFetch(`/api/products/${draft.id}`, { method: 'PUT', body: JSON.stringify(payload) });
+        onNotify('success', 'Сохранено', payload.name);
       } else {
-        await apiFetch('/api/products', {
-          method: 'POST',
-          body: JSON.stringify(editingProduct)
-        });
-        onNotify('success', 'Товар добавлен', editingProduct.name);
+        await apiFetch('/api/products', { method: 'POST', body: JSON.stringify(payload) });
+        onNotify('success', 'Товар добавлен', payload.name);
       }
-      setEditingProduct(null);
+      setDraft(null);
       await onRefreshAll();
-      searchRef.current?.focus();
+      if (hasPhysicalKeyboard()) searchRef.current?.focus();
     } catch (err) {
-      onNotify('error', 'Ошибка сохранения товара', err instanceof Error ? err.message : undefined);
+      onNotify('error', 'Не сохранилось', err instanceof Error ? err.message : undefined);
     } finally {
       setSavingProduct(false);
     }
@@ -157,8 +217,8 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
 
   const deleteProduct = async (p: Product) => {
     const ok = await confirmDialog({
-      title: 'Удалить товар?',
-      message: `«${p.name}» исчезнет из каталога.`,
+      title: `Удалить «${p.name}»?`,
+      message: 'Товар пропадёт из каталога. Накладные, где он уже есть, не изменятся.',
       confirmLabel: 'Удалить',
       danger: true
     });
@@ -168,18 +228,18 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
       await onRefreshAll();
       onNotify('info', 'Товар удалён', p.name);
     } catch (err) {
-      onNotify('error', 'Ошибка удаления', err instanceof Error ? err.message : undefined);
+      onNotify('error', 'Не удалось удалить', err instanceof Error ? err.message : undefined);
     }
   };
 
   const downloadExcelTemplate = () => {
-    const sampleRows = [
+    const ws = XLSX.utils.json_to_sheet([
       {
         Наименование: 'Сахар-песок 1 кг',
         Артикул: 'BAK-010',
         Штрихкод: '',
         'Штрихкод коробки': '',
-        'В упаковке': 10,
+        'В коробке': 10,
         Ед: 'шт',
         Категория: 'Бакалея',
         Полка: 'Б-05',
@@ -187,33 +247,31 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
         'Крупный опт': 405,
         Остаток: 120
       }
-    ];
-    const ws = XLSX.utils.json_to_sheet(sampleRows);
+    ]);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Товары');
-    XLSX.writeFile(wb, 'Tarmaq_Шаблон_Товаров.xlsx');
-    onNotify('info', 'Шаблон Excel скачан');
+    XLSX.writeFile(wb, 'Tarmaq — шаблон товаров.xlsx');
   };
 
   const exportExcelCatalog = () => {
-    const rows = products.map((p) => ({
-      Наименование: p.name,
-      Артикул: p.sku || '',
-      Штрихкод: p.barcode || '',
-      'Штрихкод коробки': p.box_barcode || '',
-      'В упаковке': p.pack_size,
-      Ед: p.unit,
-      Категория: p.category,
-      Полка: p.shelf,
-      Опт: p.wholesale_price,
-      'Крупный опт': p.bulk_price,
-      Остаток: p.stock
-    }));
-    const ws = XLSX.utils.json_to_sheet(rows);
+    const ws = XLSX.utils.json_to_sheet(
+      products.map((p) => ({
+        Наименование: p.name,
+        Артикул: p.sku || '',
+        Штрихкод: p.barcode || '',
+        'Штрихкод коробки': p.box_barcode || '',
+        'В коробке': p.pack_size,
+        Ед: p.unit,
+        Категория: p.category,
+        Полка: p.shelf,
+        Опт: p.wholesale_price,
+        'Крупный опт': p.bulk_price,
+        Остаток: p.stock
+      }))
+    );
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Номенклатура');
-    XLSX.writeFile(wb, 'Tarmaq_Номенклатура.xlsx');
-    onNotify('success', 'Номенклатура выгружена в Excel');
+    XLSX.utils.book_append_sheet(wb, ws, 'Товары');
+    XLSX.writeFile(wb, 'Tarmaq — товары.xlsx');
   };
 
   const handleExcelUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -231,96 +289,91 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
         const pick = (...keys: string[]) => {
           for (const k of keys) {
             for (const actualKey of Object.keys(r)) {
-              if (actualKey.trim().toLowerCase() === k.toLowerCase()) {
-                return r[actualKey];
-              }
+              if (actualKey.trim().toLowerCase() === k.toLowerCase()) return r[actualKey];
             }
           }
           return '';
+        };
+        // Пустая ячейка — null: сервер оставит у существующего товара прежнее значение
+        const num = (v: unknown) => {
+          const s = String(v ?? '').replace(/\s/g, '').replace(',', '.');
+          if (s === '') return null;
+          const n = Number(s);
+          return Number.isFinite(n) ? n : null;
         };
         return {
           name: String(pick('Наименование', 'Название', 'Товар', 'name', 'title')).trim(),
           sku: String(pick('Артикул', 'Код', 'sku')).trim(),
           barcode: String(pick('Штрихкод', 'barcode', 'ean13')).trim(),
           box_barcode: String(pick('Штрихкод коробки', 'box_barcode')).trim(),
-          pack_size: Number(pick('В упаковке', 'Упаковка', 'pack_size')) || 1,
-          unit: String(pick('Ед', 'Единица', 'unit')).trim() || 'шт',
-          category: String(pick('Категория', 'category')).trim() || 'Общее',
+          pack_size: num(pick('В коробке', 'В упаковке', 'Упаковка', 'pack_size')),
+          unit: String(pick('Ед', 'Единица', 'unit')).trim(),
+          category: String(pick('Категория', 'category')).trim(),
           shelf: String(pick('Полка', 'Ячейка', 'shelf')).trim(),
-          wholesale_price: Number(pick('Опт', 'Цена опт', 'Цена', 'wholesale_price')) || 0,
-          bulk_price: Number(pick('Крупный опт', 'bulk_price')) || 0,
-          stock: Number(pick('Остаток', 'Количество', 'stock')) || 0
+          wholesale_price: num(pick('Опт', 'Цена опт', 'Цена', 'wholesale_price')),
+          // нет колонки — сервер поставит цену опта
+          bulk_price: num(pick('Крупный опт', 'bulk_price')),
+          stock: num(pick('Остаток', 'Количество', 'stock'))
         };
       });
 
-      const res = await apiFetch<{ created: number; updated: number; skipped: number }>(
-        '/api/products/import',
-        {
-          method: 'POST',
-          body: JSON.stringify({ rows: mapped })
-        }
-      );
+      if (mapped.length === 0) {
+        onNotify('error', 'В файле нет строк', 'Заполните таблицу по шаблону: одна строка — один товар');
+        return;
+      }
+
+      const res = await apiFetch<{ created: number; updated: number; skipped: number; no_price: number }>('/api/products/import', {
+        method: 'POST',
+        body: JSON.stringify({ rows: mapped })
+      });
 
       await onRefreshAll();
-      onNotify(
-        'success',
-        'Импорт Excel завершён',
-        `Добавлено: ${res.created}, обновлено: ${res.updated}, пропущено: ${res.skipped}`
-      );
+      const parts = [`новых: ${res.created}`, `обновлено: ${res.updated}`];
+      if (res.skipped > 0) parts.push(`без названия пропущено: ${res.skipped}`);
+      if (res.no_price > 0) parts.push(`новых без цены опта пропущено: ${res.no_price}`);
+      if (res.created + res.updated === 0) onNotify('error', 'Ничего не загружено', parts.join(', '));
+      else onNotify('success', 'Товары загружены', parts.join(', '));
     } catch (err) {
-      onNotify('error', 'Ошибка чтения Excel', err instanceof Error ? err.message : undefined);
+      onNotify('error', 'Не удалось прочитать файл', err instanceof Error ? err.message : undefined);
     }
   };
 
   return (
     <div className="space-y-3">
-      {/* Unified KPI Summary Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" data-tour="prod-kpi">
+        <KpiCard label="Товаров" value={String(products.length)} hint={`Категорий: ${categoryNames.length}`} />
+        <KpiCard label="Штук на складе" value={stats.units.toLocaleString('ru-RU')} />
+        <KpiCard label="Склад по оптовой цене" value={formatTenge(stats.value)} />
         <KpiCard
-          label="Позиций (SKU)"
-          value={`${products.length}`}
-          hint={`Категорий: ${Math.max(0, categories.length - 1)}`}
-          tone="accent"
-        />
-        <KpiCard
-          label="Единиц на складе"
-          value={stats.totalStock.toLocaleString('ru-RU')}
-          hint="Суммарный физический остаток"
-          tone="default"
-        />
-        <KpiCard
-          label="Оценка склада (опт)"
-          value={formatTenge(stats.totalStockValue)}
-          hint="По базовой оптовой цене"
-          tone="success"
-        />
-        <KpiCard
-          label="Требуют закупки (≤10)"
-          value={`${stats.lowCount}`}
-          hint={stats.lowCount > 0 ? 'Низкий остаток на полках' : 'Дефицита нет'}
-          tone={stats.lowCount > 0 ? 'warning' : 'success'}
+          label="Заканчиваются"
+          value={String(stats.low)}
+          hint={`Осталось ${LOW_STOCK} и меньше`}
+          tone={stats.low > 0 ? 'warning' : 'default'}
         />
       </div>
 
-      {/* Unified Toolbar */}
+      {/* Телефон: [поиск][+] / [категория][заканчиваются]. Компьютер: всё в одну строку, Excel справа. */}
       <div className="t-toolbar">
-        <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
-          <div className="relative flex-1 min-w-[220px] max-w-md">
-            <Search className="h-4 w-4 text-[#6E6E73] absolute left-2.5 top-1/2 -translate-y-1/2" />
-            <input
-              ref={searchRef}
-              type="text"
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setActiveIndex(0);
-              }}
-              onKeyDown={handleTableKeyDown}
-              placeholder="Название, артикул, штрихкод или полка"
-              className="t-input w-full pl-8 pr-3 bg-[#F5F5F7] focus:bg-white"
-            />
-          </div>
+        <div className="relative flex-1 min-w-0 sm:min-w-[220px] sm:max-w-md" data-tour="prod-search">
+          <Search className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            ref={searchRef}
+            type="search"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setActiveIndex(0);
+              setNavigated(false);
+            }}
+            onKeyDown={handleSearchKeyDown}
+            aria-label="Поиск товара"
+            placeholder="Название или штрихкод"
+            className="t-input w-full !pl-9"
+          />
+        </div>
 
+        {/* На узком телефоне фильтры переносятся на две строки, а не обрезаются */}
+        <div className="order-3 sm:order-none w-full sm:w-auto flex flex-wrap items-center gap-2">
           <Select
             ariaLabel="Категория"
             title="Категория"
@@ -328,349 +381,369 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
             onChange={(v) => {
               setCategory(v);
               setActiveIndex(0);
+              setNavigated(false);
             }}
-            className="min-w-[180px]"
-            options={categories.map((c) => ({ value: c, label: c === 'Все' ? 'Все категории' : c }))}
+            className="flex-1 min-w-[170px] sm:flex-none sm:min-w-[180px]"
+            options={[
+              { value: 'Все', label: 'Все категории' },
+              ...categoryNames.map((c) => ({ value: c, label: c }))
+            ]}
           />
 
           <button
             type="button"
-            onClick={() => setOnlyLowStock((v) => !v)}
-            className={onlyLowStock ? 't-badge badge-warning !h-9 !px-3 cursor-pointer' : 't-btn-secondary'}
+            onClick={() => {
+              setOnlyLowStock((v) => !v);
+              setActiveIndex(0);
+              setNavigated(false);
+            }}
+            aria-pressed={onlyLowStock}
+            className={`t-btn-secondary flex-1 whitespace-nowrap sm:flex-none ${onlyLowStock ? 'is-on-warning' : ''}`}
           >
-            Остаток ≤ 10 ({stats.lowCount})
+            <span>
+              Заканчиваются<span className="hidden sm:inline"> ({stats.low})</span>
+            </span>
           </button>
-
-          <span className="hidden sm:inline-flex t-badge badge-info tabular-nums">
-            <Database className="h-3 w-3" />
-            Показано {filteredProducts.length} из {products.length}
-          </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".xlsx,.xls,.csv"
-            onChange={handleExcelUpload}
-            className="hidden"
+        <div className="ml-auto flex items-center gap-2" data-tour="prod-actions">
+          <input ref={fileInputRef} type="file" accept=".xlsx,.xls,.csv" onChange={handleExcelUpload} className="hidden" />
+          {/* Excel нужен редко и на компьютере — убран в одно меню */}
+          <MenuButton
+            label="Excel"
+            icon={<FileSpreadsheet className="h-4 w-4 text-muted" />}
+            className="hidden sm:block"
+            items={[
+              {
+                label: 'Загрузить товары',
+                hint: 'Новые добавятся, совпавшие по штрихкоду или артикулу обновятся',
+                icon: <Upload className="h-4 w-4" />,
+                onSelect: () => fileInputRef.current?.click()
+              },
+              {
+                label: 'Скачать шаблон',
+                hint: 'Пустая таблица с нужными колонками',
+                icon: <Download className="h-4 w-4" />,
+                onSelect: downloadExcelTemplate
+              },
+              {
+                label: 'Выгрузить каталог',
+                hint: 'Все товары с ценами и остатками',
+                icon: <FileSpreadsheet className="h-4 w-4" />,
+                onSelect: exportExcelCatalog
+              }
+            ]}
           />
-          <button type="button" onClick={downloadExcelTemplate} className="t-btn-secondary !hidden sm:!inline-flex">
-            <Download className="h-3.5 w-3.5 text-[#6E6E73]" />
-            Шаблон
-          </button>
-          <button type="button" onClick={() => fileInputRef.current?.click()} className="t-btn-secondary !hidden sm:!inline-flex">
-            <Upload className="h-3.5 w-3.5 text-[#2F6BEA]" />
-            Импорт Excel
-          </button>
-          <button type="button" onClick={exportExcelCatalog} className="t-btn-secondary !hidden sm:!inline-flex">
-            <FileSpreadsheet className="h-3.5 w-3.5 text-[#248A3D]" />
-            Экспорт
-          </button>
           <button
             type="button"
-            onClick={() =>
-              setEditingProduct({
-                name: '',
-                sku: '',
-                barcode: '',
-                box_barcode: '',
-                pack_size: 12,
-                unit: 'шт',
-                category: 'Бакалея',
-                shelf: '',
-                wholesale_price: 0,
-                bulk_price: 0,
-                stock: 0,
-                emoji: ''
-              })
-            }
-            className="t-btn-primary"
+            onClick={() => setDraft(emptyDraft(category === 'Все' ? '' : category))}
+            className="t-btn-primary max-sm:!w-12 max-sm:!px-0"
+            aria-label="Новый товар"
+            title="Новый товар"
+            data-tour="prod-add"
           >
-            <Plus className="h-3.5 w-3.5" />
-            Товар
+            <Plus className="h-5 w-5 sm:h-4 sm:w-4" />
+            <span className="hidden sm:inline">Товар</span>
           </button>
         </div>
       </div>
 
-      {/* High-Density Katana / Linear Table */}
-      <div className="t-panel overflow-hidden">
+      <div className="t-panel overflow-hidden" data-tour="prod-list">
         <div className="max-h-[calc(100vh-280px)] overflow-auto">
           <table className="t-table t-table-stack stack-one">
             <thead>
               <tr>
                 <th className="text-left">Товар</th>
-                <th className="text-left w-40">Штрихкод шт / кор</th>
-                <th className="text-center w-20">Полка</th>
-                <th className="text-right w-20">В коробке</th>
+                <th className="text-left w-40">Штрихкод</th>
+                <th className="text-left w-20">Полка</th>
+                <th className="text-right w-24">В коробке</th>
                 <th className="text-right w-28">Опт</th>
                 <th className="text-right w-28">Крупный опт</th>
-                <th className="text-right w-32">Остаток</th>
-                <th className="text-right w-20">Действия</th>
+                <th className="text-right w-28">Остаток</th>
+                <th className="w-24" />
               </tr>
             </thead>
             <tbody>
               {filteredProducts.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="text-center py-8 text-xs text-[#6E6E73]">
-                    По вашему запросу товары не найдены
+                  <td colSpan={8} className="text-center !py-10 text-[14px] text-muted">
+                    {products.length === 0 ? 'Каталог пуст — добавьте товар или загрузите Excel' : 'Ничего не найдено'}
                   </td>
                 </tr>
               ) : (
-                filteredProducts.map((p, idx) => {
-                  const isActive = idx === activeIndex;
-
-                  return (
-                    <tr
-                      key={p.id}
-                      ref={(el) => {
-                        rowRefs.current[p.id] = el;
-                      }}
-                      onClick={() => setActiveIndex(idx)}
-                      onDoubleClick={() => setEditingProduct(p)}
-                      className={`cursor-pointer ${isActive ? 't-row-active' : ''}`}
+                filteredProducts.map((p, idx) => (
+                  <tr
+                    key={p.id}
+                    ref={(el) => {
+                      rowRefs.current[p.id] = el;
+                    }}
+                    onClick={() => {
+                      setActiveIndex(idx);
+                      setDraft(toDraft(p));
+                    }}
+                    className={`cursor-pointer ${idx === highlightIdx ? 't-row-active' : ''}`}
+                  >
+                    <td className="min-w-0">
+                      <div className="font-semibold text-ink leading-snug">{p.name}</div>
+                      <div className="text-[12px] text-muted font-normal">
+                        {[p.sku, p.category].filter(Boolean).join(' · ')}
+                      </div>
+                    </td>
+                    <td data-l="Штрихкод" className="text-[13px] text-ink tabular-nums leading-snug">
+                      <div className="text-right sm:text-left">
+                        <div>{p.barcode || <span className="text-faint">нет</span>}</div>
+                        {p.box_barcode && <div className="text-muted">кор. {p.box_barcode}</div>}
+                      </div>
+                    </td>
+                    <td data-l="Полка" className="text-[13px] font-semibold text-ink">
+                      {p.shelf}
+                    </td>
+                    <td data-l="В коробке" className="text-right tabular-nums text-[13px] text-muted whitespace-nowrap">
+                      {p.pack_size > 1 ? `${p.pack_size} ${p.unit}` : ''}
+                    </td>
+                    <td data-l="Опт" className="text-right tabular-nums font-semibold text-ink whitespace-nowrap">
+                      {formatTenge(p.wholesale_price)}
+                    </td>
+                    <td data-l="Крупный опт" className="text-right tabular-nums text-ink whitespace-nowrap">
+                      {formatTenge(p.bulk_price)}
+                    </td>
+                    <td
+                      data-l="Остаток"
+                      className={`text-right tabular-nums font-semibold whitespace-nowrap ${
+                        p.stock <= 0 ? 'text-danger' : p.stock <= LOW_STOCK ? 'text-warning' : 'text-ink'
+                      }`}
                     >
-                      <td className="min-w-0">
-                        <div className="font-semibold text-[#1D1D1F] leading-snug">{p.name}</div>
-                        <div className="text-[12px] text-[#6E6E73] font-normal">
-                          <span className="font-mono">{p.sku || 'без артикула'}</span> · {p.category}
-                        </div>
-                      </td>
-                      <td className="text-[11px] text-[#1D1D1F] tabular-nums leading-snug">
-                        <div className="font-mono text-right sm:text-left">
-                          <div>{p.barcode || '—'}</div>
-                          {p.box_barcode && <div className="text-[#8E8E93]">{p.box_barcode}</div>}
-                        </div>
-                      </td>
-                      <td className="text-center font-mono text-xs font-semibold text-[#1D1D1F]">
-                        {p.shelf || '—'}
-                      </td>
-                      <td className="text-right tabular-nums text-xs text-[#6E6E73] whitespace-nowrap">
-                        {p.pack_size} {p.unit}
-                      </td>
-                      <td className="text-right tabular-nums font-bold text-[#1D1D1F] whitespace-nowrap">
-                        {formatTenge(p.wholesale_price)}
-                      </td>
-                      <td className="text-right tabular-nums font-semibold text-[#2F6BEA] whitespace-nowrap">
-                        {formatTenge(p.bulk_price)}
-                      </td>
-                      <td
-                        className={`text-right tabular-nums font-bold ${
-                          p.stock <= 0
-                            ? 'text-[#D70015]'
-                            : p.stock <= 10
-                            ? 'text-[#B25000]'
-                            : 'text-[#1D1D1F]'
-                        }`}
-                      >
-                        <span className="whitespace-nowrap">
-                          {p.stock.toLocaleString('ru-RU')} {p.unit}
-                        </span>
-                        {p.stock <= 10 && (
-                          <span className={`ml-1.5 t-badge ${p.stock <= 0 ? 'badge-danger' : 'badge-warning'}`}>
-                            {p.stock <= 0 ? 'Нет' : 'Мало'}
-                          </span>
-                        )}
-                      </td>
-                      <td className="text-right">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setEditingProduct(p);
-                            }}
-                            title="Редактировать"
-                            className="rounded p-1 text-[#6E6E73] hover:bg-[#F2F2F7] hover:text-[#2F6BEA] cursor-pointer"
-                          >
-                            <Edit3 className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              deleteProduct(p);
-                            }}
-                            title="Удалить"
-                            className="rounded p-1 text-[#6E6E73] hover:bg-[#FDECEE] hover:text-[#D70015] cursor-pointer"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
+                      {p.stock === 0 ? 'Нет' : `${p.stock.toLocaleString('ru-RU')} ${p.unit}`}
+                    </td>
+                    <td className="text-right">
+                      <div className="inline-flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          onClick={() => setDraft(toDraft(p))}
+                          aria-label={`Изменить: ${p.name}`}
+                          title="Изменить"
+                          className="h-9 w-9 rounded-full inline-flex items-center justify-center text-muted hover:bg-fill hover:text-accent cursor-pointer"
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteProduct(p)}
+                          aria-label={`Удалить: ${p.name}`}
+                          title="Удалить"
+                          className="h-9 w-9 rounded-full inline-flex items-center justify-center text-muted hover:bg-danger-soft hover:text-danger cursor-pointer"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
               )}
             </tbody>
           </table>
         </div>
       </div>
 
-      {/* Unified Tarmaq Modal for Add/Edit Product */}
       <TarmaqModal
-        open={Boolean(editingProduct)}
-        title={editingProduct?.id ? 'Редактировать товар' : 'Новый товар'}
-        subtitle={editingProduct?.sku || undefined}
-        icon={<Package className="h-4 w-4" />}
+        open={Boolean(draft)}
+        title={draft?.id ? 'Изменить товар' : 'Новый товар'}
+        subtitle={draft?.id ? draft.name : undefined}
+        icon={<Package className="h-5 w-5" />}
         maxWidthClass="max-w-lg"
-        onClose={() => setEditingProduct(null)}
+        onClose={() => setDraft(null)}
         footer={
           <>
-            <button
-              type="button"
-              onClick={() => setEditingProduct(null)}
-              className="t-btn-secondary"
-            >
+            <button type="button" onClick={() => setDraft(null)} className="t-btn-secondary">
               Отмена
             </button>
             <button
               type="submit"
               form="product-edit-form"
-              disabled={savingProduct}
+              disabled={savingProduct || !draft?.name.trim() || wholesaleNum <= 0}
               className="t-btn-primary"
             >
-              {savingProduct ? 'Сохранение...' : 'Сохранить'}
+              {savingProduct ? 'Сохраняем…' : draft?.id ? 'Сохранить' : 'Добавить'}
             </button>
           </>
         }
       >
-        {editingProduct && (
+        {draft && (
           <form id="product-edit-form" onSubmit={saveProduct} className="grid grid-cols-2 gap-3">
             <div className="col-span-2">
-              <label className="t-label">Наименование *</label>
+              <label htmlFor="pf-name" className="t-label">
+                Название
+              </label>
               <input
+                id="pf-name"
                 required
-                autoFocus
-                value={editingProduct.name || ''}
-                onChange={(e) =>
-                  setEditingProduct((p) => (p ? { ...p, name: e.target.value } : p))
-                }
+                autoFocus={!draft.id}
+                value={draft.name}
+                onChange={setField('name')}
+                placeholder="Масло подсолнечное 1 л"
                 className="t-input w-full"
               />
             </div>
 
             <div>
-              <label className="t-label">Артикул (SKU)</label>
+              <label htmlFor="pf-wholesale" className="t-label">
+                Опт, ₸
+              </label>
               <input
-                value={editingProduct.sku || ''}
-                onChange={(e) =>
-                  setEditingProduct((p) => (p ? { ...p, sku: e.target.value } : p))
-                }
-                className="t-input w-full font-mono"
+                id="pf-wholesale"
+                type="number"
+                inputMode="decimal"
+                required
+                min={1}
+                step="any"
+                value={draft.wholesale_price}
+                onChange={setField('wholesale_price')}
+                className="t-input w-full font-semibold tabular-nums"
               />
             </div>
-
             <div>
-              <label className="t-label">Полка на складе</label>
+              <label htmlFor="pf-bulk" className="t-label">
+                Крупный опт, ₸
+              </label>
               <input
-                value={editingProduct.shelf || ''}
-                onChange={(e) =>
-                  setEditingProduct((p) => (p ? { ...p, shelf: e.target.value } : p))
-                }
-                placeholder="А-04"
-                className="t-input w-full font-mono"
+                id="pf-bulk"
+                type="number"
+                inputMode="decimal"
+                min={0}
+                step="any"
+                value={draft.bulk_price}
+                onChange={setField('bulk_price')}
+                placeholder={wholesaleNum > 0 ? `как опт — ${wholesaleNum}` : 'как опт'}
+                className="t-input w-full font-semibold tabular-nums"
               />
             </div>
 
             <div className="col-span-2">
-              <div className="flex items-center justify-between mb-1">
-                <label className="t-label !mb-0">Штрихкод штучный (EAN-13)</label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label htmlFor="pf-barcode" className="t-label !mb-0">
+                  Штрихкод штуки
+                </label>
                 <button
                   type="button"
                   onClick={generateBarcode}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#2F6BEA] hover:text-[#1F57CC] cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[13px] font-medium text-accent hover:text-accent-hover cursor-pointer"
                 >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  Сгенерировать EAN-13
+                  <Barcode className="h-4 w-4" />
+                  Создать штрихкод
                 </button>
               </div>
               <input
-                value={editingProduct.barcode || ''}
-                onChange={(e) =>
-                  setEditingProduct((p) => (p ? { ...p, barcode: e.target.value } : p))
-                }
-                placeholder="Оставьте пустым для автогенерации 487..."
-                className="t-input w-full font-mono"
-              />
-            </div>
-
-            <div>
-              <label className="t-label">Штрихкод коробки</label>
-              <input
-                value={editingProduct.box_barcode || ''}
-                onChange={(e) =>
-                  setEditingProduct((p) => (p ? { ...p, box_barcode: e.target.value } : p))
-                }
-                className="t-input w-full font-mono"
-              />
-            </div>
-
-            <div>
-              <label className="t-label">Штук в коробке</label>
-              <input
-                type="number"
-                min={1}
-                value={editingProduct.pack_size ?? 1}
-                onChange={(e) =>
-                  setEditingProduct((p) =>
-                    p ? { ...p, pack_size: Number(e.target.value) || 1 } : p
-                  )
-                }
+                id="pf-barcode"
+                inputMode="numeric"
+                value={draft.barcode}
+                onChange={setField('barcode')}
+                placeholder={draft.id ? 'Нет штрихкода' : 'Отсканируйте или оставьте пустым — создастся сам'}
                 className="t-input w-full tabular-nums"
               />
             </div>
 
             <div>
-              <label className="t-label">Цена Опт (₸) *</label>
+              <label htmlFor="pf-pack" className="t-label">
+                Штук в коробке
+              </label>
               <input
+                id="pf-pack"
                 type="number"
-                required
-                min={0}
-                value={editingProduct.wholesale_price ?? 0}
-                onChange={(e) =>
-                  setEditingProduct((p) =>
-                    p ? { ...p, wholesale_price: Number(e.target.value) || 0 } : p
-                  )
-                }
-                className="t-input w-full font-bold tabular-nums"
+                inputMode="numeric"
+                min={1}
+                value={draft.pack_size}
+                onChange={setField('pack_size')}
+                className="t-input w-full tabular-nums"
+              />
+            </div>
+            <div>
+              <label htmlFor="pf-box" className="t-label">
+                Штрихкод коробки
+              </label>
+              <input
+                id="pf-box"
+                inputMode="numeric"
+                value={draft.box_barcode}
+                onChange={setField('box_barcode')}
+                placeholder={(Number(draft.pack_size) || 1) > 1 ? 'Если есть' : 'Нужен, если в коробке > 1 шт'}
+                className="t-input w-full tabular-nums"
               />
             </div>
 
             <div>
-              <label className="t-label">Цена Крупный опт (₸)</label>
+              <label htmlFor="pf-stock" className="t-label">
+                Остаток
+              </label>
               <input
+                id="pf-stock"
                 type="number"
-                min={0}
-                value={editingProduct.bulk_price ?? 0}
-                onChange={(e) =>
-                  setEditingProduct((p) =>
-                    p ? { ...p, bulk_price: Number(e.target.value) || 0 } : p
-                  )
-                }
-                className="t-input w-full font-bold tabular-nums"
+                inputMode="numeric"
+                value={draft.stock}
+                onChange={setField('stock')}
+                placeholder="0"
+                className="t-input w-full tabular-nums"
               />
+            </div>
+            <div>
+              <label htmlFor="pf-unit" className="t-label">
+                Единица
+              </label>
+              <input
+                id="pf-unit"
+                value={draft.unit}
+                onChange={setField('unit')}
+                list="pf-units"
+                className="t-input w-full"
+              />
+              <datalist id="pf-units">
+                <option value="шт" />
+                <option value="уп" />
+                <option value="кг" />
+                <option value="л" />
+                <option value="м" />
+              </datalist>
             </div>
 
             <div>
-              <label className="t-label">Остаток на складе</label>
+              <label htmlFor="pf-category" className="t-label">
+                Категория
+              </label>
               <input
-                type="number"
-                value={editingProduct.stock ?? 0}
-                onChange={(e) =>
-                  setEditingProduct((p) => (p ? { ...p, stock: Number(e.target.value) || 0 } : p))
-                }
-                className="t-input w-full font-bold tabular-nums"
+                id="pf-category"
+                value={draft.category}
+                onChange={setField('category')}
+                list="pf-categories"
+                placeholder="Общее"
+                className="t-input w-full"
+              />
+              <datalist id="pf-categories">
+                {categoryNames.map((c) => (
+                  <option key={c} value={c} />
+                ))}
+              </datalist>
+            </div>
+            <div>
+              <label htmlFor="pf-shelf" className="t-label">
+                Полка
+              </label>
+              <input
+                id="pf-shelf"
+                value={draft.shelf}
+                onChange={setField('shelf')}
+                placeholder="А-04"
+                className="t-input w-full"
               />
             </div>
 
-            <div>
-              <label className="t-label">Категория</label>
+            <div className="col-span-2">
+              <label htmlFor="pf-sku" className="t-label">
+                Артикул
+              </label>
               <input
-                value={editingProduct.category || ''}
-                onChange={(e) =>
-                  setEditingProduct((p) => (p ? { ...p, category: e.target.value } : p))
-                }
+                id="pf-sku"
+                value={draft.sku}
+                onChange={setField('sku')}
+                placeholder={draft.id ? '' : 'Пусто — присвоится сам'}
                 className="t-input w-full"
               />
             </div>

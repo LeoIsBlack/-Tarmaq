@@ -2,7 +2,8 @@
   VOICE  рабочий инструмент: спокойный, понятный покупателю и продавцу с первого взгляда
   IDEA   приложение iPhone / Kaspi: серый фон, белые карточки-группы, одно синее действие
   COLOUR фон #F2F2F7, текст #1D1D1F, второстепенный #6E6E73, акцент — синий из логотипа #2F6BEA,
-         зелёный/оранжевый/красный только для статусов
+         бирюзовый (успех) / оранжевый (внимание) / красный (долг, ошибка) — только для статусов.
+         Палитра — одна, в @theme ниже; в TS — lib/colors.ts
   TYPE   SF Pro (на Apple-устройствах) → Inter; крупные жирные заголовки, подписи обычным регистром
   LAYOUT светлое меню слева на компьютере, таб-бар снизу на телефоне; карточки со скруглением 18 px
 */
@@ -10,30 +11,69 @@
 
 @theme {
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter", "Segoe UI", Roboto, sans-serif;
-  --color-tarmaq-dark: #1D1D1F;
-  --color-tarmaq-accent: #2F6BEA;
-  --color-tarmaq-accent-hover: #1F57CC;
-  --color-tarmaq-bg: #F2F2F7;
-  --color-tarmaq-border: #E5E5EA;
+
+  /* ===== Единая палитра Tarmaq =====
+     Все цвета приложения — только отсюда. В разметке: text-ink, bg-accent-soft, border-line…
+     В TS (логотип, QR, canvas) — те же значения из lib/colors.ts. */
+
+  /* Текст */
+  --color-ink: #1D1D1F;         /* основной */
+  --color-ink-2: #3A3A3C;       /* вторичный тёмный */
+  --color-muted: #6E6E73;       /* подписи */
+  --color-faint: #8E8E93;       /* плейсхолдеры, неактивное */
+
+  /* Поверхности и линии */
+  --color-surface: #FFFFFF;
+  --color-sidebar: #F9F9FB;
+  --color-fill: #F2F2F7;        /* фон страницы, поля ввода */
+  --color-fill-2: #E9E9EE;      /* дорожка переключателя, hover */
+  --color-row-hover: #FAFAFC;
+  --color-line: #E5E5EA;        /* разделители */
+  --color-line-strong: #D1D1D6;
+
+  /* Акцент — синий: действия, выбранное, текущий шаг */
+  --color-accent: #2F6BEA;
+  --color-accent-hover: #1F57CC;
+  --color-accent-soft: #EEF3FE;
+  --color-accent-soft-2: #E1EAFD;
+
+  /* Статусы */
+  --color-success: #0A7C86;     /* оплачено, выдано, в наличии */
+  --color-success-hover: #086A72;
+  --color-success-soft: #E5F4F5;
+  --color-warning: #F57C00;     /* мало, не оплачено, спеццена */
+  --color-warning-soft: #FFF3E0;
+  --color-danger: #E53935;      /* долг, ошибки */
+  --color-danger-soft: #FDECEC;
+  --color-danger-soft-2: #FAD9DD;
+  --color-danger-line: #F9C9CF;
+
+  /* Старые имена — для совместимости */
+  --color-tarmaq-dark: var(--color-ink);
+  --color-tarmaq-accent: var(--color-accent);
+  --color-tarmaq-accent-hover: var(--color-accent-hover);
+  --color-tarmaq-bg: var(--color-fill);
+  --color-tarmaq-border: var(--color-line);
 }
 
+/* Короткие имена для CSS ниже — ссылаются на палитру */
 :root {
-  --bg-main: #F2F2F7;
-  --surface: #FFFFFF;
-  --fill: #F2F2F7;
-  --fill-hover: #E8E8ED;
-  --separator: #E5E5EA;
-  --text-primary: #1D1D1F;
-  --text-secondary: #6E6E73;
-  --accent: #2F6BEA;
-  --accent-hover: #1F57CC;
-  --accent-soft: #EEF3FE;
-  --green: #248A3D;
-  --green-soft: #E9F7EE;
-  --orange: #B25000;
-  --orange-soft: #FFF4E5;
-  --red: #D70015;
-  --red-soft: #FDECEE;
+  --bg-main: var(--color-fill);
+  --surface: var(--color-surface);
+  --fill: var(--color-fill);
+  --fill-hover: var(--color-fill-2);
+  --separator: var(--color-line);
+  --text-primary: var(--color-ink);
+  --text-secondary: var(--color-muted);
+  --accent: var(--color-accent);
+  --accent-hover: var(--color-accent-hover);
+  --accent-soft: var(--color-accent-soft);
+  --green: var(--color-success);
+  --green-soft: var(--color-success-soft);
+  --orange: var(--color-warning);
+  --orange-soft: var(--color-warning-soft);
+  --red: var(--color-danger);
+  --red-soft: var(--color-danger-soft);
 }
 
 @layer base {
@@ -49,7 +89,7 @@
     letter-spacing: -0.01em;
   }
   :focus-visible {
-    outline: 3px solid rgba(47, 107, 234, 0.35);
+    outline: 3px solid color-mix(in srgb, var(--color-accent) 35%, transparent);
     outline-offset: 2px;
   }
 }
@@ -96,14 +136,14 @@
     font-weight: 500;
   }
   .t-input::placeholder {
-    color: #8E8E93;
+    color: var(--color-faint);
   }
   .t-input:focus,
   .t-select:focus {
     outline: none;
     background-color: var(--surface);
     border-color: var(--accent);
-    box-shadow: 0 0 0 4px rgba(47, 107, 234, 0.15);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent) 15%, transparent);
   }
 
   .t-label {
@@ -155,26 +195,39 @@
   .t-btn-secondary:hover:not(:disabled) {
     background-color: var(--fill-hover);
   }
+  /* Включённый фильтр: та же кнопка, тот же размер — только цвет статуса */
+  .t-btn-secondary.is-on-danger,
+  .t-btn-secondary.is-on-danger:hover:not(:disabled) {
+    background-color: var(--color-danger-soft);
+    color: var(--color-danger);
+    box-shadow: inset 0 0 0 1.5px var(--color-danger-line);
+  }
+  .t-btn-secondary.is-on-warning,
+  .t-btn-secondary.is-on-warning:hover:not(:disabled) {
+    background-color: var(--color-warning-soft);
+    color: var(--color-warning);
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--color-warning) 35%, transparent);
+  }
   .t-btn-dark {
     background-color: var(--text-primary);
     color: #FFFFFF;
   }
   .t-btn-dark:hover:not(:disabled) {
-    background-color: #3A3A3C;
+    background-color: var(--color-ink-2);
   }
   .t-btn-success {
     background-color: var(--green);
     color: #FFFFFF;
   }
   .t-btn-success:hover:not(:disabled) {
-    background-color: #1E7434;
+    background-color: var(--color-success-hover);
   }
   .t-btn-danger {
     background-color: var(--red-soft);
     color: var(--red);
   }
   .t-btn-danger:hover:not(:disabled) {
-    background-color: #FAD9DD;
+    background-color: var(--color-danger-soft-2);
   }
   .t-btn-primary:disabled,
   .t-btn-secondary:disabled,
@@ -197,7 +250,7 @@
     align-items: center;
     gap: 2px;
     border-radius: 11px;
-    background-color: #E9E9EE;
+    background-color: var(--color-fill-2);
     padding: 2px;
     max-width: 100%;
     overflow-x: auto;
@@ -217,8 +270,11 @@
     cursor: pointer;
     transition: background-color 0.15s;
   }
-  .t-tab:hover {
-    background-color: rgba(255, 255, 255, 0.5);
+  /* Подсветка при наведении — только там, где есть мышь: на телефоне она «залипает» после касания */
+  @media (hover: hover) {
+    .t-tab:hover {
+      background-color: rgba(255, 255, 255, 0.5);
+    }
   }
   .t-tab-active,
   .t-tab-active:hover {
@@ -226,6 +282,43 @@
     color: var(--text-primary) !important;
     font-weight: 600;
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  }
+  /* «В долг» выбран — белая кнопка с красным текстом */
+  .t-tab-active-danger,
+  .t-tab-active-danger:hover {
+    color: var(--color-danger) !important;
+  }
+
+  /* Категории: чипы с переносом строк — ничего не обрезается */
+  .t-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .t-chip {
+    height: 32px;
+    display: inline-flex;
+    align-items: center;
+    border-radius: 999px;
+    padding: 0 14px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-primary);
+    background-color: var(--color-fill);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.15s, color 0.15s;
+  }
+  @media (hover: hover) {
+    .t-chip:hover {
+      background-color: var(--color-line);
+    }
+  }
+  .t-chip-active,
+  .t-chip-active:hover {
+    background-color: var(--color-accent);
+    color: #FFFFFF;
+    font-weight: 600;
   }
 
   /* Таблицы-списки: тонкие разделители, подписи обычным регистром */
@@ -258,8 +351,10 @@
   .t-table tbody tr:last-child {
     border-bottom: none;
   }
-  .t-table tbody tr:hover {
-    background-color: #FAFAFC;
+  @media (hover: hover) {
+    .t-table tbody tr:hover {
+      background-color: var(--color-row-hover);
+    }
   }
   .t-table tbody tr.t-row-active {
     background-color: var(--accent-soft);
@@ -344,6 +439,80 @@
     font-size: 13px;
     font-weight: 700;
     flex: none;
+    position: relative;
+    transition: background-color 0.25s;
+  }
+  /* Выполненный шаг: галочка, без внимания к себе */
+  .step-num-done {
+    background-color: var(--green);
+    animation: step-done-pop 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+  @keyframes step-done-pop {
+    0% { transform: scale(0.6); }
+    100% { transform: scale(1); }
+  }
+  /* Текущий шаг: от номера расходятся мягкие круги */
+  .step-num-current::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    background-color: var(--accent);
+    animation: step-ripple 1.8s ease-out infinite;
+    z-index: -1;
+  }
+  @keyframes step-ripple {
+    0% { transform: scale(1); opacity: 0.45; }
+    100% { transform: scale(2.1); opacity: 0; }
+  }
+  /* Блок текущего шага: синяя рамка. Три мягких вспышки, чтобы заметили, дальше — спокойно */
+  .step-current {
+    box-shadow: 0 0 0 2px var(--color-accent), 0 6px 24px color-mix(in srgb, var(--color-accent) 14%, transparent);
+    animation: step-glow 2.4s ease-in-out 3;
+    isolation: isolate;
+  }
+  @keyframes step-glow {
+    0%, 100% { box-shadow: 0 0 0 2px var(--color-accent), 0 6px 24px color-mix(in srgb, var(--color-accent) 14%, transparent); }
+    50% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 40%, transparent), 0 6px 30px color-mix(in srgb, var(--color-accent) 30%, transparent); }
+  }
+  .step-hint {
+    margin-left: auto;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--color-accent);
+    animation: step-hint-nudge 1.6s ease-in-out 3;
+  }
+  @keyframes step-hint-nudge {
+    0%, 100% { transform: translateX(0); }
+    50% { transform: translateX(-4px); }
+  }
+  /* Поле, которое нужно заполнить: та же рамка, что у текущего шага */
+  .t-input.field-attention,
+  .t-input.field-attention:focus {
+    border-color: var(--color-accent);
+    box-shadow: 0 0 0 2px var(--color-accent);
+    animation: step-glow 2.4s ease-in-out 3;
+  }
+  /* Всё готово: главная кнопка «дышит» и зовёт нажать */
+  .btn-ready {
+    animation: btn-ready-in 0.5s cubic-bezier(0.34, 1.56, 0.64, 1), btn-breathe 2s ease-in-out 0.5s infinite;
+  }
+  @keyframes btn-ready-in {
+    0% { transform: scale(0.96); }
+    100% { transform: scale(1); }
+  }
+  @keyframes btn-breathe {
+    0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-accent) 45%, transparent); }
+    50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--color-accent) 0%, transparent); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .step-num-current::after,
+    .step-current,
+    .step-hint,
+    .t-input.field-attention,
+    .btn-ready {
+      animation: none;
+    }
   }
   .section-title {
     font-size: 17px;
@@ -404,7 +573,7 @@
     .t-tab {
       flex: 1 0 auto;
       justify-content: center;
-      padding: 0 7px;
+      padding: 0 5px;
       font-size: 13px;
     }
     .t-table thead th,
@@ -481,15 +650,15 @@
 
   /* Ошибка скана: поле вспыхивает красным, чтобы продавец заметил, не глядя на уведомления */
   @keyframes scan-error {
-    0%, 60% { background-color: #FDECEE; border-color: #D70015; }
-    100% { background-color: #F2F2F7; }
+    0%, 60% { background-color: var(--color-danger-soft); border-color: var(--color-danger); }
+    100% { background-color: var(--color-fill); }
   }
   .scan-error {
     animation: scan-error 0.9s ease-out;
   }
   @keyframes line-added {
-    0% { background-color: #EEF3FE; }
-    100% { background-color: #FFFFFF; }
+    0% { background-color: var(--color-accent-soft); }
+    100% { background-color: transparent; }
   }
   .line-added,
   .t-table tbody tr.line-added {
@@ -587,4 +756,35 @@ input[type='number']::-webkit-inner-spin-button {
 input[type='number'] {
   -moz-appearance: textfield;
   appearance: textfield;
+}
+
+/* Обучение: затемнение с «окном» вокруг нужной области */
+.tour-spot {
+  position: fixed;
+  border-radius: 16px;
+  box-shadow: 0 0 0 9999px rgba(15, 20, 35, 0.58);
+  outline: 2px solid var(--color-accent);
+  outline-offset: 0;
+  pointer-events: none;
+  transition: top 0.3s ease, left 0.3s ease, width 0.3s ease, height 0.3s ease;
+  animation: tour-ring 2s ease-in-out infinite;
+}
+@keyframes tour-ring {
+  0%, 100% { outline-color: color-mix(in srgb, var(--color-accent) 100%, transparent); }
+  50% { outline-color: color-mix(in srgb, var(--color-accent) 35%, transparent); }
+}
+.tour-card {
+  position: fixed;
+  background: #FFFFFF;
+  border-radius: 18px;
+  padding: 16px 18px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.22);
+  animation: tour-card-in 0.25s ease-out;
+}
+@keyframes tour-card-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tour-spot, .tour-card { animation: none; transition: none; }
 }

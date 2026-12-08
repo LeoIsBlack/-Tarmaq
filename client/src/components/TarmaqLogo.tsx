@@ -1,3 +1,5 @@
+import { COLORS } from '../lib/colors';
+
 interface TarmaqLogoProps {
   variant?: 'dark' | 'light';
   compact?: boolean;
@@ -9,9 +11,9 @@ interface TarmaqLogoProps {
  * variant="dark" — для тёмного фона (#1D1D1F), "light" — для белого (накладная A4).
  */
 export function TarmaqMark({ variant = 'dark', size = 32 }: { variant?: 'dark' | 'light'; size?: number }) {
-  const blue = '#2F6BEA';
-  const second = variant === 'dark' ? '#FFFFFF' : '#1D1D1F';
-  const ringFill = variant === 'dark' ? '#1D1D1F' : '#FFFFFF';
+  const blue = COLORS.accent;
+  const second = variant === 'dark' ? COLORS.white : COLORS.ink;
+  const ringFill = variant === 'dark' ? COLORS.ink : COLORS.white;
   return (
     <svg width={size} height={size} viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg" className="shrink-0" aria-hidden="true">
       <g fill="none" strokeWidth="4.6" strokeLinecap="square" strokeLinejoin="miter">
@@ -37,13 +39,13 @@ export function TarmaqMark({ variant = 'dark', size = 32 }: { variant?: 'dark' |
 }
 
 export function TarmaqLogo({ variant = 'dark', compact = false }: TarmaqLogoProps) {
-  const textColor = variant === 'dark' ? '#FFFFFF' : '#1D1D1F';
+  const textColor = variant === 'dark' ? COLORS.white : COLORS.ink;
   return (
     <div className="inline-flex items-center gap-2 select-none" aria-label="Tarmaq">
       <TarmaqMark variant={variant} size={compact ? 30 : 34} />
       {!compact && (
         <span
-          style={{ color: textColor, fontFamily: '"Urbanist", "Plus Jakarta Sans", "Inter", sans-serif' }}
+          style={{ color: textColor, fontFamily: '"Urbanist", "Inter", sans-serif' }}
           className="text-[22px] font-extrabold tracking-tight leading-none"
         >
           Tarmaq

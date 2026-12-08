@@ -70,22 +70,22 @@ export function ConfirmHost() {
       >
         <div className="px-5 pt-5 pb-4">
           <div className="text-[17px] font-semibold leading-snug">{pending.title}</div>
-          {pending.message && <div className="mt-1 text-[13px] text-[#6E6E73] leading-snug">{pending.message}</div>}
+          {pending.message && <div className="mt-1 text-[13px] text-muted leading-snug">{pending.message}</div>}
         </div>
-        <div className="grid grid-cols-2 border-t border-[#E5E5EA]">
+        <div className="grid grid-cols-2 border-t border-line">
           <button
             ref={cancelRef}
             type="button"
             onClick={() => finish(false)}
-            className="h-12 text-[17px] text-[#2F6BEA] border-r border-[#E5E5EA] cursor-pointer hover:bg-[#F2F2F7] outline-none focus-visible:bg-[#F2F2F7]"
+            className="h-12 text-[17px] text-accent border-r border-line cursor-pointer hover:bg-fill outline-none focus-visible:bg-fill"
           >
             {pending.cancelLabel || 'Отмена'}
           </button>
           <button
             type="button"
             onClick={() => finish(true)}
-            className={`h-12 text-[17px] font-semibold cursor-pointer hover:bg-[#F2F2F7] outline-none focus-visible:bg-[#F2F2F7] ${
-              pending.danger ? 'text-[#D70015]' : 'text-[#2F6BEA]'
+            className={`h-12 text-[17px] font-semibold cursor-pointer hover:bg-fill outline-none focus-visible:bg-fill ${
+              pending.danger ? 'text-danger' : 'text-accent'
             }`}
           >
             {pending.confirmLabel || 'OK'}

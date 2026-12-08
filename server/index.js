@@ -20,6 +20,9 @@ app.get('/api/events', sseHandler);
 
 // REST API
 app.use('/api', createApiRouter(PORT));
+app.use('/api', (req, res) => {
+  res.status(404).json({ error: 'NOT_FOUND', message: 'Нет такого адреса API' });
+});
 
 // Serve built React PWA
 const clientDist = path.resolve(__dirname, '..', 'client', 'dist');
@@ -36,6 +39,20 @@ if (fs.existsSync(clientDist)) {
     res.status(200).send('Tarmaq API running. Run "npm.cmd run build" to build the client UI.');
   });
 }
+
+// Любая ошибка API уходит клиенту в JSON: приложение показывает её текст в уведомлении
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  if (err.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'BAD_JSON', message: 'Некорректные данные запроса' });
+  }
+  const status = Number(err.status) || 500;
+  if (status >= 500) console.error(err);
+  res.status(status).json({
+    error: typeof err.code === 'string' && status < 500 ? err.code : 'SERVER_ERROR',
+    message: status < 500 ? err.message : 'Ошибка на сервере. Повторите ещё раз.'
+  });
+});
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`\n=== Tarmaq Server started on port ${PORT} ===`);

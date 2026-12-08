@@ -5,6 +5,24 @@ import { broadcast } from './sse.js';
 import { generateKazakhEan13 } from './ean13.js';
 import { getLanUrls } from './network.js';
 
+// Ошибка с HTTP-статусом: её текст показывается пользователю как есть
+export class HttpError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+// Нарушение уникальности в SQLite → понятная фраза вместо «UNIQUE constraint failed»
+function dbErrorMessage(err) {
+  const m = String(err?.message || '');
+  if (m.includes('products.box_barcode')) return 'Этот штрихкод коробки уже есть у другого товара';
+  if (m.includes('products.barcode')) return 'Этот штрихкод уже есть у другого товара';
+  if (m.includes('products.sku')) return 'Такой артикул уже есть у другого товара';
+  return 'Не удалось сохранить товар';
+}
+
 export function createApiRouter(port) {
   const router = express.Router();
 
@@ -43,6 +61,29 @@ export function createApiRouter(port) {
           .get(code, code, excludeProductId)
       : db.prepare('SELECT id FROM products WHERE barcode = ? OR box_barcode = ?').get(code, code);
     return Boolean(row);
+  }
+
+  // Штрихкод штуки и коробки не должны совпадать между собой и с кодами других товаров:
+  // иначе скан добавит не тот товар или не то количество
+  function barcodeConflict(barcode, boxBarcode, excludeProductId) {
+    if (barcode && boxBarcode && barcode === boxBarcode) {
+      return 'Штрихкод штуки и штрихкод коробки должны различаться';
+    }
+    if (barcode && barcodeExists(barcode, excludeProductId)) {
+      return `Штрихкод ${barcode} уже есть у другого товара`;
+    }
+    if (boxBarcode && barcodeExists(boxBarcode, excludeProductId)) {
+      return `Штрихкод ${boxBarcode} уже есть у другого товара`;
+    }
+    return null;
+  }
+
+  // Артикул по порядку: SKU-0001, SKU-0002… — без совпадений при быстром добавлении
+  function nextAutoSku() {
+    for (let n = db.prepare('SELECT COUNT(*) AS c FROM products').get().c + 1; ; n += 1) {
+      const sku = `SKU-${String(n).padStart(4, '0')}`;
+      if (!db.prepare('SELECT 1 FROM products WHERE sku = ?').get(sku)) return sku;
+    }
   }
 
   // ---------------- BOOTSTRAP ----------------
@@ -131,13 +172,20 @@ export function createApiRouter(port) {
       return res.status(400).json({ error: 'VALIDATION', message: 'Введите название товара' });
     }
     const wholesale = toNum(body.wholesale_price, -1);
-    if (wholesale < 0) {
+    if (wholesale <= 0) {
       return res.status(400).json({ error: 'VALIDATION', message: 'Укажите оптовую цену' });
     }
-    const bulk = toNum(body.bulk_price, wholesale);
-    const barcode = nullableStr(body.barcode) || generateKazakhEan13((c) => barcodeExists(c));
+    // Пустая или нулевая цена крупного опта = цена опта, иначе товар уйдёт крупному клиенту за 0 ₸
+    const bulkRaw = toNum(body.bulk_price, 0);
+    const bulk = bulkRaw > 0 ? bulkRaw : wholesale;
+    const ownBarcode = nullableStr(body.barcode);
     const boxBarcode = nullableStr(body.box_barcode);
-    const sku = nullableStr(body.sku) || `SKU-${Date.now().toString().slice(-6)}`;
+    const conflict = barcodeConflict(ownBarcode, boxBarcode, null);
+    if (conflict) {
+      return res.status(400).json({ error: 'DUPLICATE_BARCODE', message: conflict });
+    }
+    const barcode = ownBarcode || generateKazakhEan13((c) => barcodeExists(c));
+    const sku = nullableStr(body.sku) || nextAutoSku();
 
     try {
       const info = db
@@ -163,7 +211,7 @@ export function createApiRouter(port) {
       broadcast('products_updated', { productId: product.id });
       res.status(201).json({ product });
     } catch (err) {
-      res.status(400).json({ error: 'DUPLICATE_OR_INVALID', message: err.message });
+      res.status(400).json({ error: 'DUPLICATE_OR_INVALID', message: dbErrorMessage(err) });
     }
   });
 
@@ -178,6 +226,20 @@ export function createApiRouter(port) {
     if (!name) {
       return res.status(400).json({ error: 'VALIDATION', message: 'Название не может быть пустым' });
     }
+    const conflict = barcodeConflict(
+      nullableStr(body.barcode ?? existing.barcode),
+      nullableStr(body.box_barcode ?? existing.box_barcode),
+      id
+    );
+    if (conflict) {
+      return res.status(400).json({ error: 'DUPLICATE_BARCODE', message: conflict });
+    }
+    const wholesale = Math.max(0, toNum(body.wholesale_price ?? existing.wholesale_price, 0));
+    if (wholesale <= 0) {
+      return res.status(400).json({ error: 'VALIDATION', message: 'Укажите оптовую цену' });
+    }
+    const bulkRaw = toNum(body.bulk_price ?? existing.bulk_price, 0);
+    const bulk = bulkRaw > 0 ? bulkRaw : wholesale;
     try {
       db.prepare(`
         UPDATE products
@@ -192,8 +254,8 @@ export function createApiRouter(port) {
         cleanStr(body.unit ?? existing.unit, 'шт') || 'шт',
         cleanStr(body.category ?? existing.category, 'Общее') || 'Общее',
         cleanStr(body.shelf ?? existing.shelf, ''),
-        Math.max(0, toNum(body.wholesale_price ?? existing.wholesale_price, 0)),
-        Math.max(0, toNum(body.bulk_price ?? existing.bulk_price, 0)),
+        wholesale,
+        bulk,
         toInt(body.stock ?? existing.stock, 0),
         cleanStr(body.emoji ?? existing.emoji, '📦') || '📦',
         id
@@ -202,7 +264,7 @@ export function createApiRouter(port) {
       broadcast('products_updated', { productId: id });
       res.json({ product });
     } catch (err) {
-      res.status(400).json({ error: 'UPDATE_FAILED', message: err.message });
+      res.status(400).json({ error: 'UPDATE_FAILED', message: dbErrorMessage(err) });
     }
   });
 
@@ -225,6 +287,10 @@ export function createApiRouter(port) {
     let created = 0;
     let updated = 0;
     let skipped = 0;
+    let noPrice = 0;
+    // Пустая ячейка (или нет такой колонки) — «не менять», а не ноль:
+    // файл только с ценами не должен обнулить остатки и категории
+    const given = (v) => v !== undefined && v !== null && String(v).trim() !== '';
 
     runInTransaction(() => {
       const findByBarcode = db.prepare('SELECT * FROM products WHERE barcode = ?');
@@ -248,13 +314,13 @@ export function createApiRouter(port) {
         const sku = nullableStr(raw.sku);
         let barcode = nullableStr(raw.barcode);
         const boxBarcode = nullableStr(raw.box_barcode);
-        const packSize = Math.max(1, toInt(raw.pack_size, 1));
-        const unit = cleanStr(raw.unit, 'шт') || 'шт';
-        const category = cleanStr(raw.category, 'Общее') || 'Общее';
+        const packIn = given(raw.pack_size) ? Math.max(1, toInt(raw.pack_size, 1)) : null;
+        const unitIn = nullableStr(raw.unit);
+        const categoryIn = nullableStr(raw.category);
         const shelf = cleanStr(raw.shelf, '');
-        const wholesale = Math.max(0, toNum(raw.wholesale_price, 0));
-        const bulk = Math.max(0, toNum(raw.bulk_price, wholesale));
-        const stock = toInt(raw.stock, 0);
+        const wholesaleIn = Math.max(0, toNum(raw.wholesale_price, 0));
+        const bulkIn = Math.max(0, toNum(raw.bulk_price, 0));
+        const stockIn = given(raw.stock) ? Math.max(0, toInt(raw.stock, 0)) : null;
         const emoji = cleanStr(raw.emoji, '📦') || '📦';
 
         let existing = barcode ? findByBarcode.get(barcode) : null;
@@ -263,20 +329,33 @@ export function createApiRouter(port) {
         }
 
         if (existing) {
+          const wholesale = wholesaleIn > 0 ? wholesaleIn : existing.wholesale_price;
+          // Крупный опт «как опт» следует за новой ценой опта; свой крупный опт сохраняется
+          const bulk =
+            bulkIn > 0 ? bulkIn : existing.bulk_price === existing.wholesale_price ? wholesale : existing.bulk_price;
           updateStmt.run(
             name,
             boxBarcode ?? existing.box_barcode,
-            packSize,
-            unit,
-            category,
+            packIn ?? existing.pack_size,
+            unitIn ?? existing.unit,
+            categoryIn ?? existing.category,
             shelf || existing.shelf,
             wholesale,
             bulk,
-            stock,
+            stockIn ?? existing.stock,
             existing.id
           );
           updated += 1;
+        } else if (wholesaleIn <= 0) {
+          // Как и при ручном добавлении: товар без цены не создаём, иначе его продадут за 0 ₸
+          noPrice += 1;
         } else {
+          const wholesale = wholesaleIn;
+          const bulk = bulkIn > 0 ? bulkIn : wholesale;
+          const packSize = packIn ?? 1;
+          const unit = unitIn ?? 'шт';
+          const category = categoryIn ?? 'Общее';
+          const stock = stockIn ?? 0;
           if (!barcode || barcodeExists(barcode)) {
             barcode = generateKazakhEan13((c) => barcodeExists(c));
           }
@@ -301,8 +380,8 @@ export function createApiRouter(port) {
       }
     });
 
-    broadcast('products_updated', { imported: created + updated });
-    res.json({ created, updated, skipped });
+    if (created + updated > 0) broadcast('products_updated', { imported: created + updated });
+    res.json({ created, updated, skipped, no_price: noPrice });
   });
 
   // ---------------- CLIENTS & DEBTS ----------------
@@ -431,21 +510,33 @@ export function createApiRouter(port) {
     const result = runInTransaction(() => {
       const client = db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
       if (!client) {
-        return { notFound: true };
+        return { errorStatus: 404, error: 'NOT_FOUND', message: 'Клиент не найден' };
       }
-      const nextDebt = Math.max(0, Math.round((client.debt - amount) * 100) / 100);
+      if (client.debt <= 0) {
+        return { errorStatus: 400, error: 'NO_DEBT', message: 'У клиента нет долга' };
+      }
+      // Больше долга зачесть нельзя: в истории должна остаться реально принятая сумма
+      if (amount > client.debt + 0.009) {
+        return {
+          errorStatus: 400,
+          error: 'OVERPAY',
+          message: `Сумма больше долга. Долг клиента — ${Math.round(client.debt).toLocaleString('ru-RU')} ₸`
+        };
+      }
+      const applied = Math.round(amount * 100) / 100;
+      const nextDebt = Math.max(0, Math.round((client.debt - applied) * 100) / 100);
       db.prepare('UPDATE clients SET debt = ? WHERE id = ?').run(nextDebt, clientId);
       db.prepare(`
         INSERT INTO debt_transactions (client_id, order_id, type, amount, payment_method, note, created_at)
         VALUES (?, NULL, 'repayment', ?, ?, ?, ?)
-      `).run(clientId, amount, paymentMethod, note, new Date().toISOString());
+      `).run(clientId, applied, paymentMethod, note, new Date().toISOString());
 
       const updatedClient = db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
       return { client: updatedClient };
     });
 
-    if (result.notFound) {
-      return res.status(404).json({ error: 'NOT_FOUND', message: 'Клиент не найден' });
+    if (result.errorStatus) {
+      return res.status(result.errorStatus).json({ error: result.error, message: result.message });
     }
 
     broadcast('client_updated', { clientId });
@@ -556,7 +647,7 @@ export function createApiRouter(port) {
 
     const clientId = body.client_id ? Number(body.client_id) : null;
     const client = clientId ? db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId) : null;
-    const clientName = cleanStr(body.client_name, client?.name || 'Разовый оптовый клиент');
+    const clientName = cleanStr(body.client_name, client?.name || 'Разовый покупатель');
     const priceTier = client?.price_tier || (body.price_tier === 'bulk' ? 'bulk' : 'wholesale');
     const sellerName = cleanStr(body.seller_name, 'Продавец');
     const comment = cleanStr(body.comment, '');
@@ -675,7 +766,7 @@ export function createApiRouter(port) {
 
       if (payment) {
         const paid = applyPayment(orderId, payment);
-        if (paid.errorStatus) throw new Error(paid.message);
+        if (paid.errorStatus) throw new HttpError(paid.errorStatus, paid.error, paid.message);
         return paid;
       }
       return getOrderWithDetails(orderId);
@@ -684,6 +775,7 @@ export function createApiRouter(port) {
     broadcast('order_created', {
       orderId: details.order.id,
       orderNumber: details.order.order_number,
+      offlineId: details.order.offline_id,
       clientName: details.order.client_name,
       totalAmount: details.order.total_amount
     });
@@ -726,6 +818,16 @@ export function createApiRouter(port) {
 
     const finalPaymentStatus = debtAmount <= 0 ? 'paid' : paidAmount <= 0 ? 'debt' : 'partial';
     const debtDelta = Math.round((debtAmount - order.debt_amount) * 100) / 100;
+
+    // После выдачи долг по накладной гасится только через «Погасить» у клиента,
+    // иначе одни и те же деньги можно списать дважды
+    if (order.status === 'issued' && debtDelta !== 0) {
+      return {
+        errorStatus: 409,
+        error: 'ISSUED_DEBT_LOCKED',
+        message: 'Товар уже выдан. Долг погашайте в разделе «Клиенты и долги»'
+      };
+    }
 
     if (debtDelta !== 0 && order.client_id) {
       const client = db.prepare('SELECT * FROM clients WHERE id = ?').get(order.client_id);
@@ -1086,10 +1188,15 @@ export function createApiRouter(port) {
       if (o.payment_status === 'unpaid') {
         paymentBreakdown.unpaid += o.total_amount;
       } else {
-        const method = o.payment_method || (o.payment_status === 'debt' ? 'debt' : 'cash');
-        if (paymentBreakdown[method] !== undefined) {
-          paymentBreakdown[method] += o.paid_amount > 0 ? o.paid_amount : o.total_amount;
+        // Оплаченная часть — в свой способ, неоплаченная — в «долг».
+        // Частичная оплата делится на обе строки, поэтому сумма строк = оборот.
+        if (o.paid_amount > 0) {
+          const method = paymentBreakdown[o.payment_method] !== undefined && o.payment_method !== 'debt'
+            ? o.payment_method
+            : 'cash';
+          paymentBreakdown[method] += o.paid_amount;
         }
+        if (o.debt_amount > 0) paymentBreakdown.debt += o.debt_amount;
       }
     }
 

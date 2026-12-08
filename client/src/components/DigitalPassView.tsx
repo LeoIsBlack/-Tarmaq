@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
-import { CheckCircle2, Clock, PackageCheck, RefreshCw, ShieldAlert } from 'lucide-react';
-import { apiFetch, formatDateTime, formatTenge, paymentStatusMeta } from '../lib/api';
+import { useCallback, useEffect, useState } from 'react';
+import { CheckCircle2, RefreshCw } from 'lucide-react';
+import { apiFetch, formatDateTime, formatTenge, paymentMeta } from '../lib/api';
 import { QrCodeImg } from './QrCodeImg';
 import { TarmaqLogo } from './TarmaqLogo';
 
@@ -42,13 +42,14 @@ interface PassData {
   }[];
 }
 
+/** Страница клиента: открывается по QR или ссылке из WhatsApp, обновляется сама */
 export function DigitalPassView({ token }: { token: string }) {
   const [data, setData] = useState<PassData | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
-  const loadPass = async () => {
-    setLoading(true);
+  const loadPass = useCallback(async () => {
+    setRefreshing(true);
     try {
       const res = await apiFetch<PassData>(`/api/public/pass/${encodeURIComponent(token)}`);
       setData(res);
@@ -56,148 +57,140 @@ export function DigitalPassView({ token }: { token: string }) {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Накладная не найдена');
     } finally {
-      setLoading(false);
+      setRefreshing(false);
     }
-  };
+  }, [token]);
 
   useEffect(() => {
     loadPass();
-    const timer = setInterval(loadPass, 10000);
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') loadPass();
+    }, 10000);
     return () => clearInterval(timer);
-  }, [token]);
+  }, [loadPass]);
 
-  if (loading && !data) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F2F2F7] p-4 text-sm text-[#6E6E73]">
-        Загружаем электронную накладную Tarmaq…
-      </div>
-    );
+  if (!data && !error) {
+    return <div className="min-h-screen flex items-center justify-center bg-fill p-4 text-[15px] text-muted">Загружаем накладную…</div>;
   }
 
-  if (error || !data) {
+  if (!data) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F2F2F7] p-4">
-        <div className="max-w-sm w-full t-panel p-6 text-center space-y-3">
-          <ShieldAlert className="h-10 w-10 text-[#D70015] mx-auto" />
-          <h1 className="text-lg font-bold text-[#1D1D1F]">Накладная не найдена</h1>
-          <p className="text-sm text-[#6E6E73]">{error}</p>
+      <div className="min-h-screen flex items-center justify-center bg-fill p-4">
+        <div className="max-w-sm w-full t-panel p-6 text-center space-y-2">
+          <h1 className="text-[19px] font-bold text-ink">Накладная не найдена</h1>
+          <p className="text-[14px] text-muted">Проверьте ссылку или спросите продавца.</p>
         </div>
       </div>
     );
   }
 
   const { company, order, items } = data;
-  const payMeta = paymentStatusMeta(order.payment_status);
+  const pay = paymentMeta(order);
+  const isIssued = order.status === 'issued';
+  const isCancelled = order.status === 'cancelled';
+  const isReady = order.status === 'ready';
 
   return (
-    <div className="min-h-screen bg-[#F2F2F7]">
-      {/* Unified #1D1D1F Header matching MainApp */}
-      <header className="h-12 bg-[#1D1D1F] border-b border-[#3A3A3C] px-4 text-white flex items-center justify-between">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <TarmaqLogo variant="dark" />
-          <span className="text-xs text-slate-300 truncate hidden sm:inline">
-            • {company.name}
-          </span>
+    <div className="min-h-screen bg-fill">
+      <header className="glass sticky top-0 z-10 border-b border-line safe-top">
+        <div className="mx-auto max-w-md h-12 px-4 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <TarmaqLogo variant="light" compact />
+            <span className="text-[14px] font-medium text-ink truncate">{company.name}</span>
+          </div>
+          <button
+            type="button"
+            onClick={loadPass}
+            aria-label="Обновить"
+            className="h-9 w-9 rounded-full flex items-center justify-center text-muted hover:bg-fill cursor-pointer"
+          >
+            <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={loadPass}
-          className="t-btn-dark !h-8 !bg-[#2C2C2E] hover:!bg-[#3A3A3C]"
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-          Обновить
-        </button>
       </header>
 
-      <div className="mx-auto max-w-md p-3.5 space-y-3">
-        {order.status === 'issued' ? (
-          <div className="rounded-lg border p-3.5 badge-danger flex items-start gap-2.5">
-            <ShieldAlert className="h-5 w-5 shrink-0 mt-0.5" />
+      <main className="mx-auto max-w-md p-3.5 space-y-3">
+        {isIssued ? (
+          <div className="t-panel p-4 flex items-start gap-3">
+            <CheckCircle2 className="h-6 w-6 shrink-0 text-success" />
             <div>
-              <div className="font-bold text-sm">ТОВАР УЖЕ ВЫДАН</div>
-              <div className="text-xs mt-0.5">
-                Выдано: {formatDateTime(order.issued_at)} • {order.issued_by || 'Склад'}
+              <div className="text-[16px] font-semibold text-ink">Товар получен</div>
+              <div className="text-[13px] text-muted mt-0.5 tabular-nums">
+                {formatDateTime(order.issued_at)}
+                {order.issued_by ? ` · выдал ${order.issued_by}` : ''}
               </div>
             </div>
           </div>
-        ) : order.status === 'ready' ? (
-          <div className="rounded-lg border p-3.5 badge-success flex items-start gap-2.5">
-            <PackageCheck className="h-5 w-5 shrink-0 mt-0.5" />
-            <div>
-              <div className="font-bold text-sm">ГОТОВ К ВЫДАЧЕ НА СКЛАДЕ</div>
-              <div className="text-xs mt-0.5">Покажите QR-код кладовщику на воротах выдачи</div>
-            </div>
+        ) : isCancelled ? (
+          <div className="t-panel p-4 !bg-danger-soft">
+            <div className="text-[16px] font-semibold text-danger">Накладная отменена</div>
+            <div className="text-[13px] text-ink mt-0.5">По ней товар не выдаётся. Вопросы — к продавцу.</div>
           </div>
-        ) : order.status === 'cancelled' ? (
-          <div className="rounded-lg bg-[#1D1D1F] p-3.5 text-white font-bold text-sm">
-            ЗАКАЗ ОТМЕНЁН
+        ) : isReady ? (
+          <div className="t-panel p-4 !bg-success-soft">
+            <div className="text-[16px] font-semibold text-success">Можно забирать</div>
+            <div className="text-[13px] text-ink mt-0.5">Покажите этот QR-код на складе</div>
           </div>
         ) : (
-          <div className="rounded-lg border p-3.5 badge-warning flex items-start gap-2.5">
-            <Clock className="h-5 w-5 shrink-0 mt-0.5" />
-            <div>
-              <div className="font-bold text-sm">Не оплачено</div>
-              <div className="text-xs mt-0.5">Подойдите к продавцу для оплаты или оформления в долг</div>
-            </div>
+          <div className="t-panel p-4 !bg-warning-soft">
+            <div className="text-[16px] font-semibold text-warning">Ждёт оплаты</div>
+            <div className="text-[13px] text-ink mt-0.5">Оплатите у продавца — после этого склад выдаст товар</div>
           </div>
         )}
 
-        <div className="t-panel p-5 text-center space-y-2.5">
-          <div className="text-[11px] uppercase tracking-wider text-[#6E6E73] font-semibold">
-            Электронная накладная
-          </div>
-          <div className="text-2xl font-extrabold text-[#1D1D1F] font-mono">
-            {order.order_number}
-          </div>
-          <div className="text-sm font-semibold text-[#1D1D1F]">{order.client_name}</div>
+        <section className="t-panel p-5 text-center space-y-1">
+          <div className="text-[13px] text-muted">Накладная</div>
+          <div className="text-[26px] font-bold tracking-tight text-ink tabular-nums">{order.order_number}</div>
+          <div className="text-[15px] text-ink">{order.client_name}</div>
 
-          <div className="flex justify-center py-2">
-            <div className="rounded-md border border-[#E5E5EA] p-2.5 bg-white">
-              <QrCodeImg value={order.qr_token} size={200} alt={order.order_number} />
+          {!isCancelled && (
+            <div className="flex justify-center pt-3 pb-1">
+              <div className={`rounded-[14px] border border-line p-3 bg-white ${isIssued ? 'opacity-30' : ''}`}>
+                <QrCodeImg value={order.qr_token} size={208} alt={`QR накладной ${order.order_number}`} />
+              </div>
             </div>
-          </div>
-          <div className="font-mono text-xs text-[#6E6E73]">{order.qr_token}</div>
+          )}
+          {isIssued && <div className="text-[13px] text-muted">QR-код уже использован</div>}
 
-          <div className="flex items-center justify-center pt-1">
-            <span className={`t-badge ${payMeta.badgeClass}`}>
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              {payMeta.label}
-            </span>
-          </div>
-        </div>
+          {order.payment_status !== 'unpaid' && !isCancelled && (
+            <div className="pt-2 text-[14px] tabular-nums">
+              {order.payment_status === 'partial' ? (
+                <span className="text-ink">
+                  Оплачено {formatTenge(order.paid_amount)} · <span className="text-danger">долг {formatTenge(order.debt_amount)}</span>
+                </span>
+              ) : (
+                <span className={`t-badge ${pay.badgeClass}`}>{pay.label}</span>
+              )}
+            </div>
+          )}
+        </section>
 
-        <div className="t-panel overflow-hidden">
-          <div className="h-10 px-3 border-b border-[#E5E5EA] bg-[#F5F5F7] flex items-center justify-between text-xs">
-            <span className="font-bold uppercase tracking-wide text-[#1D1D1F]">
-              Состав заказа ({items.length})
-            </span>
-            <span className="font-extrabold text-[#2F6BEA] tabular-nums">
-              {formatTenge(order.total_amount)}
-            </span>
+        <section className="t-panel overflow-hidden">
+          <div className="px-4 pt-3.5 pb-2 flex items-baseline justify-between">
+            <h2 className="text-[15px] font-semibold text-ink">Товары · {items.length}</h2>
+            <span className="text-[17px] font-bold text-ink tabular-nums">{formatTenge(order.total_amount)}</span>
           </div>
-          <table className="t-table">
-            <tbody>
-              {items.map((item) => (
-                <tr key={item.id}>
-                  <td className="text-xs">
-                    <div className="font-semibold text-[#1D1D1F]">{item.product_name}</div>
-                    <div className="text-[#6E6E73] tabular-nums">
-                      {item.qty} {item.unit} × {formatTenge(item.unit_price)}
-                    </div>
-                  </td>
-                  <td className="text-right font-bold text-[#1D1D1F] tabular-nums whitespace-nowrap">
-                    {formatTenge(item.line_total)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+          <ul className="divide-y divide-line">
+            {items.map((item) => (
+              <li key={item.id} className="px-4 py-2.5 flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[14px] text-ink leading-snug">{item.product_name}</div>
+                  <div className="text-[12px] text-muted tabular-nums">
+                    {item.qty} {item.unit} × {formatTenge(item.unit_price)}
+                  </div>
+                </div>
+                <div className="text-[14px] font-semibold text-ink tabular-nums whitespace-nowrap">
+                  {formatTenge(item.line_total)}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
 
-        <div className="text-center text-[11px] text-[#6E6E73] px-4">
-          {company.name} • {company.address} • {company.phone}
-        </div>
-      </div>
+        <footer className="text-center text-[12px] text-muted px-4 pb-4">
+          {[company.name, company.address, company.phone].filter(Boolean).join(' · ')}
+        </footer>
+      </main>
     </div>
   );
 }

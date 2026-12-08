@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import JsBarcode from 'jsbarcode';
-import { Check, Printer, Search, Tag } from 'lucide-react';
+import { Check, Printer, Search } from 'lucide-react';
 import type { Product } from '../types';
 import { formatTenge } from '../lib/api';
 import { useHotkeys } from '../hooks/useHotkeys';
@@ -11,35 +11,31 @@ interface LabelPrintPanelProps {
   onNotify?: (type: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
 }
 
+type LabelSize = '58x40' | '40x30';
+type CodeType = 'unit' | 'box';
+
+const PREVIEW_LIMIT = 8;
+const MAX_COPIES = 100;
+
+/** Код для этикетки. Без кода этикетка бесполезна: сканер её не узнает */
+function labelCode(p: Product, codeType: CodeType): string | null {
+  if (codeType === 'box') return p.box_barcode || null;
+  return p.barcode || p.sku || null;
+}
+
 function BarcodeSvg({ code, height = 38 }: { code: string; height?: number }) {
   const svgRef = useRef<SVGSVGElement | null>(null);
 
   useEffect(() => {
     if (!svgRef.current || !code) return;
-    const isEan13 = /^\d{13}$/.test(code);
+    const base = { height, displayValue: true, fontSize: 11, margin: 2, background: '#ffffff', lineColor: '#000000' };
     try {
-      JsBarcode(svgRef.current, code, {
-        format: isEan13 ? 'EAN13' : 'CODE128',
-        width: 1.5,
-        height,
-        displayValue: true,
-        fontSize: 11,
-        margin: 2,
-        background: '#ffffff',
-        lineColor: '#000000'
-      });
+      JsBarcode(svgRef.current, code, { ...base, format: /^\d{13}$/.test(code) ? 'EAN13' : 'CODE128', width: 1.5 });
     } catch {
       try {
-        JsBarcode(svgRef.current, code, {
-          format: 'CODE128',
-          width: 1.4,
-          height,
-          displayValue: true,
-          fontSize: 11,
-          margin: 2
-        });
+        JsBarcode(svgRef.current, code, { ...base, format: 'CODE128', width: 1.4 });
       } catch {
-        // ignore invalid barcode
+        // код не печатается ни одним форматом — этикетка останется без штрихкода
       }
     }
   }, [code, height]);
@@ -47,80 +43,88 @@ function BarcodeSvg({ code, height = 38 }: { code: string; height?: number }) {
   return <svg ref={svgRef} className="max-w-full h-auto mx-auto" />;
 }
 
-function SingleThermalLabel({
+function ThermalLabel({
   product,
+  code,
   codeType,
   size,
   showPrice,
   showSku
 }: {
   product: Product;
-  codeType: 'unit' | 'box';
-  size: '58x40' | '40x30';
+  code: string;
+  codeType: CodeType;
+  size: LabelSize;
   showPrice: boolean;
   showSku: boolean;
 }) {
-  const code =
-    codeType === 'box' && product.box_barcode
-      ? product.box_barcode
-      : product.barcode || product.sku || String(product.id);
   const isLarge = size === '58x40';
+  const footLeft = showSku ? product.sku || product.shelf : product.shelf;
 
   return (
     <div
-      style={{
-        width: isLarge ? '58mm' : '40mm',
-        height: isLarge ? '40mm' : '30mm'
-      }}
-      className="thermal-label bg-white border border-[#D1D1D6] rounded-xs print:border-0 print:rounded-none p-1.5 flex flex-col justify-between text-slate-950 overflow-hidden"
+      style={{ width: isLarge ? '58mm' : '40mm', height: isLarge ? '40mm' : '30mm' }}
+      className="thermal-label bg-white text-black border border-line-strong print:border-0 p-1.5 flex flex-col justify-between overflow-hidden"
     >
-      <div className="flex items-start justify-between gap-1">
-        <div
-          className={`font-bold leading-tight line-clamp-2 ${
-            isLarge ? 'text-[10px]' : 'text-[8px]'
-          }`}
-        >
-          {product.name}
-        </div>
-        {codeType === 'box' && (
-          <span className="shrink-0 rounded bg-[#1D1D1F] px-1 py-0.5 text-[8px] font-bold text-white">
-            ×{product.pack_size}
-          </span>
-        )}
+      <div className={`font-bold leading-tight line-clamp-2 ${isLarge ? 'text-[10px]' : 'text-[8px]'}`}>
+        {product.name}
       </div>
+      {codeType === 'box' && (
+        <div className={`font-semibold ${isLarge ? 'text-[9px]' : 'text-[7px]'}`}>
+          Коробка · {product.pack_size} {product.unit}
+        </div>
+      )}
 
       <div className="my-auto">
         <BarcodeSvg code={code} height={isLarge ? 34 : 24} />
       </div>
 
-      <div className="flex items-center justify-between text-[9px] font-semibold border-t border-slate-200 pt-0.5">
-        {showSku ? (
-          <span className="font-mono text-[8px] text-slate-600">
-            {product.sku || product.shelf || 'Tarmaq'}
-          </span>
-        ) : (
-          <span className="text-[8px] text-slate-500">{product.shelf || 'Tarmaq'}</span>
-        )}
-        {showPrice && (
-          <span className="font-extrabold text-[10px] tabular-nums">
-            {formatTenge(product.wholesale_price)}
-          </span>
-        )}
-      </div>
+      {(footLeft || showPrice) && (
+        <div className="flex items-center justify-between gap-1 border-t border-black/15 pt-0.5">
+          <span className="text-[8px] truncate">{footLeft}</span>
+          {showPrice && (
+            <span className={`font-extrabold tabular-nums ${isLarge ? 'text-[11px]' : 'text-[9px]'}`}>
+              {formatTenge(codeType === 'box' ? product.wholesale_price * product.pack_size : product.wholesale_price)}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }
 
+/** Число копий: поле можно очистить и набрать заново, товар при этом не снимается с печати */
+function CopiesInput({ value, label, onCommit }: { value: number; label: string; onCommit: (n: number) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    if (draft === null) return;
+    const n = Math.floor(Number(draft));
+    if (Number.isFinite(n) && n > 0) onCommit(Math.min(MAX_COPIES, n));
+    setDraft(null);
+  };
+  return (
+    <input
+      type="number"
+      inputMode="numeric"
+      min={1}
+      max={MAX_COPIES}
+      value={draft ?? value}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+        if (e.key === 'Escape') setDraft(null);
+      }}
+      aria-label={label}
+      className="t-input !h-9 w-16 !px-1.5 text-center font-semibold tabular-nums"
+    />
+  );
+}
+
 export function LabelPrintPanel({ products, onNotify }: LabelPrintPanelProps) {
-  const [selected, setSelected] = useState<Record<number, number>>(() => {
-    const initial: Record<number, number> = {};
-    for (const p of products.slice(0, 3)) {
-      initial[p.id] = 1;
-    }
-    return initial;
-  });
-  const [labelSize, setLabelSize] = useState<'58x40' | '40x30'>('58x40');
-  const [codeType, setCodeType] = useState<'unit' | 'box'>('unit');
+  const [selected, setSelected] = useState<Record<number, number>>({});
+  const [labelSize, setLabelSize] = useState<LabelSize>('58x40');
+  const [codeType, setCodeType] = useState<CodeType>('unit');
   const [showPrice, setShowPrice] = useState(true);
   const [showSku, setShowSku] = useState(true);
   const [query, setQuery] = useState('');
@@ -128,11 +132,12 @@ export function LabelPrintPanel({ products, onNotify }: LabelPrintPanelProps) {
   useEffect(() => {
     const onAfterPrint = () => {
       document.body.classList.remove('print-mode-labels');
+      document.getElementById('label-page-size')?.remove();
     };
     window.addEventListener('afterprint', onAfterPrint);
     return () => {
       window.removeEventListener('afterprint', onAfterPrint);
-      document.body.classList.remove('print-mode-labels');
+      onAfterPrint();
     };
   }, []);
 
@@ -143,40 +148,40 @@ export function LabelPrintPanel({ products, onNotify }: LabelPrintPanelProps) {
       (p) =>
         p.name.toLowerCase().includes(q) ||
         (p.sku && p.sku.toLowerCase().includes(q)) ||
-        (p.barcode && p.barcode.includes(q))
+        (p.barcode && p.barcode.includes(q)) ||
+        (p.box_barcode && p.box_barcode.includes(q))
     );
   }, [products, query]);
 
   const labelsQueue = useMemo(() => {
-    const list: { key: string; product: Product }[] = [];
+    const list: { key: string; product: Product; code: string }[] = [];
     for (const p of products) {
       const count = selected[p.id] || 0;
-      for (let i = 0; i < count; i += 1) {
-        list.push({ key: `${p.id}-${i}`, product: p });
-      }
+      const code = labelCode(p, codeType);
+      if (!code) continue;
+      for (let i = 0; i < count; i += 1) list.push({ key: `${p.id}-${i}`, product: p, code });
     }
     return list;
-  }, [products, selected]);
+  }, [products, selected, codeType]);
+
+  const printable = filtered.filter((p) => labelCode(p, codeType));
+  const allSelected = printable.length > 0 && printable.every((p) => selected[p.id]);
 
   const toggleProduct = (id: number) => {
     setSelected((prev) => {
       const next = { ...prev };
-      if (next[id]) {
-        delete next[id];
-      } else {
-        next[id] = 1;
-      }
+      if (next[id]) delete next[id];
+      else next[id] = 1;
       return next;
     });
   };
 
-  const setCount = (id: number, count: number) => {
+  const toggleAll = () => {
     setSelected((prev) => {
       const next = { ...prev };
-      if (count <= 0) {
-        delete next[id];
-      } else {
-        next[id] = Math.min(100, count);
+      for (const p of printable) {
+        if (allSelected) delete next[p.id];
+        else if (!next[p.id]) next[p.id] = 1;
       }
       return next;
     });
@@ -184,187 +189,197 @@ export function LabelPrintPanel({ products, onNotify }: LabelPrintPanelProps) {
 
   const handlePrint = useCallback(() => {
     if (labelsQueue.length === 0) {
-      onNotify?.('warning', 'Выберите хотя бы один товар для печати этикеток');
+      onNotify?.('warning', 'Отметьте товары для печати');
       return;
     }
+    // Страница = размер этикетки, без полей: иначе термопринтер напечатает её на «листе A4»
+    const [w, h] = labelSize.split('x');
+    let style = document.getElementById('label-page-size');
+    if (!style) {
+      style = document.createElement('style');
+      style.id = 'label-page-size';
+      document.head.appendChild(style);
+    }
+    style.textContent = `@page { size: ${w}mm ${h}mm; margin: 0; }`;
     document.body.classList.remove('print-mode-invoice');
     document.body.classList.add('print-mode-labels');
     window.print();
-  }, [labelsQueue.length, onNotify]);
+  }, [labelsQueue.length, labelSize, onNotify]);
 
   useHotkeys({ F9: handlePrint }, true);
+
+  const hiddenInPreview = labelsQueue.length - PREVIEW_LIMIT;
 
   return (
     <>
       <div className="space-y-3">
-        {/* Unified Top Toolbar */}
-        <div className="t-toolbar">
+        <div className="t-toolbar" data-tour="labels-options">
           <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
             <div className="relative flex-1 min-w-[200px] max-w-sm">
-              <Search className="h-4 w-4 text-[#6E6E73] absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <Search className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
-                type="text"
+                type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Поиск товара или штрихкода..."
-                className="t-input w-full pl-8 pr-3 bg-[#F5F5F7] focus:bg-white"
+                aria-label="Поиск товара"
+                placeholder="Название или штрихкод"
+                className="t-input w-full !pl-9"
               />
             </div>
 
-            <div className="t-tabs">
-              <button
-                type="button"
-                onClick={() => setLabelSize('58x40')}
-                className={`t-tab ${labelSize === '58x40' ? 't-tab-active' : ''}`}
-              >
-                58×40 мм
-              </button>
-              <button
-                type="button"
-                onClick={() => setLabelSize('40x30')}
-                className={`t-tab ${labelSize === '40x30' ? 't-tab-active' : ''}`}
-              >
-                40×30 мм
-              </button>
+            <div className="t-tabs" role="radiogroup" aria-label="Размер этикетки">
+              {(['58x40', '40x30'] as const).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  role="radio"
+                  aria-checked={labelSize === s}
+                  onClick={() => setLabelSize(s)}
+                  className={`t-tab ${labelSize === s ? 't-tab-active' : ''}`}
+                >
+                  {s.replace('x', '×')} мм
+                </button>
+              ))}
             </div>
 
-            <div className="t-tabs">
+            <div className="t-tabs" role="radiogroup" aria-label="Какой штрихкод">
               <button
                 type="button"
+                role="radio"
+                aria-checked={codeType === 'unit'}
                 onClick={() => setCodeType('unit')}
                 className={`t-tab ${codeType === 'unit' ? 't-tab-active' : ''}`}
               >
-                Штучный
+                На штуку
               </button>
               <button
                 type="button"
+                role="radio"
+                aria-checked={codeType === 'box'}
                 onClick={() => setCodeType('box')}
                 className={`t-tab ${codeType === 'box' ? 't-tab-active' : ''}`}
               >
-                Коробка
+                На коробку
               </button>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              role="switch"
-              aria-checked={showPrice}
-              onClick={() => setShowPrice((v) => !v)}
-              className={`t-btn-secondary ${showPrice ? '!bg-[#EEF3FE] !text-[#2F6BEA]' : '!text-[#6E6E73]'}`}
-            >
-              {showPrice ? <Check className="h-4 w-4" strokeWidth={2.5} /> : <span className="h-4 w-4 rounded-full border-[1.5px] border-[#C7C7CC]" />}
-              Цена на этикетке
-            </button>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={showSku}
-              onClick={() => setShowSku((v) => !v)}
-              className={`t-btn-secondary ${showSku ? '!bg-[#EEF3FE] !text-[#2F6BEA]' : '!text-[#6E6E73]'}`}
-            >
-              {showSku ? <Check className="h-4 w-4" strokeWidth={2.5} /> : <span className="h-4 w-4 rounded-full border-[1.5px] border-[#C7C7CC]" />}
-              Артикул
-            </button>
-            {labelsQueue.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            {[
+              { on: showPrice, set: setShowPrice, label: 'Цена' },
+              { on: showSku, set: setShowSku, label: 'Артикул' }
+            ].map((t) => (
               <button
+                key={t.label}
                 type="button"
-                onClick={() => setSelected({})}
-                className="t-btn-secondary"
+                role="switch"
+                aria-checked={t.on}
+                onClick={() => t.set((v) => !v)}
+                className={`t-btn-secondary ${t.on ? '!bg-accent-soft !text-accent' : '!text-muted'}`}
               >
-                Сбросить
+                {t.on ? (
+                  <Check className="h-4 w-4" strokeWidth={2.5} />
+                ) : (
+                  <span className="h-4 w-4 rounded-full border-[1.5px] border-line-strong" />
+                )}
+                {t.label}
               </button>
-            )}
-            <button
-              type="button"
-              disabled={labelsQueue.length === 0}
-              onClick={handlePrint}
-              className="t-btn-primary"
-            >
-              <Printer className="h-3.5 w-3.5" />
-              Печать ({labelsQueue.length})
-              <span className="kbd-chip">F9</span>
+            ))}
+            <button type="button" disabled={labelsQueue.length === 0} onClick={handlePrint} className="t-btn-primary">
+              <Printer className="h-4 w-4" />
+              {labelsQueue.length > 0 ? `Печать · ${labelsQueue.length}` : 'Печать'}
             </button>
           </div>
         </div>
 
-        {/* Split Workspace matching SellerView */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
-          {/* Left: High-Density Table */}
-          <div className="lg:col-span-7 t-panel overflow-hidden">
-            <div className="h-12 px-4 border-b border-[#E5E5EA] flex items-center justify-between">
-              <span className="text-[15px] font-semibold text-[#1D1D1F] flex items-center gap-2">
-                <Tag className="h-4 w-4 text-[#2F6BEA]" />
-                Что печатаем
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  const all: Record<number, number> = {};
-                  for (const p of filtered) all[p.id] = 1;
-                  setSelected(all);
-                }}
-                className="text-xs font-semibold text-[#2F6BEA] hover:underline cursor-pointer"
-              >
-                Выбрать все ({filtered.length})
-              </button>
+          <section className="lg:col-span-7 t-panel overflow-hidden" data-tour="labels-list">
+            <div className="h-12 px-4 border-b border-line flex items-center justify-between gap-3">
+              <h2 className="section-title">Что печатаем</h2>
+              <div className="flex items-center gap-4">
+                {labelsQueue.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelected({})}
+                    className="text-[14px] font-medium text-muted hover:text-ink cursor-pointer"
+                  >
+                    Очистить
+                  </button>
+                )}
+                {printable.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={toggleAll}
+                    className="text-[14px] font-medium text-accent cursor-pointer"
+                  >
+                    {allSelected ? 'Снять все' : 'Выбрать все'}
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="max-h-[calc(100vh-240px)] overflow-auto">
               <table className="t-table">
                 <thead>
                   <tr>
-                    <th className="w-10 text-center"><span className="sr-only">Выбрано</span></th>
+                    <th className="w-10 text-center">
+                      <span className="sr-only">Выбрано</span>
+                    </th>
                     <th className="text-left">Товар</th>
-                    <th className="text-left w-40 hidden sm:table-cell">Штрихкод</th>
-                    <th className="text-right w-24">Цена</th>
+                    <th className="text-left w-40 hidden sm:table-cell">
+                      {codeType === 'box' ? 'Штрихкод коробки' : 'Штрихкод'}
+                    </th>
                     <th className="text-right w-20">Копий</th>
                   </tr>
                 </thead>
                 <tbody>
+                  {filtered.length === 0 && (
+                    <tr>
+                      <td colSpan={4} className="text-center !py-10 text-[14px] text-muted">
+                        Ничего не найдено
+                      </td>
+                    </tr>
+                  )}
                   {filtered.map((p) => {
-                    const count = selected[p.id] || 0;
+                    const code = labelCode(p, codeType);
+                    const count = code ? selected[p.id] || 0 : 0;
                     const isChecked = count > 0;
                     return (
                       <tr
                         key={p.id}
-                        onClick={() => toggleProduct(p.id)}
-                        className={`cursor-pointer ${isChecked ? 't-row-active' : ''}`}
+                        onClick={() => code && toggleProduct(p.id)}
+                        aria-disabled={!code}
+                        className={!code ? 'text-faint' : `cursor-pointer ${isChecked ? 't-row-active' : ''}`}
                       >
                         <td className="text-center">
                           <span
                             className={`inline-flex h-[22px] w-[22px] items-center justify-center rounded-full align-middle transition-colors ${
-                              isChecked ? 'bg-[#2F6BEA] text-white' : 'border-[1.5px] border-[#C7C7CC]'
+                              isChecked
+                                ? 'bg-accent text-white'
+                                : code
+                                ? 'border-[1.5px] border-line-strong'
+                                : 'border-[1.5px] border-line'
                             }`}
                           >
                             {isChecked && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
                           </span>
                         </td>
-                        <td className="font-semibold text-[#1D1D1F] w-full max-w-0 truncate">
-                          {p.name}
+                        <td className="w-full max-w-0">
+                          <div className={`truncate ${code ? 'font-medium text-ink' : ''}`}>{p.name}</div>
+                          {!code && (
+                            <div className="text-[12px]">
+                              {codeType === 'box' ? 'Нет штрихкода коробки' : 'Нет штрихкода и артикула'}
+                            </div>
+                          )}
                         </td>
-                        <td className="font-mono text-xs text-[#6E6E73] tabular-nums hidden sm:table-cell">
-                          {codeType === 'box' && p.box_barcode
-                            ? p.box_barcode
-                            : p.barcode || p.sku || '—'}
-                        </td>
-                        <td className="text-right font-semibold tabular-nums text-[#1D1D1F] whitespace-nowrap">
-                          {formatTenge(p.wholesale_price)}
-                        </td>
+                        <td className="text-[13px] text-muted tabular-nums hidden sm:table-cell">{code}</td>
                         <td className="text-right" onClick={(e) => e.stopPropagation()}>
-                          {isChecked ? (
-                            <input
-                              type="number"
-                              min={1}
-                              max={100}
+                          {isChecked && (
+                            <CopiesInput
                               value={count}
-                              onChange={(e) => setCount(p.id, Number(e.target.value))}
-                              aria-label={`Копий: ${p.name}`}
-                              className="t-input !h-9 w-14 !px-1.5 text-center text-[14px] font-bold tabular-nums"
+                              label={`Копий: ${p.name}`}
+                              onCommit={(n) => setSelected((prev) => ({ ...prev, [p.id]: n }))}
                             />
-                          ) : (
-                            <span className="text-xs text-[#6E6E73]">—</span>
                           )}
                         </td>
                       </tr>
@@ -373,47 +388,47 @@ export function LabelPrintPanel({ products, onNotify }: LabelPrintPanelProps) {
                 </tbody>
               </table>
             </div>
-          </div>
+          </section>
 
-          {/* Right: Preview Stage */}
-          <div className="lg:col-span-5 t-panel overflow-hidden">
-            <div className="h-12 px-4 border-b border-[#E5E5EA] flex items-center justify-between">
-              <span className="text-[15px] font-semibold text-[#1D1D1F]">Так будет на этикетке</span>
-              <span className="t-badge badge-info tabular-nums">
-                {labelSize.replace('x', '×')} мм • {labelsQueue.length} шт.
-              </span>
+          <section className="lg:col-span-5 t-panel overflow-hidden" data-tour="labels-preview">
+            <div className="h-12 px-4 border-b border-line flex items-center justify-between">
+              <h2 className="section-title">Так будет на этикетке</h2>
+              <span className="text-[13px] text-muted tabular-nums">{labelSize.replace('x', '×')} мм</span>
             </div>
 
-            <div className="p-4 bg-[#F2F2F7] min-h-[280px]">
+            <div className="p-4 bg-fill min-h-[280px]">
               {labelsQueue.length === 0 ? (
-                <div className="py-16 text-center text-xs text-[#6E6E73]">
-                  Отметьте товары в таблице слева для генерации этикеток
-                </div>
+                <div className="py-16 text-center text-[14px] text-muted">Отметьте товары — здесь появятся этикетки</div>
               ) : (
                 <div className="flex flex-wrap gap-3 justify-center sm:justify-start">
-                  {labelsQueue.slice(0, 8).map((item) => (
-                    <SingleThermalLabel
+                  {labelsQueue.slice(0, PREVIEW_LIMIT).map((item) => (
+                    <ThermalLabel
                       key={item.key}
                       product={item.product}
+                      code={item.code}
                       codeType={codeType}
                       size={labelSize}
                       showPrice={showPrice}
                       showSku={showSku}
                     />
                   ))}
+                  {hiddenInPreview > 0 && (
+                    <div className="self-center text-[14px] text-muted tabular-nums">и ещё {hiddenInPreview}</div>
+                  )}
                 </div>
               )}
             </div>
-          </div>
+          </section>
         </div>
       </div>
 
       {createPortal(
         <div id="print-labels-root">
           {labelsQueue.map((item) => (
-            <SingleThermalLabel
+            <ThermalLabel
               key={item.key}
               product={item.product}
+              code={item.code}
               codeType={codeType}
               size={labelSize}
               showPrice={showPrice}

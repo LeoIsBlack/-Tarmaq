@@ -15,11 +15,11 @@ export class ApiError extends Error {
 
 export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch(url, {
+    ...options,
     headers: {
       'Content-Type': 'application/json',
       ...(options?.headers || {})
-    },
-    ...options
+    }
   });
 
   const data = await res.json().catch(() => ({}));
@@ -105,7 +105,7 @@ export function paymentMethodLabel(method: string): string {
     case 'cash':
       return 'Наличные';
     case 'kaspi':
-      return 'Kaspi / Перевод';
+      return 'Kaspi';
     case 'card':
       return 'Карта';
     case 'debt':
@@ -113,40 +113,26 @@ export function paymentMethodLabel(method: string): string {
     case 'mixed':
       return 'Частично';
     default:
-      return 'Не указано';
+      return '—';
   }
 }
 
+/** Где накладная сейчас: ждёт оплаты → к выдаче → выдано. Оплату показывает paymentMeta. */
 export function orderStatusMeta(status: string): {
   label: string;
   badgeClass: string;
 } {
   switch (status) {
     case 'new':
-      return {
-        label: 'Не оплачен',
-        badgeClass: 'badge-warning'
-      };
+      return { label: 'Ждёт оплаты', badgeClass: 'badge-warning' };
     case 'ready':
-      return {
-        label: 'К выдаче',
-        badgeClass: 'badge-info'
-      };
+      return { label: 'К выдаче', badgeClass: 'badge-info' };
     case 'issued':
-      return {
-        label: 'Выдано',
-        badgeClass: 'badge-success'
-      };
+      return { label: 'Выдано', badgeClass: 'badge-success' };
     case 'cancelled':
-      return {
-        label: 'Отменён',
-        badgeClass: 'badge-danger'
-      };
+      return { label: 'Отменён', badgeClass: 'badge-neutral' };
     default:
-      return {
-        label: status,
-        badgeClass: 'bg-slate-100 text-slate-700 border-slate-200'
-      };
+      return { label: status, badgeClass: 'badge-neutral' };
   }
 }
 
@@ -156,26 +142,76 @@ export function paymentStatusMeta(paymentStatus: string): {
 } {
   switch (paymentStatus) {
     case 'paid':
-      return {
-        label: 'Оплачено',
-        badgeClass: 'badge-success'
-      };
+      return { label: 'Оплачено', badgeClass: 'badge-success' };
     case 'debt':
-      return {
-        label: 'В долг',
-        badgeClass: 'badge-danger'
-      };
+      return { label: 'В долг', badgeClass: 'badge-danger' };
     case 'partial':
-      return {
-        label: 'Частично',
-        badgeClass: 'badge-warning'
-      };
+      return { label: 'Частично', badgeClass: 'badge-warning' };
     default:
-      return {
-        label: 'Не оплачен',
-        badgeClass: 'badge-neutral'
-      };
+      return { label: 'Не оплачен', badgeClass: 'badge-neutral' };
   }
+}
+
+/**
+ * Оплата одной строкой: «Наличные», «Kaspi», «В долг», «Частично».
+ * Для оплаченной накладной важнее способ, чем слово «Оплачено».
+ */
+export function paymentMeta(order: { payment_status: string; payment_method: string }): {
+  label: string;
+  badgeClass: string;
+} {
+  if (order.payment_status === 'paid') {
+    const method = paymentMethodLabel(order.payment_method);
+    return { label: method === '—' ? 'Оплачено' : method, badgeClass: 'badge-success' };
+  }
+  return paymentStatusMeta(order.payment_status);
+}
+
+/** Меняется, когда накладную оплатили, выдали или отменили — по нему открытые экраны понимают, что пора обновиться */
+export function orderVersion(o: {
+  status: string;
+  payment_status: string;
+  payment_method: string;
+  paid_amount: number;
+  debt_amount: number;
+}): string {
+  return `${o.status}|${o.payment_status}|${o.payment_method}|${o.paid_amount}|${o.debt_amount}`;
+}
+
+/** Сегодняшняя ли дата (по часам устройства) */
+export function isToday(iso: string | null | undefined): boolean {
+  if (!iso) return false;
+  const d = new Date(iso);
+  const now = new Date();
+  return (
+    d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()
+  );
+}
+
+/** Автофокус в поле только там, где есть клавиатура: на телефоне он открывает экранную и закрывает пол-экрана */
+export function hasPhysicalKeyboard(): boolean {
+  return typeof window !== 'undefined' && window.matchMedia('(pointer: fine)').matches;
+}
+
+let lanOrigin = '';
+
+/** Адрес компьютера в Wi-Fi сети — его сообщает сервер при загрузке */
+export function setLanOrigin(url: string | undefined): void {
+  lanOrigin = url || '';
+}
+
+/**
+ * Адрес, который откроется с телефона клиента или ТСД.
+ * Если программа открыта на самом компьютере (localhost), в QR-код нужно ставить адрес в сети.
+ */
+export function publicOrigin(): string {
+  const { hostname, origin } = window.location;
+  const isLocal = hostname === 'localhost' || hostname === '127.0.0.1';
+  return isLocal && lanOrigin ? lanOrigin : origin;
+}
+
+export function passUrl(qrToken: string): string {
+  return `${publicOrigin()}/pass/${encodeURIComponent(qrToken)}`;
 }
 
 export function subscribeEvents(

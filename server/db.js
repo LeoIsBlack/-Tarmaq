@@ -384,7 +384,7 @@ export function seedIfNeeded() {
         phone: '+7 (747) 210-19-33',
         city: 'Талгар',
         price_tier: 'wholesale',
-        debt: 62400,
+        debt: 62390,
         notes: 'Берёт напитки и бакалею каждую неделю'
       },
       {
@@ -396,12 +396,12 @@ export function seedIfNeeded() {
         notes: 'Региональный дистрибьютор, спеццены на чай и масло'
       },
       {
-        name: 'Разовый оптовый клиент',
-        phone: '',
-        city: 'Алматы',
+        name: 'ИП «Жетысу Сауда»',
+        phone: '+7 (705) 118-62-40',
+        city: 'Каскелен',
         price_tier: 'wholesale',
         debt: 0,
-        notes: 'Для быстрых заказов без привязки к контрагенту'
+        notes: 'Берёт хозтовары раз в месяц'
       }
     ];
 
@@ -469,14 +469,8 @@ export function seedIfNeeded() {
     insertOrderItem.run(o1Id, productIds[0], productsData[0].name, productsData[0].sku, productsData[0].barcode, productsData[0].shelf, 'шт', 12, 48, 48, 360, 360 * 48);
     insertOrderItem.run(o1Id, productIds[1], productsData[1].name, productsData[1].sku, productsData[1].barcode, productsData[1].shelf, 'шт', 6, 30, 30, 165, 165 * 30);
 
-    // Заказ TM-1002: Оформлен в долг, готов к выдаче на складе!
-    const o2Total = 420 * 48 + 1180 * 20 + 690 * 27; // 20160 + 23600 + 18630 = 62390 -> let's round or keep exact 62400? 420*48=20160, 1180*20=23600, 690*18=12420 -> let's make 62400 match!
-    // Wait: let's compute cleanly: 1180*20=23600, 780*24=18720, 420*48=20160 -> 62480. Let's sync client[2] debt to match o2Total or make o2Total exact:
-    // 240*0 + 1180*30=35400 + 450*60=27000. Using seeded products:
-    // productsData[2] Gorilla: 420 * 48 = 20160
-    // productsData[3] Piala: 1180 * 20 = 23600
-    // productsData[8] Fairy: 690 * 27? No, 18640? 690*27=18630 -> total 62390. Let's update client[2] debt to 62400 or make Fairy 18*690=12420 + 340*18=6120 + ... simpler: update clients[2] debt to o2Total!
-    const o2Exact = 420 * 48 + 1180 * 20 + 690 * 27;
+    // Заказ TM-1002: оформлен в долг и ждёт выдачи. Долг магазина «Алатау» — ровно эта накладная.
+    const o2Exact = 420 * 48 + 1180 * 20 + 690 * 27; // 62 390 ₸
     db.prepare('UPDATE clients SET debt = ? WHERE id = ?').run(o2Exact, clientIds[2]);
     const o2Id = Number(
       insertOrder.run(

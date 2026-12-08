@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ClipboardList,
   FilePlus2,
+  GraduationCap,
   Info,
   Package,
   PackageCheck,
@@ -25,7 +26,7 @@ import type {
   Settings,
   ToastMessage
 } from './types';
-import { apiFetch, formatTenge, subscribeEvents } from './lib/api';
+import { apiFetch, formatTenge, setLanOrigin, subscribeEvents } from './lib/api';
 import {
   flushOfflineQueueIdb,
   getOfflineQueueCountIdb,
@@ -41,6 +42,9 @@ import { OfficeView } from './views/OfficeView';
 import { WarehouseView } from './views/WarehouseView';
 import { OwnerView } from './views/OwnerView';
 import { LabelPrintPanel } from './components/LabelPrintPanel';
+import { TOURS, Tour } from './components/Tour';
+
+const TOUR_SEEN_KEY = (role: string) => `tarmaq.tourSeen.${role}`;
 
 const DEFAULT_SETTINGS: Settings = {
   company_name: 'ТОО «Tarmaq ОптБаза»',
@@ -69,7 +73,33 @@ function MainApp() {
   const [online, setOnline] = useState<boolean>(navigator.onLine);
   const [sseConnected, setSseConnected] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
-  const [, setIdbReady] = useState<boolean>(false);
+  const [tourOpen, setTourOpen] = useState(false);
+  // Накладные, оформленные на этом устройстве (по offline_id): о них продавец уже знает, второе уведомление не нужно
+  const ownOrderIds = useRef(new Set<string>());
+
+  const closeTour = useCallback(() => {
+    setTourOpen(false);
+    try {
+      localStorage.setItem(TOUR_SEEN_KEY(role), '1');
+    } catch {
+      /* приватный режим — не страшно */
+    }
+  }, [role]);
+
+  // Первый заход в раздел — обучение показывается само, дальше только по кнопке
+  useEffect(() => {
+    setTourOpen(false);
+    if (loading || !TOURS[role]) return;
+    let seen = false;
+    try {
+      seen = localStorage.getItem(TOUR_SEEN_KEY(role)) === '1';
+    } catch {
+      seen = true;
+    }
+    if (seen) return;
+    const t = setTimeout(() => setTourOpen(true), 700);
+    return () => clearTimeout(t);
+  }, [role, loading]);
 
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [products, setProducts] = useState<Product[]>([]);
@@ -102,6 +132,7 @@ function MainApp() {
       setClients(boot.clients);
       setClientPrices(boot.clientPrices);
       setNetworkUrls(boot.networkUrls);
+      setLanOrigin(boot.networkUrls[0]?.url);
       setOrders(ordRes.orders);
       await saveCatalogToIdb({
         settings: boot.settings,
@@ -109,7 +140,6 @@ function MainApp() {
         clients: boot.clients,
         clientPrices: boot.clientPrices
       });
-      setIdbReady(true);
     } catch {
       // Offline: hydrated from IndexedDB
     } finally {
@@ -150,7 +180,6 @@ function MainApp() {
         setClients(cached.clients);
         setClientPrices(cached.clientPrices);
         setOfflineCount(cached.offlineCount);
-        setIdbReady(true);
         setLoading(false);
       }
     });
@@ -184,36 +213,47 @@ function MainApp() {
     };
   }, [loadBootstrap, syncOfflineOrders]);
 
+  // На складе каждый скан — событие. Перечитываем данные не чаще раза в 400 мс, а не на каждый скан.
+  const reloadTimer = useRef<number | null>(null);
+  const scheduleReload = useCallback(() => {
+    if (reloadTimer.current) window.clearTimeout(reloadTimer.current);
+    reloadTimer.current = window.setTimeout(() => {
+      reloadTimer.current = null;
+      loadBootstrap();
+    }, 400);
+  }, [loadBootstrap]);
+
+  const roleRef = useRef(role);
+  roleRef.current = role;
+
   useEffect(() => {
     const unsubscribe = subscribeEvents(
       (eventType, data) => {
         if (eventType === 'order_created') {
           const num = String(data.orderNumber || '');
-          const clientName = String(data.clientName || '');
-          const total = Number(data.totalAmount || 0);
-          if (num) {
-            notify('info', `Новая накладная ${num}`, `${clientName} • ${formatTenge(total)}`);
+          if (num && !ownOrderIds.current.has(String(data.offlineId || ''))) {
+            notify('info', `Новая накладная ${num}`, `${String(data.clientName || '')} · ${formatTenge(Number(data.totalAmount || 0))}`);
           }
-          refreshOrders();
+          scheduleReload();
         } else if (eventType === 'order_issued') {
           const num = String(data.orderNumber || '');
-          if (num) {
-            notify('success', `Заказ ${num} выдан со склада`, 'Остатки обновлены');
+          if (num && roleRef.current !== 'warehouse') {
+            notify('success', `Накладная ${num} выдана со склада`);
           }
-          loadBootstrap();
+          scheduleReload();
         } else if (
           eventType === 'order_updated' ||
           eventType === 'products_updated' ||
           eventType === 'client_updated' ||
           eventType === 'settings_updated'
         ) {
-          loadBootstrap();
+          scheduleReload();
         }
       },
       (connected) => setSseConnected(connected)
     );
     return unsubscribe;
-  }, [loadBootstrap, refreshOrders, notify]);
+  }, [scheduleReload, notify]);
 
   // Global cross-module shortcuts: F2 from any module opens New Invoice; Alt+1..6 switches modules
   useEffect(() => {
@@ -258,34 +298,20 @@ function MainApp() {
     icon: typeof FilePlus2;
     badge?: number;
     hotkey: string;
-    hints: { key: string; text: string }[];
   }[] = [
     {
       key: 'invoice',
       label: 'Новая продажа',
       shortLabel: 'Продажа',
       icon: FilePlus2,
-      hotkey: 'F2',
-      hints: [
-        { key: 'F2', text: 'Новая' },
-        { key: 'F4', text: 'Оплата' },
-        { key: 'F9', text: 'Печать A4' },
-        { key: '↑↓', text: 'Выбор' },
-        { key: 'Enter', text: '+1 шт' }
-      ]
+      hotkey: 'F2'
     },
     {
       key: 'products',
       label: 'Товары',
       shortLabel: 'Товары',
       icon: Package,
-      hotkey: 'Alt+2',
-      hints: [
-        { key: '/', text: 'Поиск' },
-        { key: '↑↓', text: 'Навигация' },
-        { key: 'Enter', text: 'Редакт.' },
-        { key: 'F2', text: 'Накладная' }
-      ]
+      hotkey: 'Alt+2'
     },
     {
       key: 'office',
@@ -293,13 +319,7 @@ function MainApp() {
       shortLabel: 'Заказы',
       icon: ClipboardList,
       badge: newOrdersCount || undefined,
-      hotkey: 'Alt+3',
-      hints: [
-        { key: '↑↓', text: 'Выбор заказа' },
-        { key: 'Enter', text: 'Открыть' },
-        { key: 'F9', text: 'Печать A4' },
-        { key: 'F2', text: 'Накладная' }
-      ]
+      hotkey: 'Alt+3'
     },
     {
       key: 'warehouse',
@@ -307,48 +327,39 @@ function MainApp() {
       shortLabel: 'Склад',
       icon: PackageCheck,
       badge: readyOrdersCount || undefined,
-      hotkey: 'Alt+4',
-      hints: [
-        { key: '↑↓', text: 'Очередь' },
-        { key: 'Enter', text: 'Сборка' },
-        { key: 'F2', text: 'Накладная' }
-      ]
+      hotkey: 'Alt+4'
     },
     {
       key: 'labels',
       label: 'Печать этикеток',
       shortLabel: 'Этикетки',
       icon: Tag,
-      hotkey: 'Alt+5',
-      hints: [
-        { key: 'F9', text: 'Печать этикеток' },
-        { key: 'F2', text: 'Накладная' }
-      ]
+      hotkey: 'Alt+5'
     },
     {
       key: 'owner',
       label: 'Отчёты и настройки',
       shortLabel: 'Отчёты',
       icon: BarChart3,
-      hotkey: 'Alt+6',
-      hints: [{ key: 'F2', text: 'Накладная' }]
+      hotkey: 'Alt+6'
     }
   ];
 
   const activeNav = navItems.find((n) => n.key === role) || navItems[0];
 
-  const statusText = !online ? 'Нет интернета' : sseConnected ? 'Онлайн' : 'Подключение…';
-  const statusDot = !online ? 'bg-[#D70015]' : sseConnected ? 'bg-[#248A3D]' : 'bg-[#B25000]';
+  const statusText = !online ? 'Нет сети' : sseConnected ? 'На связи' : 'Подключение…';
+  const statusDot = !online ? 'bg-danger' : sseConnected ? 'bg-success' : 'bg-warning';
 
   return (
-    <div id="app-shell" className="min-h-screen flex flex-col lg:flex-row bg-[#F2F2F7]">
+    <div id="app-shell" className="min-h-screen flex flex-col lg:flex-row bg-fill">
       <ConfirmHost />
+      {tourOpen && TOURS[role] && <Tour key={role} steps={TOURS[role]} onClose={closeTour} />}
       {/* Светлое боковое меню, как в приложениях macOS */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-[#F9F9FB] border-r border-[#E5E5EA] justify-between">
+      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-sidebar border-r border-line justify-between">
         <div className="p-4 space-y-6">
           <div className="px-2 pt-2">
             <TarmaqLogo variant="light" />
-            <div className="mt-2 text-[13px] text-[#6E6E73] truncate">{settings.company_name}</div>
+            <div className="mt-2 text-[13px] text-muted truncate">{settings.company_name}</div>
           </div>
 
           <nav className="space-y-0.5" aria-label="Разделы">
@@ -363,15 +374,15 @@ function MainApp() {
                   aria-current={active ? 'page' : undefined}
                   onClick={() => setRole(item.key)}
                   className={`w-full h-10 rounded-[10px] px-3 flex items-center justify-between gap-3 text-[15px] cursor-pointer transition-colors ${
-                    active ? 'bg-[#E4E4E9] text-[#1D1D1F] font-semibold' : 'text-[#1D1D1F] hover:bg-[#EDEDF0]'
+                    active ? 'bg-fill-2 text-ink font-semibold' : 'text-ink hover:bg-fill-2'
                   }`}
                 >
                   <span className="flex items-center gap-3 min-w-0">
-                    <Icon className={`h-[18px] w-[18px] shrink-0 ${active ? 'text-[#2F6BEA]' : 'text-[#6E6E73]'}`} strokeWidth={2} />
+                    <Icon className={`h-[18px] w-[18px] shrink-0 ${active ? 'text-accent' : 'text-muted'}`} strokeWidth={2} />
                     <span className="truncate">{item.label}</span>
                   </span>
                   {item.badge !== undefined && (
-                    <span className="min-w-5 h-5 px-1.5 rounded-full bg-[#2F6BEA] text-white text-[12px] font-semibold tabular-nums flex items-center justify-center">
+                    <span className="min-w-5 h-5 px-1.5 rounded-full bg-accent text-white text-[12px] font-semibold tabular-nums flex items-center justify-center">
                       {item.badge}
                     </span>
                   )}
@@ -387,7 +398,7 @@ function MainApp() {
               <span className={`h-2 w-2 rounded-full ${statusDot}`} />
               {statusText}
             </div>
-            <div className="text-[12px] text-[#6E6E73] mt-0.5">
+            <div className="text-[12px] text-muted mt-0.5">
               {online
                 ? `Товаров в каталоге: ${products.length}`
                 : 'Накладные сохраняются и отправятся сами'}
@@ -404,25 +415,37 @@ function MainApp() {
 
       <div className="flex-1 lg:pl-64 flex flex-col min-h-screen min-w-0">
         {/* Полупрозрачная шапка с крупным заголовком */}
-        <header className="glass safe-top sticky top-0 z-20 border-b border-[#E5E5EA]">
+        <header className="glass safe-top sticky top-0 z-20 border-b border-line">
           <div className="h-14 px-4 sm:px-6 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <span className="lg:hidden">
                 <TarmaqMark variant="light" size={30} />
               </span>
-              <h1 className="text-[20px] sm:text-[22px] font-bold tracking-tight text-[#1D1D1F] truncate">
+              <h1 className="text-[20px] sm:text-[22px] font-bold tracking-tight text-ink truncate">
                 {activeNav.label}
               </h1>
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              {TOURS[role] && (
+                <button
+                  type="button"
+                  data-tour="help"
+                  onClick={() => setTourOpen(true)}
+                  title="Короткое обучение по этому экрану"
+                  className="inline-flex items-center gap-1.5 h-8 rounded-full bg-accent-soft px-3 text-[13px] font-semibold text-accent hover:bg-accent-soft-2 cursor-pointer transition-colors"
+                >
+                  <GraduationCap className="h-4 w-4" />
+                  <span className="hidden sm:inline">Обучение</span>
+                </button>
+              )}
               {offlineCount > 0 && (
                 <button type="button" onClick={syncOfflineOrders} className="t-badge badge-warning cursor-pointer !py-1.5">
                   <RefreshCw className="h-3.5 w-3.5" />
                   Не отправлено: {offlineCount}
                 </button>
               )}
-              <span className="lg:hidden inline-flex items-center gap-1.5 rounded-full bg-white/70 px-2.5 py-1 text-[13px] font-medium text-[#1D1D1F]">
+              <span className="lg:hidden inline-flex items-center gap-1.5 rounded-full bg-white/70 px-2.5 py-1 text-[13px] font-medium text-ink">
                 <span className={`h-2 w-2 rounded-full ${statusDot}`} />
                 <span className="hidden sm:inline">{statusText}</span>
                 {!online && <WifiOff className="h-3.5 w-3.5 sm:hidden" />}
@@ -433,7 +456,7 @@ function MainApp() {
 
         <main className="flex-1 px-3 sm:px-6 pt-4 pb-40 lg:pb-8 max-w-[1600px] w-full mx-auto">
           {loading && products.length === 0 ? (
-            <div className="t-panel py-20 text-center text-[15px] text-[#6E6E73]">Загрузка…</div>
+            <div className="t-panel py-20 text-center text-[15px] text-muted">Загрузка…</div>
           ) : (
             <>
               {role === 'invoice' && (
@@ -446,6 +469,7 @@ function MainApp() {
                   onClientsChanged={loadBootstrap}
                   onOrdersChanged={refreshOrders}
                   onOfflineQueued={async () => setOfflineCount(await getOfflineQueueCountIdb())}
+                  onOrderSubmitting={(offlineId) => ownOrderIds.current.add(offlineId)}
                   onNotify={notify}
                 />
               )}
@@ -476,6 +500,7 @@ function MainApp() {
               {role === 'owner' && (
                 <OwnerView
                   products={products}
+                  orders={orders}
                   settings={settings}
                   networkUrls={networkUrls}
                   onRefreshAll={loadBootstrap}
@@ -490,7 +515,7 @@ function MainApp() {
       {/* Таб-бар как в iOS */}
       <nav
         aria-label="Разделы"
-        className="glass safe-bottom lg:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-[#E5E5EA] grid grid-cols-6"
+        className="glass safe-bottom lg:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-line grid grid-cols-6"
       >
         {navItems.map((item) => {
           const Icon = item.icon;
@@ -502,13 +527,13 @@ function MainApp() {
               aria-current={active ? 'page' : undefined}
               onClick={() => setRole(item.key)}
               className={`relative h-14 flex flex-col items-center justify-center gap-1 text-[11px] font-medium cursor-pointer ${
-                active ? 'text-[#2F6BEA]' : 'text-[#6E6E73]'
+                active ? 'text-accent' : 'text-muted'
               }`}
             >
               <span className="relative">
                 <Icon className="h-6 w-6" strokeWidth={active ? 2.2 : 1.8} />
                 {item.badge !== undefined && (
-                  <span className="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#FF3B30] text-white text-[11px] font-semibold tabular-nums flex items-center justify-center">
+                  <span className="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-danger text-white text-[11px] font-semibold tabular-nums flex items-center justify-center">
                     {item.badge}
                   </span>
                 )}
@@ -529,29 +554,29 @@ function MainApp() {
             t.type === 'success' ? CheckCircle2 : t.type === 'error' ? AlertCircle : t.type === 'warning' ? AlertTriangle : Info;
           const iconColor =
             t.type === 'success'
-              ? 'text-[#248A3D]'
+              ? 'text-success'
               : t.type === 'error'
-              ? 'text-[#D70015]'
+              ? 'text-danger'
               : t.type === 'warning'
-              ? 'text-[#B25000]'
-              : 'text-[#2F6BEA]';
+              ? 'text-warning'
+              : 'text-accent';
           return (
             <div
               key={t.id}
               className={`sheet-in pointer-events-auto glass rounded-[18px] px-4 py-3 flex items-start gap-3 shadow-[0_8px_30px_rgba(0,0,0,0.12)] ${
-                t.type === 'error' ? 'ring-1 ring-[#F9C9CF]' : ''
+                t.type === 'error' ? 'ring-1 ring-danger-line' : ''
               }`}
             >
               <ToastIcon className={`h-5 w-5 shrink-0 mt-0.5 ${iconColor}`} />
               <div className="min-w-0 flex-1">
-                <div className="text-[15px] font-semibold text-[#1D1D1F]">{t.title}</div>
-                {t.detail && <div className="text-[13px] text-[#6E6E73] mt-0.5 break-words">{t.detail}</div>}
+                <div className="text-[15px] font-semibold text-ink">{t.title}</div>
+                {t.detail && <div className="text-[13px] text-muted mt-0.5 break-words">{t.detail}</div>}
               </div>
               <button
                 type="button"
                 aria-label="Скрыть"
                 onClick={() => setToasts((prev) => prev.filter((x) => x.id !== t.id))}
-                className="h-6 w-6 rounded-full text-[#6E6E73] hover:bg-black/5 flex items-center justify-center cursor-pointer"
+                className="h-6 w-6 rounded-full text-muted hover:bg-black/5 flex items-center justify-center cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" />
               </button>

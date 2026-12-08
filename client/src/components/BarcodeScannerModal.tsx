@@ -1,18 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Html5Qrcode } from 'html5-qrcode';
-import { Camera, Keyboard, ShieldAlert } from 'lucide-react';
+import { Camera } from 'lucide-react';
 import { TarmaqModal } from './ui';
-
-interface QuickSample {
-  label: string;
-  code: string;
-}
+import { hasPhysicalKeyboard } from '../lib/api';
 
 interface BarcodeScannerModalProps {
   open: boolean;
   title: string;
   hint?: string;
-  quickSamples?: QuickSample[];
   onDetected: (code: string) => void;
   onClose: () => void;
 }
@@ -20,8 +15,7 @@ interface BarcodeScannerModalProps {
 export function BarcodeScannerModal({
   open,
   title,
-  hint = 'Наведите камеру на штрихкод или QR-код, либо введите код вручную / со сканера ТСД',
-  quickSamples = [],
+  hint = 'Наведите камеру на штрихкод или QR-код',
   onDetected,
   onClose
 }: BarcodeScannerModalProps) {
@@ -29,158 +23,111 @@ export function BarcodeScannerModal({
   const [manualCode, setManualCode] = useState('');
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
-  const scannerRef = useRef<Html5Qrcode | null>(null);
-  const detectedRef = useRef(false);
+
+  // Родитель передаёт новую функцию при каждой перерисовке — камера от этого перезапускаться не должна
+  const onDetectedRef = useRef(onDetected);
+  onDetectedRef.current = onDetected;
 
   useEffect(() => {
     if (!open) return;
-    detectedRef.current = false;
     setManualCode('');
     setCameraError(null);
+    setCameraActive(false);
 
-    const isSecure =
-      window.isSecureContext ||
-      window.location.hostname === 'localhost' ||
-      window.location.hostname === '127.0.0.1';
-    if (!isSecure || !navigator.mediaDevices?.getUserMedia) {
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
       setCameraError(
-        'Камера телефона в браузере работает только по HTTPS или localhost. По локальному Wi-Fi (http://192.168...) используйте ручной ввод, Bluetooth-сканер или ТСД.'
+        'Камера в браузере работает только по защищённому адресу (https). Здесь введите код вручную или сканером ТСД.'
       );
       return;
     }
 
     let cancelled = false;
-    const html5Qr = new Html5Qrcode(regionId);
-    scannerRef.current = html5Qr;
+    let detected = false;
+    const scanner = new Html5Qrcode(regionId);
+    const release = () => {
+      scanner
+        .stop()
+        .catch(() => undefined)
+        .finally(() => {
+          try {
+            scanner.clear();
+          } catch {
+            // камера уже освобождена
+          }
+        });
+    };
 
-    html5Qr
+    scanner
       .start(
         { facingMode: 'environment' },
-        {
-          fps: 10,
-          qrbox: { width: 240, height: 180 }
-        },
+        { fps: 10, qrbox: { width: 240, height: 180 } },
         (decodedText) => {
-          if (detectedRef.current) return;
-          detectedRef.current = true;
-          html5Qr
+          if (detected) return;
+          detected = true;
+          scanner
             .stop()
-            .catch(() => {})
+            .catch(() => undefined)
             .finally(() => {
               setCameraActive(false);
-              onDetected(decodedText.trim());
+              onDetectedRef.current(decodedText.trim());
             });
         },
-        () => {
-          // ignore frame misses
-        }
+        () => undefined
       )
       .then(() => {
-        if (!cancelled) {
-          setCameraActive(true);
-        }
+        // окно закрыли, пока камера включалась — сразу выключаем её
+        if (cancelled) release();
+        else setCameraActive(true);
       })
       .catch(() => {
-        if (!cancelled) {
-          setCameraError(
-            'Не удалось запустить камеру. Введите код вручную или используйте сканер ТСД.'
-          );
-        }
+        if (!cancelled) setCameraError('Камера не включилась. Разрешите доступ к камере или введите код вручную.');
       });
 
     return () => {
       cancelled = true;
-      const instance = scannerRef.current;
-      scannerRef.current = null;
-      if (instance) {
-        instance
-          .stop()
-          .catch(() => {})
-          .finally(() => {
-            try {
-              instance.clear();
-            } catch {
-              // ignore
-            }
-          });
-      }
+      release();
       setCameraActive(false);
     };
-  }, [open, regionId, onDetected]);
+  }, [open, regionId]);
 
   const submitManual = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = manualCode.trim();
-    if (!trimmed) return;
-    onDetected(trimmed);
+    if (trimmed) onDetectedRef.current(trimmed);
   };
 
   return (
-    <TarmaqModal
-      open={open}
-      title={title}
-      icon={<Camera className="h-4 w-4" />}
-      maxWidthClass="max-w-md"
-      onClose={onClose}
-    >
+    <TarmaqModal open={open} title={title} icon={<Camera className="h-5 w-5" />} maxWidthClass="max-w-md" onClose={onClose}>
       <div className="space-y-3">
-        <p className="text-xs text-[#6E6E73]">{hint}</p>
+        <p className="text-[14px] text-muted">{hint}</p>
 
         {cameraError ? (
-          <div className="rounded-md border p-3 text-xs badge-warning flex gap-2.5">
-            <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
-            <div>{cameraError}</div>
-          </div>
+          <div className="rounded-[12px] bg-warning-soft px-3.5 py-3 text-[14px] text-ink">{cameraError}</div>
         ) : (
-          <div className="relative overflow-hidden rounded-md bg-slate-950 min-h-[210px] flex items-center justify-center">
+          <div className="relative overflow-hidden rounded-[14px] bg-black min-h-[210px] flex items-center justify-center">
             <div id={regionId} className="w-full" />
             {!cameraActive && (
-              <div className="absolute inset-0 flex items-center justify-center text-xs text-slate-300">
-                Включаем камеру...
+              <div className="absolute inset-0 flex items-center justify-center text-[14px] text-white/70">
+                Включаем камеру…
               </div>
             )}
           </div>
         )}
 
-        <form onSubmit={submitManual} className="space-y-1.5">
-          <label className="t-label flex items-center gap-1.5">
-            <Keyboard className="h-3.5 w-3.5" />
-            Ручной ввод или сканер ТСД / Bluetooth
-          </label>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              autoFocus
-              value={manualCode}
-              onChange={(e) => setManualCode(e.target.value)}
-              placeholder="Штрихкод, QR или № накладной (TM-1002)"
-              className="t-input flex-1"
-            />
-            <button type="submit" className="t-btn-primary">
-              OK
-            </button>
-          </div>
+        <form onSubmit={submitManual} className="flex gap-2">
+          <input
+            type="text"
+            autoFocus={Boolean(cameraError) || hasPhysicalKeyboard()}
+            value={manualCode}
+            onChange={(e) => setManualCode(e.target.value)}
+            aria-label="Код вручную"
+            placeholder="Или введите код вручную"
+            className="t-input flex-1"
+          />
+          <button type="submit" disabled={!manualCode.trim()} className="t-btn-primary">
+            Найти
+          </button>
         </form>
-
-        {quickSamples.length > 0 && (
-          <div className="space-y-1.5 pt-2 border-t border-[#E5E5EA]">
-            <div className="text-[11px] font-semibold text-[#6E6E73]">
-              Быстрая проверка (демо-скан)
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {quickSamples.map((s) => (
-                <button
-                  key={s.code}
-                  type="button"
-                  onClick={() => onDetected(s.code)}
-                  className="t-btn-secondary t-btn-sm"
-                >
-                  {s.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
       </div>
     </TarmaqModal>
   );

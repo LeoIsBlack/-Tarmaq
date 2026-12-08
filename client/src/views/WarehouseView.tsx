@@ -1,19 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  AlertTriangle,
-  ArrowLeft,
-  Camera,
-  CheckCircle2,
-  Minus,
-  PackageCheck,
-  Printer,
-  QrCode,
-  ScanLine,
-  ShieldAlert,
-  XCircle
-} from 'lucide-react';
+import { ArrowLeft, Camera, CheckCircle2, Minus, PackageCheck, Printer, QrCode, ScanLine, XCircle } from 'lucide-react';
 import type { Client, Order, OrderItem, Product, Settings } from '../types';
-import { apiFetch, ApiError, formatDateTime, formatTenge, formatWhen, paymentStatusMeta } from '../lib/api';
+import {
+  apiFetch,
+  ApiError,
+  formatDateTime,
+  formatTenge,
+  formatWhen,
+  hasPhysicalKeyboard,
+  isToday,
+  orderStatusMeta,
+  orderVersion,
+  paymentMeta
+} from '../lib/api';
 import { useBarcodeWedge } from '../hooks/useBarcodeWedge';
 import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
 import { InvoiceA4Modal } from '../components/InvoiceA4Modal';
@@ -22,7 +21,24 @@ import { KpiCard } from '../components/ui';
 const STAFF_KEY = 'tarmaq.warehouseStaff';
 
 type OrderData = { order: Order; items: OrderItem[]; client: Client | null };
+/** warnIssued — накладную, уже выданную раньше, отсканировали снова: это повод остановиться */
+type ActiveData = OrderData & { warnIssued: boolean };
 type ScanResult = { ok: boolean; text: string; itemId?: number };
+
+function readStaff(): string {
+  try {
+    return localStorage.getItem(STAFF_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+function saveStaff(name: string) {
+  try {
+    localStorage.setItem(STAFF_KEY, name);
+  } catch {
+    // приватный режим браузера: имя просто не запомнится
+  }
+}
 
 let audioCtx: AudioContext | null = null;
 function tone(freq: number, ms: number, type: OscillatorType = 'sine', volume = 0.08) {
@@ -38,7 +54,7 @@ function tone(freq: number, ms: number, type: OscillatorType = 'sine', volume = 
     osc.start();
     osc.stop(audioCtx.currentTime + ms / 1000);
   } catch {
-    // audio unavailable
+    // звук недоступен
   }
 }
 function feedbackOk() {
@@ -49,9 +65,12 @@ function feedbackError() {
   try {
     navigator.vibrate?.([120, 60, 120]);
   } catch {
-    // vibration unavailable
+    // вибрация недоступна
   }
 }
+
+const looksLikeOrderCode = (code: string) =>
+  code.includes(':') || code.includes('/pass/') || /^(tm|qo)-\d+$/i.test(code);
 
 interface WarehouseViewProps {
   orders: Order[];
@@ -61,44 +80,50 @@ interface WarehouseViewProps {
   onNotify: (type: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
 }
 
-export function WarehouseView({
-  orders,
-  settings,
-  onRefreshAll,
-  onNotify
-}: WarehouseViewProps) {
+export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: WarehouseViewProps) {
   const [queueTab, setQueueTab] = useState<'pending' | 'issued'>('pending');
   const [qrInput, setQrInput] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
+  // Строку подсвечиваем и открываем по Enter, только если её выбрали стрелками или что-то ввели в поиск
+  const [navigated, setNavigated] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
-  const [warehouseStaff, setWarehouseStaff] = useState(() => localStorage.getItem(STAFF_KEY) || '');
+  const [staff, setStaff] = useState(readStaff);
+  const [editingStaff, setEditingStaff] = useState(() => !readStaff());
   const [issuing, setIssuing] = useState(false);
   const [lastScan, setLastScan] = useState<ScanResult | null>(null);
   const scanResultTimer = useRef<number | null>(null);
-
-  const [activeData, setActiveData] = useState<{
-    order: Order;
-    items: OrderItem[];
-    client: Client | null;
-    alreadyIssued?: boolean;
-  } | null>(null);
-
+  const [activeData, setActiveData] = useState<ActiveData | null>(null);
   const qrInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (!activeData) {
-      qrInputRef.current?.focus();
-    }
+    if (!activeData && hasPhysicalKeyboard()) qrInputRef.current?.focus();
   }, [activeData]);
 
-  const readyOrders = useMemo(() => orders.filter((o) => o.status === 'ready'), [orders]);
-  const unpaidNewOrders = useMemo(() => orders.filter((o) => o.status === 'new'), [orders]);
+  useEffect(
+    () => () => {
+      if (scanResultTimer.current) window.clearTimeout(scanResultTimer.current);
+    },
+    []
+  );
+
+  // Готовые к выдаче — первыми, неоплаченные — ниже: их всё равно нельзя выдать
   const pendingOrders = useMemo(
-    () => orders.filter((o) => o.status === 'ready' || o.status === 'new'),
+    () =>
+      orders
+        .filter((o) => o.status === 'ready' || o.status === 'new')
+        .sort((a, b) => (a.status === b.status ? 0 : a.status === 'ready' ? -1 : 1)),
     [orders]
   );
   const issuedOrders = useMemo(() => orders.filter((o) => o.status === 'issued'), [orders]);
+  const kpis = useMemo(
+    () => ({
+      ready: orders.filter((o) => o.status === 'ready').length,
+      waiting: orders.filter((o) => o.status === 'new').length,
+      issuedToday: issuedOrders.filter((o) => isToday(o.issued_at)).length
+    }),
+    [orders, issuedOrders]
+  );
 
   const displayedOrders = useMemo(() => {
     const base = queueTab === 'pending' ? pendingOrders : issuedOrders;
@@ -114,7 +139,36 @@ export function WarehouseView({
 
   useEffect(() => {
     setActiveIndex(0);
+    setNavigated(false);
   }, [queueTab, qrInput]);
+  const highlightIdx = navigated || qrInput.trim() ? activeIndex : -1;
+
+  // Пока накладная открыта, продавец мог принять оплату или офис — отменить её: обновляем экран
+  const activeRef = useRef<ActiveData | null>(null);
+  activeRef.current = activeData;
+  const activeId = activeData?.order.id;
+  const liveOrder = activeId ? orders.find((o) => o.id === activeId) : undefined;
+  const liveVersion = liveOrder ? orderVersion(liveOrder) : '';
+  useEffect(() => {
+    const current = activeRef.current;
+    if (!current || !liveVersion || orderVersion(current.order) === liveVersion) return;
+    let cancelled = false;
+    apiFetch<OrderData>(`/api/orders/${current.order.id}`)
+      .then((fresh) => {
+        const now = activeRef.current;
+        if (cancelled || !now || now.order.id !== fresh.order.id) return;
+        const becamePayable = current.order.payment_status === 'unpaid' && fresh.order.payment_status !== 'unpaid';
+        setActiveData({ ...fresh, warnIssued: now.warnIssued });
+        if (becamePayable && fresh.order.status === 'ready') {
+          feedbackOk();
+          onNotify('success', `${fresh.order.order_number} оплачена`, 'Можно проверять и выдавать');
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [liveVersion]);
 
   const showScanResult = (result: ScanResult) => {
     setLastScan(result);
@@ -122,46 +176,38 @@ export function WarehouseView({
     scanResultTimer.current = window.setTimeout(() => setLastScan(null), result.ok ? 2500 : 6000);
   };
 
-  const fetchOrderByCode = async (code: string) => {
-    return apiFetch<OrderData & { alreadyIssued: boolean }>(
-      `/api/orders/by-qr?code=${encodeURIComponent(code)}`
-    );
-  };
+  const fetchOrderByCode = (code: string) =>
+    apiFetch<OrderData & { alreadyIssued: boolean }>(`/api/orders/by-qr?code=${encodeURIComponent(code)}`);
 
-  const openFetchedOrder = (res: OrderData & { alreadyIssued?: boolean }) => {
+  // Накладную открыли сканом QR: если она уже выдана — громко предупреждаем
+  const openScannedOrder = (res: OrderData) => {
     setQrInput('');
     setLastScan(null);
-    setActiveData(res);
-    if (res.order.status === 'issued') {
+    const issued = res.order.status === 'issued';
+    setActiveData({ ...res, warnIssued: issued });
+    if (issued) {
       feedbackError();
-      onNotify(
-        'error',
-        `Накладная ${res.order.order_number} уже выдана`,
-        `${formatDateTime(res.order.issued_at)} · ${res.order.issued_by || 'Кладовщик'}. Повторно не выдавать.`
-      );
-    } else if (res.order.payment_status === 'unpaid') {
+    } else if (res.order.payment_status === 'unpaid' || res.order.status === 'cancelled') {
       feedbackError();
     } else {
       feedbackOk();
     }
   };
 
-  const looksLikeOrderCode = (code: string) =>
-    code.includes(':') || code.includes('/pass/') || /^(tm|qo)-\d+$/i.test(code);
-
   const handleCode = async (rawCode: string) => {
     const code = rawCode.trim();
     if (!code) return;
     setScannerOpen(false);
 
-    // Открыта накладная: каждый скан товара — это 1 шт (коробка — pack_size шт)
-    if (activeData && activeData.order.status !== 'issued' && !looksLikeOrderCode(code)) {
+    // Открыта накладная: каждый скан товара — 1 шт (коробка — сколько в ней штук)
+    const current = activeRef.current;
+    if (current && current.order.status !== 'issued' && !looksLikeOrderCode(code)) {
       try {
         const res = await apiFetch<OrderData & { scanned_item_id: number; scanned_units: number }>(
-          `/api/orders/${activeData.order.id}/scan`,
+          `/api/orders/${current.order.id}/scan`,
           { method: 'POST', body: JSON.stringify({ code }) }
         );
-        setActiveData({ ...res, alreadyIssued: false });
+        setActiveData({ order: res.order, items: res.items, client: res.client, warnIssued: false });
         const item = res.items.find((it) => it.id === res.scanned_item_id);
         feedbackOk();
         showScanResult({
@@ -172,23 +218,23 @@ export function WarehouseView({
             : 'Принято'
         });
       } catch (err) {
-        // Возможно, это номер другой накладной (например «1002»)
+        // Это может быть номер другой накладной, например «1002»
         if (err instanceof ApiError && err.code === 'UNKNOWN_CODE' && /^\d{1,6}$/.test(code)) {
           try {
-            openFetchedOrder(await fetchOrderByCode(code));
+            openScannedOrder(await fetchOrderByCode(code));
             return;
           } catch {
-            // fall through to the scan error
+            // покажем ошибку скана ниже
           }
         }
         feedbackError();
-        showScanResult({ ok: false, text: err instanceof Error ? err.message : 'Ошибка сканирования' });
+        showScanResult({ ok: false, text: err instanceof Error ? err.message : 'Не удалось отметить товар' });
       }
       return;
     }
 
     try {
-      openFetchedOrder(await fetchOrderByCode(code));
+      openScannedOrder(await fetchOrderByCode(code));
     } catch (err) {
       feedbackError();
       onNotify('error', 'Накладная не найдена', err instanceof Error ? err.message : undefined);
@@ -201,26 +247,29 @@ export function WarehouseView({
     try {
       const res = await apiFetch<OrderData>(`/api/orders/${orderId}`);
       setLastScan(null);
-      setActiveData({ ...res, alreadyIssued: res.order.status === 'issued' });
+      setActiveData({ ...res, warnIssued: false });
     } catch (err) {
-      onNotify('error', 'Ошибка загрузки', err instanceof Error ? err.message : undefined);
+      onNotify('error', 'Не удалось открыть накладную', err instanceof Error ? err.message : undefined);
     }
   };
 
   const handleQueueKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowDown' && displayedOrders.length > 0) {
       e.preventDefault();
-      setActiveIndex((i) => Math.min(displayedOrders.length - 1, i + 1));
+      // Первое нажатие только показывает текущую строку, дальше — шаг вниз
+      if (highlightIdx < 0) setNavigated(true);
+      else setActiveIndex((i) => Math.min(displayedOrders.length - 1, i + 1));
     } else if (e.key === 'ArrowUp' && displayedOrders.length > 0) {
       e.preventDefault();
-      setActiveIndex((i) => Math.max(0, i - 1));
+      if (highlightIdx < 0) setNavigated(true);
+      else setActiveIndex((i) => Math.max(0, i - 1));
     } else if (e.key === 'Enter') {
       e.preventDefault();
       const trimmed = qrInput.trim();
-      if (trimmed && (trimmed.includes(':') || /^\d+$/.test(trimmed) || /^(tm|qo)-/i.test(trimmed))) {
+      if (trimmed && (looksLikeOrderCode(trimmed) || /^\d+$/.test(trimmed))) {
         handleCode(trimmed);
-      } else if (displayedOrders[activeIndex]) {
-        openOrderById(displayedOrders[activeIndex].id);
+      } else if (highlightIdx >= 0 && displayedOrders[highlightIdx]) {
+        openOrderById(displayedOrders[highlightIdx].id);
       } else if (trimmed) {
         handleCode(trimmed);
       }
@@ -229,37 +278,39 @@ export function WarehouseView({
 
   // Ручная отметка: уменьшать можно всегда, увеличивать — только товары без штрихкода
   const setPicked = async (item: OrderItem, pickedQty: number) => {
-    if (!activeData || activeData.order.status === 'issued') return;
+    const current = activeRef.current;
+    if (!current || current.order.status === 'issued') return;
     try {
-      const res = await apiFetch<OrderData>(`/api/orders/${activeData.order.id}/pick`, {
+      const res = await apiFetch<OrderData>(`/api/orders/${current.order.id}/pick`, {
         method: 'POST',
         body: JSON.stringify({ item_id: item.id, picked_qty: pickedQty })
       });
-      setActiveData({ ...res, alreadyIssued: false });
+      setActiveData({ ...res, warnIssued: false });
     } catch (err) {
       feedbackError();
-      showScanResult({ ok: false, text: err instanceof Error ? err.message : 'Ошибка отметки' });
+      showScanResult({ ok: false, text: err instanceof Error ? err.message : 'Не удалось отметить' });
     }
   };
 
   const issueOrder = async () => {
-    if (!activeData) return;
+    const current = activeRef.current;
+    if (!current || issuing) return;
     setIssuing(true);
     try {
-      const res = await apiFetch<OrderData>(`/api/orders/${activeData.order.id}/issue`, {
+      const res = await apiFetch<OrderData>(`/api/orders/${current.order.id}/issue`, {
         method: 'POST',
-        body: JSON.stringify({ issued_by: warehouseStaff.trim() || 'Кладовщик' })
+        body: JSON.stringify({ issued_by: staff.trim() || 'Кладовщик' })
       });
-      setActiveData({ ...res, alreadyIssued: true });
+      setActiveData({ ...res, warnIssued: false });
       setLastScan(null);
       feedbackOk();
       await onRefreshAll();
-      onNotify('success', `${res.order.order_number} выдана`, 'Остатки списаны, QR погашен');
+      onNotify('success', `${res.order.order_number} выдана`, 'Остатки списаны');
     } catch (err) {
       feedbackError();
       if (err instanceof ApiError && err.code === 'ALREADY_ISSUED') {
-        onNotify('error', 'Повторная выдача запрещена', err.message);
-        await openOrderById(activeData.order.id);
+        onNotify('error', 'Уже выдана', err.message);
+        await openOrderById(current.order.id);
       } else {
         onNotify('error', 'Выдать нельзя', err instanceof Error ? err.message : undefined);
       }
@@ -268,9 +319,16 @@ export function WarehouseView({
     }
   };
 
-  // ЭКРАН ПРОВЕРКИ НАКЛАДНОЙ
+  const commitStaff = () => {
+    const name = staff.trim();
+    setStaff(name);
+    saveStaff(name);
+    if (name) setEditingStaff(false);
+  };
+
+  // ---------- Проверка накладной ----------
   if (activeData) {
-    const { order, items, client } = activeData;
+    const { order, items, client, warnIssued } = activeData;
     const isIssued = order.status === 'issued';
     const isCancelled = order.status === 'cancelled';
     const isUnpaid = order.payment_status === 'unpaid';
@@ -279,99 +337,102 @@ export function WarehouseView({
     const leftUnits = totalUnits - pickedUnits;
     const allPicked = leftUnits === 0;
     const canIssue = !isIssued && !isCancelled && !isUnpaid && allPicked;
-    const payMeta = paymentStatusMeta(order.payment_status);
+    const pay = paymentMeta(order);
     const pct = totalUnits > 0 ? Math.round((pickedUnits / totalUnits) * 100) : 0;
-    // Несобранные сверху, по полкам — так короче путь по складу
+    // Непроверенные сверху и по полкам — так короче путь по складу
     const sortedItems = [...items].sort((a, b) => {
       const da = a.picked_qty >= a.qty ? 1 : 0;
-      const dbb = b.picked_qty >= b.qty ? 1 : 0;
-      if (da !== dbb) return da - dbb;
+      const db = b.picked_qty >= b.qty ? 1 : 0;
+      if (da !== db) return da - db;
       return (a.shelf || '').localeCompare(b.shelf || '', 'ru', { numeric: true });
     });
 
     return (
       <div className="space-y-3 max-w-3xl mx-auto pb-4">
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveData(null)}
-            className="t-btn-secondary !px-3"
-            aria-label="К очереди"
-          >
+          <button type="button" onClick={() => setActiveData(null)} className="t-btn-secondary !px-3" aria-label="К очереди">
             <ArrowLeft className="h-4 w-4" />
             <span className="hidden sm:inline">Очередь</span>
           </button>
           <div className="min-w-0 flex-1">
-            <div className="text-[20px] font-bold tracking-tight leading-tight">{order.order_number}</div>
-            <div className="text-[13px] text-[#6E6E73] truncate">
+            <div className="text-[20px] font-bold tracking-tight leading-tight tabular-nums">{order.order_number}</div>
+            <div className="text-[13px] text-muted truncate">
               {order.client_name} · {formatTenge(order.total_amount)}
             </div>
           </div>
-          <span className={`t-badge ${payMeta.badgeClass}`}>{payMeta.label}</span>
+          {!isUnpaid && !isCancelled && <span className={`t-badge ${pay.badgeClass}`}>{pay.label}</span>}
           <button
             type="button"
             onClick={() => setInvoiceOpen(true)}
             className="t-btn-secondary !px-3"
-            aria-label="Накладная A4"
+            aria-label="Печать накладной A4"
+            title="Печать A4"
           >
             <Printer className="h-4 w-4" />
           </button>
         </div>
 
-        {isIssued && (
-          <div className="t-panel p-4 flex items-start gap-3 !bg-[#FFF1F0]">
-            <ShieldAlert className="h-7 w-7 shrink-0 text-[#D70015]" />
-            <div>
-              <div className="text-[17px] font-bold text-[#D70015]">Уже выдано — повторно не выдавать</div>
-              <div className="text-[14px] text-[#1D1D1F] mt-0.5">
-                {formatDateTime(order.issued_at)} · {order.issued_by || 'Кладовщик'}
+        {isIssued && warnIssued && (
+          <div className="t-panel p-4 !bg-danger-soft" role="alert">
+            <div className="text-[17px] font-bold text-danger">Уже выдана — повторно не выдавать</div>
+            <div className="text-[14px] text-ink mt-0.5">
+              {formatDateTime(order.issued_at)} · {order.issued_by || 'Кладовщик'}
+            </div>
+          </div>
+        )}
+
+        {isIssued && !warnIssued && (
+          <div className="t-panel p-4 flex items-center gap-3">
+            <CheckCircle2 className="h-6 w-6 shrink-0 text-success" />
+            <div className="min-w-0">
+              <div className="text-[16px] font-semibold text-ink">Выдана</div>
+              <div className="text-[13px] text-muted">
+                {formatDateTime(order.issued_at)} · {order.issued_by || 'Кладовщик'}. Можно сканировать следующую накладную.
               </div>
             </div>
           </div>
         )}
 
         {isCancelled && (
-          <div className="t-panel p-4 flex items-start gap-3 !bg-[#FFF1F0]">
-            <ShieldAlert className="h-7 w-7 shrink-0 text-[#D70015]" />
-            <div className="text-[17px] font-bold text-[#D70015]">Накладная отменена — не выдавать</div>
+          <div className="t-panel p-4 !bg-danger-soft" role="alert">
+            <div className="text-[17px] font-bold text-danger">Накладная отменена — не выдавать</div>
           </div>
         )}
 
         {!isIssued && !isCancelled && isUnpaid && (
-          <div className="t-panel p-4 flex items-start gap-3 !bg-[#FFF6E9]">
-            <AlertTriangle className="h-7 w-7 shrink-0 text-[#B25000]" />
-            <div>
-              <div className="text-[17px] font-bold text-[#B25000]">Не оплачено</div>
-              <div className="text-[14px] text-[#1D1D1F] mt-0.5">
-                Отправьте клиента к продавцу: он примет оплату или оформит в долг. Без этого выдать нельзя.
-              </div>
+          <div className="t-panel p-4 !bg-warning-soft" role="alert">
+            <div className="text-[17px] font-bold text-warning">Не оплачена</div>
+            <div className="text-[14px] text-ink mt-0.5">
+              Отправьте клиента к продавцу. Как только оплату примут, экран обновится сам.
             </div>
           </div>
         )}
 
-        {/* Прогресс проверки */}
         {!isIssued && !isCancelled && (
           <div className="t-panel p-4 sm:p-5 space-y-3">
             <div className="flex items-end justify-between gap-3">
               <div>
-                <div className="text-[13px] text-[#6E6E73]">Проверено</div>
+                <div className="text-[13px] text-muted">Проверено</div>
                 <div className="text-[28px] font-bold tracking-tight tabular-nums leading-none mt-1">
                   {pickedUnits}
-                  <span className="text-[#AEAEB2]"> из {totalUnits} шт</span>
+                  <span className="text-faint"> из {totalUnits} шт</span>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setScannerOpen(true)}
-                className="t-btn-secondary"
-              >
+              <button type="button" onClick={() => setScannerOpen(true)} className="t-btn-secondary">
                 <Camera className="h-4 w-4" />
                 Камера
               </button>
             </div>
-            <div className="h-2.5 w-full rounded-full bg-[#E5E5EA] overflow-hidden">
+            <div
+              className="h-2.5 w-full rounded-full bg-line overflow-hidden"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={totalUnits}
+              aria-valuenow={pickedUnits}
+              aria-label="Проверено товаров"
+            >
               <div
-                className={`h-full rounded-full transition-all duration-300 ${allPicked ? 'bg-[#248A3D]' : 'bg-[#2F6BEA]'}`}
+                className={`h-full rounded-full transition-all duration-300 ${allPicked ? 'bg-success' : 'bg-accent'}`}
                 style={{ width: `${pct}%` }}
               />
             </div>
@@ -379,10 +440,10 @@ export function WarehouseView({
               key={lastScan ? `${lastScan.ok}-${lastScan.text}-${pickedUnits}` : 'idle'}
               className={`rounded-[12px] px-3.5 py-3 text-[15px] font-medium flex items-center gap-2.5 ${
                 !lastScan
-                  ? 'bg-[#F5F5F7] text-[#6E6E73]'
+                  ? 'bg-fill text-muted'
                   : lastScan.ok
-                  ? 'bg-[#E9F7EE] text-[#248A3D] line-added'
-                  : 'bg-[#FFF1F0] text-[#D70015] scan-error'
+                  ? 'bg-success-soft text-success line-added'
+                  : 'bg-danger-soft text-danger scan-error'
               }`}
               role="status"
               aria-live="assertive"
@@ -390,7 +451,7 @@ export function WarehouseView({
               {!lastScan ? (
                 <>
                   <ScanLine className="h-5 w-5 shrink-0" />
-                  {allPicked ? 'Всё проверено — можно выдавать' : 'Пикайте каждый товар: 1 скан = 1 шт'}
+                  {allPicked ? 'Всё проверено — можно выдавать' : 'Сканируйте каждый товар: 1 скан = 1 шт'}
                 </>
               ) : lastScan.ok ? (
                 <>
@@ -407,8 +468,7 @@ export function WarehouseView({
           </div>
         )}
 
-        {/* Позиции */}
-        <ul className="t-panel overflow-hidden divide-y divide-[#E5E5EA]">
+        <ul className="t-panel overflow-hidden divide-y divide-line">
           {sortedItems.map((it) => {
             const done = it.picked_qty >= it.qty;
             const flash = lastScan?.ok && lastScan.itemId === it.id;
@@ -418,20 +478,24 @@ export function WarehouseView({
             return (
               <li
                 key={it.id}
-                className={`flex items-center gap-3 px-4 py-3 ${done ? 'bg-[#F6FBF7]' : ''} ${flash ? 'line-added' : ''}`}
+                className={`flex items-center gap-3 px-4 py-3 ${done && !locked ? 'bg-success-soft' : ''} ${flash ? 'line-added' : ''}`}
               >
-                <span className="shrink-0 w-12 text-center rounded-[8px] bg-[#1D1D1F] px-1 py-1 font-mono text-[12px] font-bold text-white">
+                <span
+                  className="shrink-0 min-w-12 text-center rounded-[8px] bg-ink px-1.5 py-1 text-[12px] font-bold text-white tabular-nums"
+                  title="Полка"
+                >
                   {it.shelf || '—'}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className={`text-[15px] font-semibold leading-snug ${done ? 'text-[#248A3D]' : 'text-[#1D1D1F]'}`}>
+                  <div className={`text-[15px] font-semibold leading-snug ${done && !locked ? 'text-success' : 'text-ink'}`}>
                     {it.product_name}
                   </div>
-                  <div className="text-[12px] text-[#6E6E73] font-mono truncate">
-                    {it.barcode || 'без штрихкода — отметьте вручную'}
+                  <div className="text-[12px] text-muted tabular-nums truncate">
+                    {it.barcode || 'Без штрихкода — отметьте вручную'}
                     {boxes > 0 && (
-                      <span className="font-sans text-[#2F6BEA] font-semibold">
-                        {' '}· {boxes} кор.{rem > 0 ? ` +${rem}` : ''}
+                      <span className="text-ink font-medium">
+                        {' '}
+                        · {boxes} кор.{rem > 0 ? ` + ${rem} шт` : ''}
                       </span>
                     )}
                   </div>
@@ -440,34 +504,30 @@ export function WarehouseView({
                   <button
                     type="button"
                     onClick={() => setPicked(it, it.picked_qty - 1)}
-                    className="h-9 w-9 shrink-0 rounded-full bg-[#F2F2F7] text-[#1D1D1F] flex items-center justify-center cursor-pointer hover:bg-[#E5E5EA]"
+                    className="h-10 w-10 shrink-0 rounded-full bg-fill text-ink flex items-center justify-center cursor-pointer hover:bg-line"
                     aria-label={`Убрать 1 шт: ${it.product_name}`}
-                    title="Ошибочный скан — убрать 1 шт"
+                    title="Лишний скан — убрать 1 шт"
                   >
                     <Minus className="h-4 w-4" />
                   </button>
                 )}
                 <div className="shrink-0 text-right tabular-nums min-w-[64px]">
-                  {done ? (
-                    <span className="inline-flex items-center gap-1 text-[17px] font-bold text-[#248A3D]">
-                      <CheckCircle2 className="h-5 w-5" />
+                  {done || locked ? (
+                    <span className={`inline-flex items-center gap-1 text-[17px] font-bold ${locked ? 'text-ink' : 'text-success'}`}>
+                      {!locked && <CheckCircle2 className="h-5 w-5" />}
                       {it.qty}
                     </span>
                   ) : (
                     <span className="text-[17px] font-bold">
-                      <span className={it.picked_qty > 0 ? 'text-[#2F6BEA]' : 'text-[#AEAEB2]'}>{it.picked_qty}</span>
-                      <span className="text-[#1D1D1F]"> / {it.qty}</span>
+                      <span className={it.picked_qty > 0 ? 'text-accent' : 'text-faint'}>{it.picked_qty}</span>
+                      <span className="text-ink"> / {it.qty}</span>
                     </span>
                   )}
-                  <div className="text-[11px] text-[#6E6E73]">{it.unit}</div>
+                  <div className="text-[11px] text-muted">{it.unit}</div>
                 </div>
                 {!locked && !it.barcode && !done && (
-                  <button
-                    type="button"
-                    onClick={() => setPicked(it, it.qty)}
-                    className="t-btn-secondary t-btn-sm shrink-0"
-                  >
-                    Всё
+                  <button type="button" onClick={() => setPicked(it, it.qty)} className="t-btn-secondary t-btn-sm shrink-0">
+                    Отметить
                   </button>
                 )}
               </li>
@@ -475,25 +535,44 @@ export function WarehouseView({
           })}
         </ul>
 
-        {/* Выдача */}
         {!isIssued && !isCancelled && (
           <div className="sticky bottom-[calc(3.5rem+env(safe-area-inset-bottom,0px))] lg:bottom-3 z-20 -mx-3 sm:mx-0">
-            <div className="bg-white sm:rounded-[18px] border-t border-[#E5E5EA] sm:border-0 px-4 py-3 shadow-[0_-6px_20px_rgba(0,0,0,0.06)] space-y-2.5">
-              <input
-                aria-label="Кто выдаёт"
-                value={warehouseStaff}
-                onChange={(e) => {
-                  setWarehouseStaff(e.target.value);
-                  localStorage.setItem(STAFF_KEY, e.target.value);
-                }}
-                placeholder="Кто выдаёт (имя кладовщика)"
-                className="t-input w-full"
-              />
+            <div className="bg-white sm:rounded-[18px] border-t border-line sm:border-0 px-4 py-3 shadow-[0_-6px_20px_rgba(0,0,0,0.06)] space-y-2.5">
+              {editingStaff ? (
+                <input
+                  aria-label="Кто выдаёт"
+                  value={staff}
+                  onChange={(e) => setStaff(e.target.value)}
+                  onBlur={commitStaff}
+                  onKeyDown={(e) => {
+                    // Enter снимает фокус: следующий скан товара не попадёт в это поле
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      (e.target as HTMLInputElement).blur();
+                    }
+                  }}
+                  placeholder="Ваше имя — кто выдаёт"
+                  className="t-input w-full"
+                />
+              ) : (
+                <div className="flex items-center justify-between gap-2 text-[14px]">
+                  <span className="text-muted truncate">
+                    Выдаёт: <span className="text-ink font-medium">{staff}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setEditingStaff(true)}
+                    className="text-accent font-medium cursor-pointer shrink-0"
+                  >
+                    Сменить
+                  </button>
+                </div>
+              )}
               <button
                 type="button"
                 disabled={!canIssue || issuing}
                 onClick={issueOrder}
-                className="t-btn-success w-full !h-[52px] !text-[17px] !rounded-[14px]"
+                className={`t-btn-primary w-full !h-[52px] !text-[17px] !rounded-[14px] ${canIssue && !issuing ? 'btn-ready' : ''}`}
               >
                 <PackageCheck className="h-5 w-5" />
                 {issuing
@@ -529,31 +608,20 @@ export function WarehouseView({
     );
   }
 
+  // ---------- Очередь ----------
   return (
     <div className="space-y-3">
-      {/* Unified KPI Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="grid grid-cols-3 gap-3" data-tour="wh-kpi">
+        <KpiCard label="К выдаче" value={String(kpis.ready)} hint="Оплачены" />
         <KpiCard
-          label="Готовы к отгрузке"
-          value={`${readyOrders.length}`}
-          hint="Оплачены или оформлены в долг"
-          tone="accent"
-        />
-        <KpiCard
-          label="Не оплачены"
-          value={`${unpaidNewOrders.length}`}
+          label="Ждут оплаты"
+          value={String(kpis.waiting)}
           hint="Выдавать нельзя"
-          tone={unpaidNewOrders.length > 0 ? 'warning' : 'default'}
+          tone={kpis.waiting > 0 ? 'warning' : 'default'}
         />
-        <KpiCard
-          label="Выдано со склада"
-          value={`${issuedOrders.length}`}
-          hint="Остатки списаны, QR погашен"
-          tone="success"
-        />
+        <KpiCard label="Выдано сегодня" value={String(kpis.issuedToday)} />
       </div>
 
-      {/* Unified Toolbar with QR Scan & Queue Switcher */}
       <div className="t-toolbar">
         <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
           <div className="t-tabs">
@@ -562,7 +630,7 @@ export function WarehouseView({
               onClick={() => setQueueTab('pending')}
               className={`t-tab ${queueTab === 'pending' ? 't-tab-active' : ''}`}
             >
-              К выдаче ({pendingOrders.length})
+              Очередь ({pendingOrders.length})
             </button>
             <button
               type="button"
@@ -573,102 +641,95 @@ export function WarehouseView({
             </button>
           </div>
 
-          <div className="relative flex-1 min-w-[220px] max-w-md">
-            <QrCode className="h-4 w-4 text-[#2F6BEA] absolute left-2.5 top-1/2 -translate-y-1/2" />
+          <div className="relative flex-1 min-w-[220px] max-w-md" data-tour="wh-scan">
+            <QrCode className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               ref={qrInputRef}
-              type="text"
+              type="search"
               value={qrInput}
               onChange={(e) => setQrInput(e.target.value)}
               onKeyDown={handleQueueKeyDown}
-              placeholder="Пикните QR накладной или введите № (TM-1002 или 1002)"
-              className="t-input w-full pl-8 pr-3 border-[#2F6BEA] font-medium"
+              aria-label="QR или номер накладной"
+              placeholder="QR или номер накладной"
+              className="t-input w-full !pl-9"
             />
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setScannerOpen(true)}
-            className="t-btn-primary"
-          >
-            <Camera className="h-4 w-4" />
-            Сканировать QR
-          </button>
-        </div>
+        <button type="button" onClick={() => setScannerOpen(true)} className="t-btn-primary" data-tour="wh-camera">
+          <Camera className="h-4 w-4" />
+          Сканировать QR
+        </button>
       </div>
 
-      {/* High-Density Queue Table */}
-      <div className="t-panel overflow-hidden">
+      <div className="t-panel overflow-hidden" data-tour="wh-list">
         <div className="lg:max-h-[calc(100vh-280px)] lg:overflow-auto">
           <table className="t-table t-table-stack">
             <thead>
               <tr>
-                <th className="text-left w-28">№ Накладной</th>
+                <th className="text-left w-28">Накладная</th>
                 <th className="text-left">Клиент</th>
-                <th className="text-left w-36">Время</th>
-                <th className="text-center w-24">Поз / Ед</th>
-                <th className="text-center w-36">Статус</th>
+                <th className="text-left w-36">{queueTab === 'issued' ? 'Выдана' : 'Создана'}</th>
+                <th className="text-right w-24">Товаров</th>
+                <th className="text-left w-32">Статус</th>
                 <th className="text-right w-28">Сумма</th>
-                <th className="text-right w-28">Действие</th>
+                <th className="w-32" />
               </tr>
             </thead>
             <tbody>
               {displayedOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="text-center py-8 text-xs text-[#6E6E73]">
-                    В этой очереди заказов нет
+                  <td colSpan={7} className="text-center !py-10 text-[14px] text-muted">
+                    {qrInput.trim()
+                      ? 'Ничего не найдено'
+                      : queueTab === 'pending'
+                      ? 'Очередь пуста'
+                      : 'Пока ничего не выдано'}
                   </td>
                 </tr>
               ) : (
-                displayedOrders.map((o, idx) => (
-                  <tr
-                    key={o.id}
-                    onClick={() => setActiveIndex(idx)}
-                    onDoubleClick={() => openOrderById(o.id)}
-                    className={`cursor-pointer ${idx === activeIndex ? 't-row-active' : ''}`}
-                  >
-                    <td className="font-mono font-bold text-[#1D1D1F]">{o.order_number}</td>
-                    <td className="font-semibold text-[#1D1D1F]">{o.client_name}</td>
-                    <td className="text-xs text-[#6E6E73] tabular-nums whitespace-nowrap">
-                      {formatWhen(o.created_at)}
-                    </td>
-                    <td className="text-center text-xs text-[#6E6E73] tabular-nums">
-                      {o.items_count || 0} / {o.total_qty || 0}
-                    </td>
-                    <td className="text-center">
-                      {o.status === 'ready' && (
-                        <span className="t-badge badge-info">Готов к выдаче</span>
-                      )}
-                      {o.status === 'new' && (
-                        <span className="t-badge badge-warning">Не оплачен</span>
-                      )}
-                      {o.status === 'issued' && (
-                        <span className="t-badge badge-success">Выдано</span>
-                      )}
-                    </td>
-                    <td className="text-right font-bold tabular-nums text-[#1D1D1F]">
-                      {formatTenge(o.total_amount)}
-                    </td>
-                    <td className="text-right">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openOrderById(o.id);
-                        }}
-                        className={
-                          o.status === 'issued'
-                            ? 't-btn-secondary t-btn-sm'
-                            : 't-btn-primary t-btn-sm'
-                        }
-                      >
-                        {o.status === 'issued' ? 'Просмотр' : 'Проверить'}
-                      </button>
-                    </td>
-                  </tr>
-                ))
+                displayedOrders.map((o, idx) => {
+                  const st = orderStatusMeta(o.status);
+                  return (
+                    <tr
+                      key={o.id}
+                      onClick={() => {
+                        setActiveIndex(idx);
+                        openOrderById(o.id);
+                      }}
+                      className={`cursor-pointer ${idx === highlightIdx ? 't-row-active' : ''}`}
+                    >
+                      <td className="font-semibold text-ink tabular-nums whitespace-nowrap">{o.order_number}</td>
+                      <td className="max-w-[260px]">
+                        <div className="truncate text-ink">{o.client_name}</div>
+                      </td>
+                      <td data-l={queueTab === 'issued' ? 'Выдана' : 'Создана'} className="text-[13px] text-muted tabular-nums whitespace-nowrap">
+                        {formatWhen(queueTab === 'issued' ? o.issued_at : o.created_at)}
+                      </td>
+                      <td data-l="Товаров" className="text-right text-[13px] text-muted tabular-nums whitespace-nowrap">
+                        {o.total_qty || 0} шт
+                      </td>
+                      <td data-l="Статус">
+                        <span className={`t-badge ${st.badgeClass}`}>{st.label}</span>
+                      </td>
+                      <td data-l="Сумма" className="text-right font-semibold tabular-nums text-ink whitespace-nowrap">
+                        {formatTenge(o.total_amount)}
+                      </td>
+                      <td className="text-right">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openOrderById(o.id);
+                          }}
+                          className={o.status === 'ready' ? 't-btn-primary t-btn-sm' : 't-btn-secondary t-btn-sm'}
+                        >
+                          {o.status === 'ready' ? 'Проверить' : 'Открыть'}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -677,8 +738,8 @@ export function WarehouseView({
 
       <BarcodeScannerModal
         open={scannerOpen}
-        title="Сканировать QR-код накладной"
-        hint="Наведите камеру на QR-код с накладной A4 или с экрана телефона клиента"
+        title="Сканируйте QR накладной"
+        hint="С бумажной накладной или с телефона клиента"
         onDetected={handleCode}
         onClose={() => setScannerOpen(false)}
       />

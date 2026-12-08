@@ -152,7 +152,7 @@ export function Select<T extends string | number>({
       className="overflow-auto overscroll-contain outline-none p-1.5"
       style={mobile ? { maxHeight: '60vh' } : { maxHeight: pos ? pos.maxHeight - (withSearch ? 52 : 0) : 320 }}
     >
-      {filtered.length === 0 && <li className="px-3 py-3 text-[14px] text-[#8E8E93]">Ничего не найдено</li>}
+      {filtered.length === 0 && <li className="px-3 py-3 text-[14px] text-faint">Ничего не найдено</li>}
       {filtered.map((o, i) => {
         const isSel = o.value === value;
         return (
@@ -165,11 +165,11 @@ export function Select<T extends string | number>({
             onClick={() => choose(o)}
             className={`flex items-center gap-2 rounded-[10px] px-3 cursor-pointer select-none ${
               mobile ? 'min-h-[50px] text-[17px]' : 'min-h-[38px] text-[15px]'
-            } ${i === active ? 'bg-[#F2F2F7]' : ''} ${isSel ? 'font-semibold text-[#2F6BEA]' : 'text-[#1D1D1F]'}`}
+            } ${i === active ? 'bg-fill' : ''} ${isSel ? 'font-semibold text-accent' : 'text-ink'}`}
           >
             <span className="min-w-0 flex-1 py-1.5">
               <span className="block truncate">{o.label}</span>
-              {o.hint && <span className="block truncate text-[12px] font-normal text-[#8E8E93]">{o.hint}</span>}
+              {o.hint && <span className="block truncate text-[12px] font-normal text-faint">{o.hint}</span>}
             </span>
             {isSel && <Check className="h-4 w-4 shrink-0" strokeWidth={2.5} />}
           </li>
@@ -180,7 +180,7 @@ export function Select<T extends string | number>({
 
   const searchBox = withSearch && (
     <div className="relative px-1.5 pt-1.5">
-      <Search className="h-4 w-4 text-[#8E8E93] absolute left-4.5 top-1/2 -translate-y-1/2 mt-[3px]" />
+      <Search className="h-4 w-4 text-faint absolute left-4.5 top-1/2 -translate-y-1/2 mt-[3px]" />
       <input
         ref={searchRef}
         value={query}
@@ -210,12 +210,12 @@ export function Select<T extends string | number>({
           }
         }}
         className={`t-select inline-flex items-center justify-between gap-2 text-left cursor-pointer ${
-          open ? '!bg-white !border-[#2F6BEA] shadow-[0_0_0_4px_rgba(47,107,234,0.15)]' : ''
+          open ? '!bg-white !border-accent shadow-[0_0_0_4px_rgba(47,107,234,0.15)]' : ''
         } ${className}`}
       >
-        <span className={`truncate ${muted ? 'text-[#6E6E73]' : ''}`}>{selected?.label ?? '—'}</span>
+        <span className={`truncate ${muted ? 'text-muted' : ''}`}>{selected?.label ?? '—'}</span>
         <ChevronDown
-          className={`h-4 w-4 shrink-0 text-[#8E8E93] transition-transform ${open ? 'rotate-180' : ''}`}
+          className={`h-4 w-4 shrink-0 text-faint transition-transform ${open ? 'rotate-180' : ''}`}
         />
       </button>
 
@@ -231,13 +231,13 @@ export function Select<T extends string | number>({
                 className="sheet-in w-full rounded-t-[22px] bg-white safe-bottom pb-2"
                 onClick={(e) => e.stopPropagation()}
               >
-                <div className="mx-auto mt-2 h-1.5 w-10 rounded-full bg-[#D1D1D6]" />
+                <div className="mx-auto mt-2 h-1.5 w-10 rounded-full bg-line-strong" />
                 <div className="flex items-center justify-between px-5 pt-3 pb-1">
                   <span className="text-[17px] font-bold">{title || ariaLabel || 'Выберите'}</span>
                   <button
                     type="button"
                     onClick={() => close()}
-                    className="text-[17px] font-semibold text-[#2F6BEA] cursor-pointer"
+                    className="text-[17px] font-semibold text-accent cursor-pointer"
                   >
                     Готово
                   </button>
@@ -248,7 +248,7 @@ export function Select<T extends string | number>({
             </div>
           ) : (
             <div
-              className="fixed z-[70] rounded-[14px] bg-white border border-[#E5E5EA] shadow-[0_12px_40px_rgba(0,0,0,0.14)] overflow-hidden select-pop"
+              className="fixed z-[70] rounded-[14px] bg-white border border-line shadow-[0_12px_40px_rgba(0,0,0,0.14)] overflow-hidden select-pop"
               style={{ left: pos?.left, top: pos?.top, bottom: pos?.bottom, width: pos?.width }}
             >
               {searchBox}
@@ -277,7 +277,7 @@ export function Segmented<T extends string | number>({
     <div
       role="radiogroup"
       aria-label={ariaLabel}
-      className="grid gap-0.5 rounded-[12px] bg-[#E9E9EE] p-0.5"
+      className="grid gap-0.5 rounded-[12px] bg-fill-2 p-0.5"
       style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
     >
       {options.map((o) => (

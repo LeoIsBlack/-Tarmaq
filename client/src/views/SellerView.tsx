@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Barcode,
   Camera,
+  Check,
   CheckCircle2,
   Minus,
   Plus,
@@ -20,7 +21,7 @@ import type {
   Product,
   Settings
 } from '../types';
-import { ApiError, apiFetch, formatTenge, getEffectivePrice, paymentStatusMeta } from '../lib/api';
+import { ApiError, apiFetch, formatTenge, getEffectivePrice, hasPhysicalKeyboard, paymentMeta } from '../lib/api';
 import { enqueueOfflineOrderIdb, lookupProductFast, searchProductsFast } from '../lib/db';
 import { useBarcodeWedge } from '../hooks/useBarcodeWedge';
 import { useHotkeys } from '../hooks/useHotkeys';
@@ -71,6 +72,8 @@ interface SellerViewProps {
   onClientsChanged: () => Promise<void>;
   onOrdersChanged: () => Promise<void>;
   onOfflineQueued: () => void;
+  /** Вызывается до отправки: по offline_id приложение узнаёт свою накладную в общих уведомлениях */
+  onOrderSubmitting: (offlineId: string) => void;
   onNotify: (type: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
 }
 
@@ -83,6 +86,7 @@ export function SellerView({
   onClientsChanged,
   onOrdersChanged,
   onOfflineQueued,
+  onOrderSubmitting,
   onNotify
 }: SellerViewProps) {
   // 0 = разовый клиент. Клиента выбирают явно: иначе накладная (и долг!) уходит первому в списке.
@@ -99,12 +103,17 @@ export function SellerView({
   const [scanQuery, setScanQuery] = useState('');
   const [category, setCategory] = useState('Все');
   const [activeRowIdx, setActiveRowIdx] = useState(0);
+  // Enter из пустого поля ничего не добавляет: ТСД иногда присылает лишний Enter, а случайный товар в накладной — ошибка.
+  // Строка каталога выбрана, только если её отметили стрелками/касанием или ввели запрос.
+  const [rowPicked, setRowPicked] = useState(false);
+  const rowActive = rowPicked || scanQuery.trim() !== '';
   const [scannerOpen, setScannerOpen] = useState(false);
 
   // Invoice draft
   const [cart, setCart] = useState<Record<number, number>>({});
   const [comment, setComment] = useState('');
-  const [fastPayMode, setFastPayMode] = useState<FastPayMode>('cash');
+  // Способ оплаты выбирают явно: случайные «наличные» по умолчанию опаснее одного лишнего нажатия
+  const [fastPayMode, setFastPayMode] = useState<FastPayMode | null>(null);
   const [partialPaid, setPartialPaid] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -129,9 +138,14 @@ export function SellerView({
   const cartRowRefs = useRef<Record<number, HTMLLIElement | null>>({});
   const payRef = useRef<HTMLElement | null>(null);
 
-  useEffect(() => {
-    scanInputRef.current?.focus();
+  // На телефоне фокус в поле открыл бы экранную клавиатуру; сканер ТСД работает и без фокуса
+  const focusScan = useCallback(() => {
+    if (hasPhysicalKeyboard()) scanInputRef.current?.focus();
   }, []);
+
+  useEffect(() => {
+    focusScan();
+  }, [focusScan]);
 
   useEffect(() => {
     try {
@@ -146,6 +160,13 @@ export function SellerView({
     [clients, selectedClientId]
   );
 
+  // Покупателя сменили на разового — «в долг» больше не к кому записать
+  useEffect(() => {
+    if (!selectedClient && (fastPayMode === 'debt' || fastPayMode === 'partial')) {
+      setFastPayMode(null);
+    }
+  }, [selectedClient, fastPayMode]);
+
   const signalScanError = useCallback(() => {
     setScanError((n) => n + 1);
     scanBeep();
@@ -153,8 +174,8 @@ export function SellerView({
 
   // Поле перерисовывается ради красной вспышки: возвращаем в него курсор
   useEffect(() => {
-    if (scanError) scanInputRef.current?.focus();
-  }, [scanError]);
+    if (scanError) focusScan();
+  }, [scanError, focusScan]);
 
   // «Очистить» стирает всю накладную: первое нажатие только спрашивает
   const [confirmClear, setConfirmClear] = useState(false);
@@ -243,12 +264,12 @@ export function SellerView({
         addProductQty(match.product, match.suggestedQty, match.matchType);
         setScanQuery('');
         setScannerOpen(false);
-        scanInputRef.current?.focus();
+        focusScan();
         return true;
       }
       return false;
     },
-    [addProductQty]
+    [addProductQty, focusScan]
   );
 
   useBarcodeWedge(
@@ -265,19 +286,23 @@ export function SellerView({
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       if (filteredProducts.length > 0) {
-        setActiveRowIdx((i) => Math.min(filteredProducts.length - 1, i + 1));
+        // Первое нажатие только показывает текущую строку, дальше — шаг вниз
+        if (!rowActive) setRowPicked(true);
+        else setActiveRowIdx((i) => Math.min(filteredProducts.length - 1, i + 1));
       }
       return;
     }
     if (e.key === 'ArrowUp') {
       e.preventDefault();
       if (filteredProducts.length > 0) {
-        setActiveRowIdx((i) => Math.max(0, i - 1));
+        if (!rowActive) setRowPicked(true);
+        else setActiveRowIdx((i) => Math.max(0, i - 1));
       }
       return;
     }
     if (e.key === 'Escape') {
       setScanQuery('');
+      setRowPicked(false);
       return;
     }
     if (e.key === 'Enter') {
@@ -286,7 +311,7 @@ export function SellerView({
       if (trimmed && handleBarcodeScan(trimmed)) {
         return;
       }
-      const target = filteredProducts[activeRowIdx];
+      const target = rowActive ? filteredProducts[activeRowIdx] : undefined;
       if (target) {
         const qtyToAdd = e.shiftKey ? Math.max(1, target.pack_size || 1) : 1;
         addProductQty(target, qtyToAdd, e.shiftKey && target.pack_size > 1 ? 'box' : 'unit');
@@ -310,27 +335,41 @@ export function SellerView({
     });
   };
 
-  const startNewInvoice = useCallback(() => {
+  const resetDraft = useCallback(() => {
     setCart({});
     setComment('');
-    setFastPayMode('cash');
+    setFastPayMode(null);
+    setPartialPaid('');
+    setSelectedClientId(0);
+  }, []);
+
+  const startNewInvoice = useCallback(() => {
+    resetDraft();
     setScanQuery('');
     setLastOrderData(null);
-    setSelectedClientId(0);
-    scanInputRef.current?.focus();
-    onNotify('info', 'Новая накладная (F2)', 'Поле сканирования готово к вводу');
-  }, [onNotify]);
+    focusScan();
+  }, [resetDraft, focusScan]);
+
+  const goToPayment = useCallback(() => {
+    payRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    payRef.current?.querySelector<HTMLButtonElement>('[role=radio]:not(:disabled)')?.focus();
+  }, []);
 
   const submitOrder = useCallback(
     async (openPrintAfter = false) => {
       if (cartLines.length === 0 || submitting) return;
+      if (!fastPayMode) {
+        onNotify('warning', 'Выберите способ оплаты');
+        goToPayment();
+        return;
+      }
       if ((fastPayMode === 'debt' || fastPayMode === 'partial') && !selectedClient) {
         onNotify('error', 'В долг можно только на клиента', 'Выберите клиента или добавьте нового');
         return;
       }
       const partialSum = Number(partialPaid) || 0;
       if (fastPayMode === 'partial' && (partialSum <= 0 || partialSum >= totalAmount)) {
-        onNotify('error', 'Проверьте сумму', 'При частичной оплате сумма должна быть больше 0 и меньше итога');
+        onNotify('error', 'Проверьте сумму', 'Оплачено сейчас должно быть больше нуля и меньше итога');
         partialInputRef.current?.focus();
         return;
       }
@@ -339,7 +378,7 @@ export function SellerView({
       const payload: OfflineOrderPayload = {
         offline_id: `OFF-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         client_id: selectedClient?.id || null,
-        client_name: selectedClient?.name || 'Разовый оптовый клиент',
+        client_name: selectedClient?.name || 'Разовый покупатель',
         price_tier: selectedClient?.price_tier || 'wholesale',
         seller_name: sellerName.trim() || 'Менеджер',
         comment: comment.trim(),
@@ -366,6 +405,7 @@ export function SellerView({
 
       type Created = { order: Order; items: OrderItem[]; client: Client | null };
       let created: Created;
+      onOrderSubmitting(payload.offline_id);
       try {
         if (!online) {
           throw new Error('OFFLINE');
@@ -384,11 +424,7 @@ export function SellerView({
         // Нет связи: накладная ещё не создана, сохраняем её на устройстве
         await enqueueOfflineOrderIdb(payload);
         onOfflineQueued();
-        setCart({});
-        setComment('');
-        setFastPayMode('cash');
-        setPartialPaid('');
-        setSelectedClientId(0);
+        resetDraft();
         onNotify(
           'warning',
           'Нет связи: накладная сохранена на устройстве',
@@ -401,21 +437,17 @@ export function SellerView({
       onNotify(
         'success',
         `Накладная ${created.order.order_number} оформлена`,
-        `${created.order.client_name} • ${formatTenge(created.order.total_amount)}`
+        `${created.order.client_name} · ${formatTenge(created.order.total_amount)}`
       );
 
-      setCart({});
-      setComment('');
-      setFastPayMode('cash');
-      setPartialPaid('');
-      setSelectedClientId(0);
+      resetDraft();
       setLastOrderData(created);
       setSubmitting(false);
       await onOrdersChanged().catch(() => {});
       if (openPrintAfter) {
         setPrintOpen(true);
       } else {
-        scanInputRef.current?.focus();
+        focusScan();
       }
     },
     [
@@ -428,8 +460,12 @@ export function SellerView({
       fastPayMode,
       partialPaid,
       totalAmount,
+      resetDraft,
+      goToPayment,
+      focusScan,
       onOrdersChanged,
       onOfflineQueued,
+      onOrderSubmitting,
       onNotify
     ]
   );
@@ -439,19 +475,18 @@ export function SellerView({
       F2: startNewInvoice,
       F4: () => {
         if (cartLines.length === 0) {
-          onNotify('warning', 'Добавьте товары в накладную');
+          onNotify('warning', 'Сначала добавьте товары');
           return;
         }
-        payRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-        payRef.current?.querySelector<HTMLButtonElement>('[role=radio]')?.focus();
+        goToPayment();
       },
       F9: () => {
         if (cartLines.length > 0) {
-          submitOrder(true);
+          submitOrder(online);
         } else if (lastOrderData) {
           setPrintOpen(true);
         } else {
-          onNotify('warning', 'Нет активной или сохранённой накладной для печати');
+          onNotify('warning', 'Печатать нечего: накладная пуста');
         }
       },
       Escape: () => {
@@ -483,7 +518,7 @@ export function SellerView({
       setNcPhone('');
       setNcCity('');
       onNotify('success', 'Клиент добавлен', res.client.name);
-      scanInputRef.current?.focus();
+      focusScan();
     } catch (err) {
       onNotify('error', 'Не удалось создать клиента', err instanceof Error ? err.message : undefined);
     }
@@ -499,17 +534,34 @@ export function SellerView({
     { id: 'debt', label: 'В долг' },
     { id: 'partial', label: 'Частично' }
   ];
+  // Пояснение нужно только там, где есть последствия: долг
   const payHint =
     fastPayMode === 'debt'
-      ? `Вся сумма добавится к долгу покупателя${selectedClient ? ` (сейчас ${formatTenge(selectedClient.debt)})` : ''}.`
+      ? `Вся сумма добавится к долгу покупателя${selectedClient && selectedClient.debt > 0 ? ` (сейчас ${formatTenge(selectedClient.debt)})` : ''}.`
       : fastPayMode === 'partial'
-      ? 'Часть оплачена сейчас, остаток уйдёт в долг покупателя.'
-      : 'Деньги получены. Клиент идёт на склад с накладной — там проверят и выдадут.';
+      ? 'Остаток добавится к долгу покупателя.'
+      : !selectedClient
+      ? '«В долг» и «Частично» — только для покупателя из списка.'
+      : '';
+  const partialSum = Number(partialPaid) || 0;
+  const partialValid = partialSum > 0 && partialSum < totalAmount;
   const mainActionLabel = !online
     ? 'Сохранить на устройстве'
+    : !fastPayMode
+    ? 'Выберите способ оплаты'
     : fastPayMode === 'debt'
     ? 'Оформить в долг и печатать'
     : 'Принять оплату и печатать';
+
+  // Что продавцу сделать сейчас: этот шаг мягко подсвечивается
+  const goodsDone = cartLines.length > 0;
+  const payDone = goodsDone && fastPayMode !== null && (fastPayMode !== 'partial' || partialValid);
+  const stepState = {
+    client: selectedClient ? 'done' : 'todo',
+    goods: goodsDone ? 'done' : 'current',
+    pay: payDone ? 'done' : goodsDone ? 'current' : 'todo'
+  } as const;
+  const readyToSubmit = payDone && !submitting;
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
@@ -518,16 +570,16 @@ export function SellerView({
         {/* Готовая накладная — подтверждение, как после перевода в Kaspi */}
         {lastOrderData && cartLines.length === 0 && (
           <div className="t-panel p-4 sm:p-5 flex flex-wrap items-center gap-4">
-            <span className="h-12 w-12 rounded-full bg-[#E9F7EE] flex items-center justify-center shrink-0">
-              <CheckCircle2 className="h-7 w-7 text-[#248A3D]" />
+            <span className="h-12 w-12 rounded-full bg-success-soft flex items-center justify-center shrink-0">
+              <CheckCircle2 className="h-7 w-7 text-success" />
             </span>
             <div className="min-w-0 flex-1">
               <div className="text-[17px] font-bold tracking-tight">
                 Накладная {lastOrderData.order.order_number} оформлена
               </div>
-              <div className="text-[14px] text-[#6E6E73] truncate">
-                {paymentStatusMeta(lastOrderData.order.payment_status).label} · {lastOrderData.order.client_name} ·{' '}
-                <span className="font-semibold text-[#1D1D1F] tabular-nums">
+              <div className="text-[14px] text-muted truncate">
+                {paymentMeta(lastOrderData.order).label} · {lastOrderData.order.client_name} ·{' '}
+                <span className="font-semibold text-ink tabular-nums">
                   {formatTenge(lastOrderData.order.total_amount)}
                 </span>
               </div>
@@ -545,13 +597,13 @@ export function SellerView({
         )}
 
         {/* Шаг 1. Покупатель */}
-        <section className="t-panel p-4 sm:p-5 space-y-3" aria-labelledby="step-client">
+        <section className="t-panel p-4 sm:p-5 space-y-3" aria-labelledby="step-client" data-tour="seller-client">
           <div className="flex items-center justify-between gap-3">
             <h2 id="step-client" className="section-title flex items-center gap-2.5">
-              <span className="step-num">1</span>
+              <StepNum n={1} state={stepState.client} />
               Покупатель
             </h2>
-            <button type="button" onClick={() => setNewClientModal(true)} className="t-btn-secondary t-btn-sm !text-[#2F6BEA]">
+            <button type="button" onClick={() => setNewClientModal(true)} className="t-btn-secondary t-btn-sm !text-accent">
               <UserPlus className="h-4 w-4" />
               Новый
             </button>
@@ -584,11 +636,11 @@ export function SellerView({
               ) : (
                 <span className="t-badge badge-success">Долгов нет</span>
               )}
-              {selectedClient.phone && <span className="text-[#6E6E73]">{selectedClient.phone}</span>}
+              {selectedClient.phone && <span className="text-muted">{selectedClient.phone}</span>}
             </div>
           )}
           <div className="flex items-center gap-2 pt-1">
-            <label htmlFor="seller-name" className="text-[13px] text-[#6E6E73] shrink-0">
+            <label htmlFor="seller-name" className="text-[13px] text-muted shrink-0">
               Продавец
             </label>
             <input
@@ -597,21 +649,25 @@ export function SellerView({
               value={sellerName}
               onChange={(e) => setSellerName(e.target.value)}
               placeholder="Введите ваше имя один раз"
-              className={`t-input flex-1 min-w-0 !h-9 !text-[14px] ${sellerName.trim() ? '' : '!bg-[#FFF4E5]'}`}
+              className={`t-input flex-1 min-w-0 !h-9 !text-[14px] ${sellerName.trim() ? '' : '!bg-warning-soft'}`}
             />
           </div>
         </section>
 
         {/* Шаг 2. Товары */}
-        <section className="t-panel overflow-hidden" aria-labelledby="step-goods">
+        <section
+          className={`t-panel overflow-hidden ${stepState.goods === 'current' ? 'step-current' : ''}`}
+          aria-labelledby="step-goods"
+          data-tour="seller-goods"
+        >
           <div className="p-4 sm:p-5 space-y-3">
             <h2 id="step-goods" className="section-title flex items-center gap-2.5">
-              <span className="step-num">2</span>
+              <StepNum n={2} state={stepState.goods} />
               Товары
             </h2>
             <div className="flex gap-2">
               <div className="relative flex-1 min-w-0">
-                <Barcode className="h-5 w-5 text-[#6E6E73] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Barcode className="h-5 w-5 text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   key={scanError}
                   id="seller-scan"
@@ -624,11 +680,11 @@ export function SellerView({
                   onChange={(e) => {
                     setScanQuery(e.target.value);
                     setActiveRowIdx(0);
+                    setRowPicked(false);
                   }}
                   onKeyDown={handleScanInputKeyDown}
-                  autoFocus
-                  placeholder="Сканируйте или введите название"
-                  className={`t-input w-full !h-12 !pl-11 !text-[16px] ${scanError ? 'scan-error' : ''}`}
+                  placeholder="Штрихкод или название"
+                  className={`t-input w-full !h-12 !pl-10 !text-[16px] ${scanError ? 'scan-error' : ''}`}
                 />
               </div>
               <button
@@ -641,7 +697,7 @@ export function SellerView({
                 <span className="hidden sm:inline">Камера</span>
               </button>
             </div>
-            <div className="t-tabs">
+            <div className="t-chips">
               {categories.map((cat) => (
                 <button
                   key={cat}
@@ -649,22 +705,23 @@ export function SellerView({
                   onClick={() => {
                     setCategory(cat);
                     setActiveRowIdx(0);
+                    setRowPicked(false);
                   }}
-                  className={`t-tab ${category === cat ? 't-tab-active' : ''}`}
+                  className={`t-chip ${category === cat ? 't-chip-active' : ''}`}
                 >
                   {cat}
                 </button>
               ))}
             </div>
             {!showCatalogOnMobile && (
-              <p className="lg:hidden text-[13px] text-[#6E6E73]">
-                Наведите сканер на штрихкод — товар сам добавится в накладную. Или выберите категорию.
+              <p className="lg:hidden text-[13px] text-muted">
+                Отсканируйте штрихкод или найдите товар по названию.
               </p>
             )}
           </div>
 
           <div
-            className={`border-t border-[#E5E5EA] max-h-[55vh] lg:max-h-[calc(100vh-430px)] lg:min-h-[280px] overflow-auto ${
+            className={`border-t border-line max-h-[55vh] lg:max-h-[calc(100vh-430px)] lg:min-h-[280px] overflow-auto ${
               showCatalogOnMobile ? '' : 'hidden lg:block'
             }`}
           >
@@ -681,7 +738,7 @@ export function SellerView({
               <tbody>
                 {filteredProducts.length === 0 ? (
                   <tr>
-                    <td colSpan={3} className="text-center py-10 text-[14px] text-[#6E6E73]">
+                    <td colSpan={3} className="text-center py-10 text-[14px] text-muted">
                       Ничего не найдено. Проверьте название или штрихкод.
                     </td>
                   </tr>
@@ -689,32 +746,35 @@ export function SellerView({
                   filteredProducts.map((p, idx) => {
                     const { price, source } = getEffectivePrice(p, selectedClient, clientPrices);
                     const inCart = cart[p.id] || 0;
-                    const isActive = idx === activeRowIdx;
-                    const lowStock = p.stock <= 10;
+                    const isActive = rowActive && idx === activeRowIdx;
+                    const stockClass = p.stock <= 0 ? 'text-danger font-medium' : p.stock <= 10 ? 'text-warning font-medium' : '';
                     return (
                       <tr
                         key={p.id}
                         ref={(el) => {
                           rowRefs.current[p.id] = el;
                         }}
-                        onClick={() => setActiveRowIdx(idx)}
+                        onClick={() => {
+                          setActiveRowIdx(idx);
+                          setRowPicked(true);
+                        }}
                         onDoubleClick={() => addProductQty(p, 1, 'unit')}
                         className={`cursor-pointer ${isActive ? 't-row-active' : ''}`}
                       >
                         <td className="w-full max-w-0">
-                          <div className="font-medium text-[#1D1D1F] truncate">{p.name}</div>
-                          <div className="text-[13px] text-[#6E6E73] flex items-center gap-1.5 whitespace-nowrap">
+                          <div className="font-medium text-ink truncate">{p.name}</div>
+                          <div className="text-[13px] text-muted flex items-center gap-1.5 whitespace-nowrap">
                             {p.shelf && <span>Полка {p.shelf}</span>}
                             {p.shelf && <span aria-hidden="true">·</span>}
-                            <span className={lowStock ? 'text-[#D70015] font-medium' : ''}>
-                              {lowStock ? `Осталось ${p.stock}` : `В наличии ${p.stock}`}
+                            <span className={stockClass}>
+                              {p.stock <= 0 ? 'Нет на складе' : p.stock <= 10 ? `Осталось ${p.stock}` : `В наличии ${p.stock}`}
                             </span>
                             {inCart > 0 && <span className="t-badge badge-info !py-0.5">В накладной {inCart}</span>}
                           </div>
                         </td>
                         <td className="text-right tabular-nums whitespace-nowrap">
-                          <div className="font-semibold text-[#1D1D1F]">{formatTenge(price)}</div>
-                          {source === 'custom' && <div className="text-[12px] font-medium text-[#B25000]">Спеццена</div>}
+                          <div className="font-semibold text-ink">{formatTenge(price)}</div>
+                          {source === 'custom' && <div className="text-[12px] font-medium text-accent">Спеццена</div>}
                         </td>
                         <td className="text-right">
                           <div className="inline-flex items-center gap-1.5">
@@ -738,7 +798,7 @@ export function SellerView({
                                 e.stopPropagation();
                                 addProductQty(p, 1, 'unit');
                               }}
-                              className="h-9 w-9 rounded-full bg-[#2F6BEA] text-white inline-flex items-center justify-center hover:bg-[#1F57CC] cursor-pointer"
+                              className="h-9 w-9 rounded-full bg-accent text-white inline-flex items-center justify-center hover:bg-accent-hover cursor-pointer"
                             >
                               <Plus className="h-5 w-5" strokeWidth={2.5} />
                             </button>
@@ -751,7 +811,7 @@ export function SellerView({
               </tbody>
             </table>
           </div>
-          <div className="hidden lg:block px-5 py-2.5 border-t border-[#E5E5EA] text-[12px] text-[#6E6E73]">
+          <div className="hidden lg:block px-5 py-2.5 border-t border-line text-[12px] text-muted">
             <span className="kbd-chip-light">Enter</span> добавить 1 шт · <span className="kbd-chip-light">Shift+Enter</span>{' '}
             коробку · двойной щелчок — тоже 1 шт
           </div>
@@ -760,11 +820,11 @@ export function SellerView({
 
       {/* ПРАВАЯ КОЛОНКА: накладная и шаг 3 */}
       <div className="lg:col-span-5 lg:sticky lg:top-[72px] space-y-4 min-w-0">
-        <section className="t-panel" aria-labelledby="cart-title">
+        <section className="t-panel" aria-labelledby="cart-title" data-tour="seller-cart">
           <div className="px-4 sm:px-5 pt-4 sm:pt-5 pb-3 flex items-center justify-between gap-3">
             <div>
               <h2 id="cart-title" className="section-title">Накладная</h2>
-              <div className="text-[13px] text-[#6E6E73] tabular-nums">
+              <div className="text-[13px] text-muted tabular-nums">
                 {cartLines.length === 0 ? 'Пока пусто' : `${cartLines.length} поз. · ${totalUnits} шт`}
               </div>
             </div>
@@ -775,12 +835,12 @@ export function SellerView({
                   if (confirmClear) {
                     setCart({});
                     setConfirmClear(false);
-                    scanInputRef.current?.focus();
+                    focusScan();
                   } else {
                     setConfirmClear(true);
                   }
                 }}
-                className={confirmClear ? 't-btn-danger t-btn-sm !bg-[#D70015] !text-white' : 't-btn-secondary t-btn-sm !text-[#D70015]'}
+                className={confirmClear ? 't-btn-danger t-btn-sm !bg-danger !text-white' : 't-btn-secondary t-btn-sm !text-danger'}
               >
                 {confirmClear ? 'Да, очистить всё' : 'Очистить'}
               </button>
@@ -788,23 +848,11 @@ export function SellerView({
           </div>
 
           {cartLines.length === 0 ? (
-            /* Пустая накладная объясняет весь путь */
-            <ol className="mx-4 sm:mx-5 mb-5 rounded-[14px] bg-[#F5F5F7] p-4 space-y-3 text-[14px]">
-              <li className="flex gap-3">
-                <span className="step-num !bg-[#D1D1D6] !text-[#1D1D1F]">1</span>
-                Выберите покупателя или оставьте «разовый»
-              </li>
-              <li className="flex gap-3">
-                <span className="step-num !bg-[#D1D1D6] !text-[#1D1D1F]">2</span>
-                Отсканируйте товары — каждый скан добавляет 1 шт
-              </li>
-              <li className="flex gap-3">
-                <span className="step-num !bg-[#D1D1D6] !text-[#1D1D1F]">3</span>
-                Примите оплату и распечатайте — клиент идёт с накладной на склад
-              </li>
-            </ol>
+            <p className="mx-4 sm:mx-5 mb-5 rounded-[14px] bg-fill px-4 py-6 text-center text-[14px] text-muted">
+              Отсканированные товары появятся здесь
+            </p>
           ) : (
-            <ul className="border-t border-[#E5E5EA] lg:max-h-[calc(100vh-560px)] lg:min-h-[140px] lg:overflow-auto">
+            <ul className="border-t border-line lg:max-h-[calc(100vh-560px)] lg:min-h-[140px] lg:overflow-auto">
               {cartLines.map((line) => {
                 const flash = lastAdded?.id === line.product.id ? lastAdded.n : 0;
                 return (
@@ -813,41 +861,42 @@ export function SellerView({
                     ref={(el) => {
                       cartRowRefs.current[line.product.id] = el;
                     }}
-                    className={`px-4 sm:px-5 py-3 border-b border-[#E5E5EA] last:border-b-0 flex items-center gap-3 ${
+                    className={`px-4 sm:px-5 py-3 border-b border-line last:border-b-0 flex items-center gap-3 ${
                       flash ? 'line-added' : ''
                     }`}
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="font-medium text-[15px] text-[#1D1D1F] truncate">{line.product.name}</div>
-                      <div className="text-[13px] text-[#6E6E73] tabular-nums whitespace-nowrap">
+                      <div className="font-medium text-[15px] text-ink truncate">{line.product.name}</div>
+                      <div className="text-[13px] text-muted tabular-nums whitespace-nowrap">
                         {formatTenge(line.unitPrice)} × {line.qty} ={' '}
-                        <span className="font-semibold text-[#1D1D1F]">{formatTenge(line.qty * line.unitPrice)}</span>
+                        <span className="font-semibold text-ink">{formatTenge(line.qty * line.unitPrice)}</span>
                       </div>
+                      {line.qty > line.product.stock && (
+                        <div className="text-[12px] font-medium text-warning">
+                          {line.product.stock > 0 ? `На складе только ${line.product.stock} ${line.product.unit}` : 'На складе нет — уточните у кладовщика'}
+                        </div>
+                      )}
                     </div>
                     {/* Степпер в стиле iOS */}
-                    <div className="flex items-center rounded-full bg-[#F2F2F7] p-0.5 shrink-0">
+                    <div className="flex items-center rounded-full bg-fill p-0.5 shrink-0">
                       <button
                         type="button"
                         aria-label="Меньше на 1"
                         onClick={() => updateCartQty(line.product.id, line.qty - 1)}
-                        className="h-9 w-9 rounded-full flex items-center justify-center text-[#1D1D1F] hover:bg-white cursor-pointer"
+                        className="h-9 w-9 rounded-full flex items-center justify-center text-ink hover:bg-white cursor-pointer"
                       >
                         <Minus className="h-4 w-4" strokeWidth={2.5} />
                       </button>
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        aria-label={`Количество: ${line.product.name}`}
-                        min={1}
+                      <QtyInput
                         value={line.qty}
-                        onChange={(e) => updateCartQty(line.product.id, Number(e.target.value) || 0)}
-                        className="w-12 h-9 bg-transparent text-center text-[16px] font-semibold tabular-nums focus:outline-none focus:bg-white rounded-full"
+                        label={`Количество: ${line.product.name}`}
+                        onCommit={(qty) => updateCartQty(line.product.id, qty)}
                       />
                       <button
                         type="button"
                         aria-label="Больше на 1"
                         onClick={() => updateCartQty(line.product.id, line.qty + 1)}
-                        className="h-9 w-9 rounded-full flex items-center justify-center text-[#1D1D1F] hover:bg-white cursor-pointer"
+                        className="h-9 w-9 rounded-full flex items-center justify-center text-ink hover:bg-white cursor-pointer"
                       >
                         <Plus className="h-4 w-4" strokeWidth={2.5} />
                       </button>
@@ -856,7 +905,7 @@ export function SellerView({
                       type="button"
                       aria-label={`Удалить: ${line.product.name}`}
                       onClick={() => updateCartQty(line.product.id, 0)}
-                      className="h-9 w-9 rounded-full inline-flex items-center justify-center text-[#AEAEB2] hover:text-[#D70015] hover:bg-[#FDECEE] cursor-pointer shrink-0"
+                      className="h-9 w-9 rounded-full inline-flex items-center justify-center text-faint hover:text-danger hover:bg-danger-soft cursor-pointer shrink-0"
                     >
                       <Trash2 className="h-[18px] w-[18px]" />
                     </button>
@@ -868,12 +917,20 @@ export function SellerView({
         </section>
 
         {/* Шаг 3. Оплата */}
-        <section ref={payRef} className="t-panel p-4 sm:p-5 space-y-3" aria-labelledby="step-pay">
+        <section
+          ref={payRef}
+          className={`t-panel p-4 sm:p-5 space-y-3 ${stepState.pay === 'current' ? 'step-current' : ''}`}
+          aria-labelledby="step-pay"
+          data-tour="seller-pay"
+        >
           <h2 id="step-pay" className="section-title flex items-center gap-2.5">
-            <span className="step-num">3</span>
+            <StepNum n={3} state={stepState.pay} />
             Оплата
+            {stepState.pay === 'current' && (
+              <span className="step-hint">{fastPayMode === 'partial' ? 'Введите сумму' : 'Выберите способ'}</span>
+            )}
           </h2>
-          <div className="grid grid-cols-3 sm:grid-cols-5 gap-0.5 rounded-[12px] bg-[#E9E9EE] p-0.5" role="radiogroup" aria-label="Способ оплаты">
+          <div className="grid grid-cols-6 gap-0.5 rounded-[12px] bg-fill-2 p-0.5" role="radiogroup" aria-label="Способ оплаты">
             {payModes.map((m) => {
               const needsClient = (m.id === 'debt' || m.id === 'partial') && !selectedClient;
               return (
@@ -888,8 +945,9 @@ export function SellerView({
                     setFastPayMode(m.id);
                     if (m.id === 'partial') setTimeout(() => partialInputRef.current?.focus(), 0);
                   }}
-                  className={`t-tab justify-center !h-10 disabled:opacity-35 disabled:cursor-not-allowed ${
-                    fastPayMode === m.id ? 't-tab-active' : ''
+                  className={`t-tab justify-center !h-10 !px-2 disabled:opacity-35 disabled:cursor-not-allowed ${
+                    m.id === 'debt' || m.id === 'partial' ? 'col-span-3' : 'col-span-2'
+                  } ${fastPayMode === m.id ? 't-tab-active' : ''
                   }`}
                 >
                   {m.label}
@@ -897,13 +955,10 @@ export function SellerView({
               );
             })}
           </div>
-          <p className="text-[13px] text-[#6E6E73] leading-snug">
-            {payHint}
-            {!selectedClient && ' «В долг» — только для выбранного покупателя.'}
-          </p>
+          {payHint && <p className="text-[13px] text-muted leading-snug">{payHint}</p>}
           {fastPayMode === 'partial' && (
             <div className="flex flex-wrap items-center gap-3">
-              <label htmlFor="seller-partial" className="text-[14px] text-[#1D1D1F]">
+              <label htmlFor="seller-partial" className="text-[14px] text-ink">
                 Оплачено сейчас
               </label>
               <input
@@ -915,10 +970,10 @@ export function SellerView({
                 max={totalAmount}
                 value={partialPaid}
                 onChange={(e) => setPartialPaid(e.target.value)}
-                className="t-input w-36 font-semibold tabular-nums"
+                className={`t-input w-36 font-semibold tabular-nums ${partialValid ? '' : 'field-attention'}`}
               />
               <span className="t-badge badge-danger tabular-nums">
-                В долг {formatTenge(Math.max(0, totalAmount - (Number(partialPaid) || 0)))}
+                В долг {formatTenge(Math.max(0, totalAmount - partialSum))}
               </span>
             </div>
           )}
@@ -935,36 +990,35 @@ export function SellerView({
 
         {/* Итог: на телефоне прилипает над таб-баром */}
         <div className="sticky bottom-[calc(3.5rem+env(safe-area-inset-bottom,0px))] lg:static z-20 -mx-3 sm:mx-0 lg:mx-0">
-          <div className="bg-white sm:rounded-[18px] border-t border-[#E5E5EA] sm:border-0 px-4 sm:px-5 py-3 sm:py-4 shadow-[0_-6px_20px_rgba(0,0,0,0.06)] lg:shadow-[0_1px_2px_rgba(0,0,0,0.04)] space-y-2.5">
+          <div className="bg-white sm:rounded-[18px] border-t border-line sm:border-0 px-4 sm:px-5 py-3 sm:py-4 shadow-[0_-6px_20px_rgba(0,0,0,0.06)] lg:shadow-[0_1px_2px_rgba(0,0,0,0.04)] space-y-2.5">
             <div className="flex items-baseline justify-between gap-3">
-              <span className="text-[15px] text-[#6E6E73]">Итого к оплате</span>
+              <span className="text-[15px] text-muted">Итого к оплате</span>
               <span className="text-[28px] font-bold tracking-tight tabular-nums whitespace-nowrap">
                 {formatTenge(totalAmount)}
               </span>
             </div>
             <button
               type="button"
-              disabled={cartLines.length === 0 || submitting}
+              disabled={cartLines.length === 0 || submitting || !fastPayMode}
               onClick={() => submitOrder(online)}
-              className="t-btn-primary w-full !h-[52px] !text-[17px] !rounded-[14px]"
+              data-tour="submit"
+              className={`t-btn-primary w-full !h-[52px] !text-[17px] !rounded-[14px] ${readyToSubmit ? 'btn-ready' : ''}`}
             >
-              {!online ? <WifiOff className="h-5 w-5" /> : !submitting && <Printer className="h-5 w-5" />}
+              {!online ? <WifiOff className="h-5 w-5" /> : !submitting && fastPayMode && <Printer className="h-5 w-5" />}
               {submitting ? 'Отправляем…' : mainActionLabel}
             </button>
             <button
               type="button"
-              disabled={cartLines.length === 0 || submitting}
+              disabled={cartLines.length === 0 || submitting || !fastPayMode}
               onClick={() => submitOrder(false)}
-              className={`${online ? 'hidden sm:flex' : 'hidden'} w-full items-center justify-center gap-2 h-9 text-[15px] font-medium text-[#2F6BEA] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed`}
+              className={`${online ? 'hidden sm:flex' : 'hidden'} w-full items-center justify-center h-9 text-[15px] font-medium text-accent disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed`}
             >
               Оформить без печати
-              <span className="kbd-chip-light">F9 — с печатью</span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* Unified Tarmaq Modal for New Client */}
       <TarmaqModal
         open={newClientModal}
         title="Новый оптовый клиент"
@@ -1038,13 +1092,14 @@ export function SellerView({
         title="Сканер товара"
         onDetected={(code) => {
           if (!handleBarcodeScan(code)) {
+            setScannerOpen(false);
             signalScanError();
             onNotify('error', 'Штрихкод не найден', `Кода «${code}» нет в каталоге`);
           }
         }}
         onClose={() => {
           setScannerOpen(false);
-          scanInputRef.current?.focus();
+          focusScan();
         }}
       />
 
@@ -1057,11 +1112,58 @@ export function SellerView({
           settings={settings}
           onClose={() => {
             setPrintOpen(false);
-            scanInputRef.current?.focus();
+            focusScan();
           }}
           onNotify={(title, detail) => onNotify('info', title, detail)}
         />
       )}
     </div>
+  );
+}
+
+function StepNum({ n, state }: { n: number; state: 'done' | 'current' | 'todo' }) {
+  if (state === 'done') {
+    return (
+      <span className="step-num step-num-done" aria-label={`Шаг ${n} выполнен`}>
+        <Check className="h-3.5 w-3.5" strokeWidth={3} />
+      </span>
+    );
+  }
+  return <span className={`step-num ${state === 'current' ? 'step-num-current' : ''}`}>{n}</span>;
+}
+
+/**
+ * Количество в накладной. Пока продавец печатает, значение живёт в черновике:
+ * пустое поле не удаляет товар, а возвращает прежнее число. Удаляет только корзина.
+ */
+function QtyInput({ value, label, onCommit }: { value: number; label: string; onCommit: (qty: number) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    if (draft === null) return;
+    const qty = Math.floor(Number(draft));
+    if (Number.isFinite(qty) && qty > 0 && qty !== value) onCommit(Math.min(qty, 99999));
+    setDraft(null);
+  };
+  return (
+    <input
+      type="number"
+      inputMode="numeric"
+      aria-label={label}
+      min={1}
+      value={draft ?? value}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commit();
+          (e.target as HTMLInputElement).blur();
+        } else if (e.key === 'Escape') {
+          setDraft(null);
+          (e.target as HTMLInputElement).blur();
+        }
+      }}
+      className="w-14 h-9 bg-transparent text-center text-[16px] font-semibold tabular-nums focus:outline-none focus:bg-white rounded-full"
+    />
   );
 }
