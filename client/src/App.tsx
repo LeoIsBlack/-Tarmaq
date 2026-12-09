@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { StatusDot } from '@astryxdesign/core/StatusDot';
+import { Tooltip } from '@astryxdesign/core/Tooltip';
 import {
   AlertCircle,
   AlertTriangle,
@@ -11,7 +13,9 @@ import {
   Package,
   PackageCheck,
   RefreshCw,
+  Search,
   Tag,
+  Truck,
   WifiOff,
   X
 } from 'lucide-react';
@@ -22,11 +26,13 @@ import type {
   NetworkUrl,
   Order,
   Product,
+  Receipt,
   Role,
   Settings,
+  Supplier,
   ToastMessage
 } from './types';
-import { apiFetch, formatTenge, setLanOrigin, subscribeEvents } from './lib/api';
+import { apiFetch, formatTenge, hasPhysicalKeyboard, setLanOrigin, subscribeEvents } from './lib/api';
 import {
   flushOfflineQueueIdb,
   getOfflineQueueCountIdb,
@@ -40,11 +46,13 @@ import { SellerView } from './views/SellerView';
 import { ProductsView } from './views/ProductsView';
 import { OfficeView } from './views/OfficeView';
 import { WarehouseView } from './views/WarehouseView';
+import { ReceivingView } from './views/ReceivingView';
 import { OwnerView } from './views/OwnerView';
 import { LabelPrintPanel } from './components/LabelPrintPanel';
-import { TOURS, Tour } from './components/Tour';
+import { FULL_PROCESS_TOUR, TOURS, Tour } from './components/Tour';
+import { CommandPalette } from './components/ui21st/CommandPalette';
 
-const TOUR_SEEN_KEY = (role: string) => `tarmaq.tourSeen.${role}`;
+const WELCOME_OFFER_KEY = 'tarmaq.welcomeOfferSeen';
 
 const DEFAULT_SETTINGS: Settings = {
   company_name: 'ТОО «Tarmaq ОптБаза»',
@@ -73,39 +81,43 @@ function MainApp() {
   const [online, setOnline] = useState<boolean>(navigator.onLine);
   const [sseConnected, setSseConnected] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
-  const [tourOpen, setTourOpen] = useState(false);
+  const [tourMode, setTourMode] = useState<'none' | 'full' | 'section'>('none');
+  const [tourMenuOpen, setTourMenuOpen] = useState(false);
+  const [welcomeOfferOpen, setWelcomeOfferOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(WELCOME_OFFER_KEY) !== '1';
+    } catch {
+      return false;
+    }
+  });
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [quickAddSignal, setQuickAddSignal] = useState<{ product: Product; nonce: number } | null>(null);
+  const [labelPreselect, setLabelPreselect] = useState<{ items: { productId: number; qty: number }[]; nonce: number } | null>(
+    null
+  );
   // Накладные, оформленные на этом устройстве (по offline_id): о них продавец уже знает, второе уведомление не нужно
   const ownOrderIds = useRef(new Set<string>());
 
-  const closeTour = useCallback(() => {
-    setTourOpen(false);
+  const dismissWelcomeOffer = useCallback(() => {
+    setWelcomeOfferOpen(false);
     try {
-      localStorage.setItem(TOUR_SEEN_KEY(role), '1');
+      localStorage.setItem(WELCOME_OFFER_KEY, '1');
     } catch {
-      /* приватный режим — не страшно */
+      /* ignore */
     }
-  }, [role]);
+  }, []);
 
-  // Первый заход в раздел — обучение показывается само, дальше только по кнопке
-  useEffect(() => {
-    setTourOpen(false);
-    if (loading || !TOURS[role]) return;
-    let seen = false;
-    try {
-      seen = localStorage.getItem(TOUR_SEEN_KEY(role)) === '1';
-    } catch {
-      seen = true;
-    }
-    if (seen) return;
-    const t = setTimeout(() => setTourOpen(true), 700);
-    return () => clearTimeout(t);
-  }, [role, loading]);
+  const closeTour = useCallback(() => {
+    setTourMode('none');
+  }, []);
 
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [products, setProducts] = useState<Product[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
   const [clientPrices, setClientPrices] = useState<ClientPrice[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [receipts, setReceipts] = useState<Receipt[]>([]);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [networkUrls, setNetworkUrls] = useState<NetworkUrl[]>([]);
   const [offlineCount, setOfflineCount] = useState<number>(0);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -123,9 +135,11 @@ function MainApp() {
 
   const loadBootstrap = useCallback(async () => {
     try {
-      const [boot, ordRes] = await Promise.all([
+      const [boot, ordRes, recRes, supRes] = await Promise.all([
         apiFetch<BootstrapPayload>('/api/bootstrap'),
-        apiFetch<{ orders: Order[] }>('/api/orders')
+        apiFetch<{ orders: Order[] }>('/api/orders'),
+        apiFetch<{ receipts: Receipt[] }>('/api/receipts').catch(() => ({ receipts: [] })),
+        apiFetch<{ suppliers: Supplier[] }>('/api/suppliers').catch(() => ({ suppliers: [] }))
       ]);
       setSettings(boot.settings);
       setProducts(boot.products);
@@ -134,6 +148,8 @@ function MainApp() {
       setNetworkUrls(boot.networkUrls);
       setLanOrigin(boot.networkUrls[0]?.url);
       setOrders(ordRes.orders);
+      setReceipts(recRes.receipts);
+      setSuppliers(supRes.suppliers);
       await saveCatalogToIdb({
         settings: boot.settings,
         products: boot.products,
@@ -251,7 +267,9 @@ function MainApp() {
           eventType === 'order_updated' ||
           eventType === 'products_updated' ||
           eventType === 'client_updated' ||
-          eventType === 'settings_updated'
+          eventType === 'settings_updated' ||
+          eventType === 'receipts_updated' ||
+          eventType === 'suppliers_updated'
         ) {
           scheduleReload();
         }
@@ -275,8 +293,9 @@ function MainApp() {
           '2': 'products',
           '3': 'office',
           '4': 'warehouse',
-          '5': 'labels',
-          '6': 'owner'
+          '5': 'receiving',
+          '6': 'labels',
+          '7': 'owner'
         };
         if (map[e.key]) {
           e.preventDefault();
@@ -295,6 +314,10 @@ function MainApp() {
   const readyOrdersCount = useMemo(
     () => orders.filter((o) => o.status === 'ready').length,
     [orders]
+  );
+  const activeReceiptsCount = useMemo(
+    () => receipts.filter((r) => r.status === 'open' || r.status === 'review').length,
+    [receipts]
   );
 
   const navItems: {
@@ -336,30 +359,58 @@ function MainApp() {
       hotkey: 'Alt+4'
     },
     {
+      key: 'receiving',
+      label: 'Приёмка',
+      shortLabel: 'Приёмка',
+      icon: Truck,
+      badge: activeReceiptsCount || undefined,
+      hotkey: 'Alt+5'
+    },
+    {
       key: 'labels',
       label: 'Печать этикеток',
       shortLabel: 'Этикетки',
       icon: Tag,
-      hotkey: 'Alt+5'
+      hotkey: 'Alt+6'
     },
     {
       key: 'owner',
       label: 'Отчёты и настройки',
       shortLabel: 'Отчёты',
       icon: BarChart3,
-      hotkey: 'Alt+6'
+      hotkey: 'Alt+7'
     }
   ];
 
   const activeNav = navItems.find((n) => n.key === role) || navItems[0];
 
   const statusText = !online ? 'Нет сети' : sseConnected ? 'На связи' : 'Подключение…';
-  const statusDot = !online ? 'bg-danger' : sseConnected ? 'bg-success' : 'bg-warning';
+  const statusVariant: 'error' | 'success' | 'warning' = !online
+    ? 'error'
+    : sseConnected
+    ? 'success'
+    : 'warning';
+
+  const handleQuickAddFromPalette = useCallback((product: Product) => {
+    setRole('invoice');
+    setQuickAddSignal({ product, nonce: Date.now() });
+  }, []);
 
   return (
     <div id="app-shell" className="min-h-screen flex flex-col lg:flex-row bg-fill">
       <ConfirmHost />
-      {tourOpen && TOURS[role] && <Tour key={role} steps={TOURS[role]} onClose={closeTour} />}
+      {tourMode === 'full' && (
+        <Tour
+          key="full-process"
+          steps={FULL_PROCESS_TOUR}
+          currentRole={role}
+          onNavigate={setRole}
+          onClose={closeTour}
+        />
+      )}
+      {tourMode === 'section' && TOURS[role] && (
+        <Tour key={`sec-${role}`} steps={TOURS[role]} currentRole={role} onClose={closeTour} />
+      )}
       {/* Ночное боковое меню: каркас приложения в цвете бренда, рабочая область — светлая */}
       <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-navy text-white justify-between">
         <div className="p-4 space-y-6">
@@ -376,11 +427,11 @@ function MainApp() {
                 <button
                   key={item.key}
                   type="button"
-                  title={`${item.label} (${item.hotkey})`}
+                  title={hasPhysicalKeyboard() ? `${item.label} (${item.hotkey})` : item.label}
                   aria-current={active ? 'page' : undefined}
                   onClick={() => setRole(item.key)}
-                  className={`w-full h-10 rounded-[10px] px-3 flex items-center justify-between gap-3 text-[15px] cursor-pointer transition-colors ${
-                    active ? 'bg-white/[0.12] text-white font-semibold' : 'text-white/75 hover:bg-white/[0.06] hover:text-white'
+                  className={`w-full h-10 rounded-[10px] px-3 flex items-center justify-between gap-3 text-[15px] font-medium cursor-pointer transition-colors ${
+                    active ? 'bg-white/[0.14] text-white' : 'text-white/75 hover:bg-white/[0.06] hover:text-white'
                   }`}
                 >
                   <span className="flex items-center gap-3 min-w-0">
@@ -404,7 +455,11 @@ function MainApp() {
         <div className="p-4 space-y-2">
           <div className="rounded-[10px] bg-white/[0.06] px-3.5 py-3">
             <div className="flex items-center gap-2 text-[14px] font-semibold">
-              <span className={`h-2 w-2 rounded-full ${statusDot}`} />
+              <StatusDot
+                variant={statusVariant}
+                label={statusText}
+                isPulsing={online && sseConnected}
+              />
               {statusText}
             </div>
             <div className="text-[12px] text-white/55 mt-0.5">
@@ -436,18 +491,67 @@ function MainApp() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              {TOURS[role] && (
+              <Tooltip
+                content={hasPhysicalKeyboard() ? 'Быстрый поиск и команды (Ctrl+K)' : 'Быстрый поиск'}
+                hasHoverIndication={false}
+              >
+                <button
+                  type="button"
+                  onClick={() => setCommandOpen(true)}
+                  aria-label="Быстрый поиск"
+                  className="inline-flex items-center gap-1.5 h-8 rounded-full bg-fill hover:bg-fill-2 px-3 text-[13px] font-semibold text-ink cursor-pointer transition-colors"
+                >
+                  <Search className="h-3.5 w-3.5 text-muted" />
+                  <span className="hidden md:inline">Поиск</span>
+                  <span className="kbd-chip-light desktop-hotkey">Ctrl+K</span>
+                </button>
+              </Tooltip>
+
+              <div className="relative">
                 <button
                   type="button"
                   data-tour="help"
-                  onClick={() => setTourOpen(true)}
-                  title="Короткое обучение по этому экрану"
+                  onClick={() => setTourMenuOpen((v) => !v)}
                   className="inline-flex items-center gap-1.5 h-8 rounded-full bg-accent-soft px-3 text-[13px] font-semibold text-accent hover:bg-accent-soft-2 cursor-pointer transition-colors"
                 >
                   <GraduationCap className="h-4 w-4" />
                   <span className="hidden sm:inline">Обучение</span>
                 </button>
-              )}
+                {tourMenuOpen && (
+                  <>
+                    <div className="fixed inset-0 z-30" onClick={() => setTourMenuOpen(false)} />
+                    <div className="select-pop absolute right-0 top-10 z-40 w-72 rounded-[14px] bg-white border border-line shadow-[0_12px_36px_rgba(0,0,0,0.14)] p-1.5 space-y-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTourMenuOpen(false);
+                          dismissWelcomeOffer();
+                          setTourMode('full');
+                        }}
+                        className="w-full text-left rounded-[10px] px-3 py-2.5 hover:bg-accent-soft/70 cursor-pointer"
+                      >
+                        <div className="text-[14px] font-semibold text-ink">Весь процесс работы</div>
+                        <div className="text-[12px] text-muted">
+                          От приёмки товара до продажи, чека с QR и выдачи на складе
+                        </div>
+                      </button>
+                      {TOURS[role] && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTourMenuOpen(false);
+                            setTourMode('section');
+                          }}
+                          className="w-full text-left rounded-[10px] px-3 py-2 hover:bg-fill cursor-pointer"
+                        >
+                          <div className="text-[14px] font-medium text-ink">Только этот экран</div>
+                          <div className="text-[12px] text-muted">Подсказки по разделу «{activeNav.label}»</div>
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
               {offlineCount > 0 && (
                 <button type="button" onClick={syncOfflineOrders} className="t-badge badge-warning cursor-pointer !py-1.5">
                   <RefreshCw className="h-3.5 w-3.5" />
@@ -455,7 +559,11 @@ function MainApp() {
                 </button>
               )}
               <span className="lg:hidden inline-flex items-center gap-1.5 rounded-full bg-white/70 px-2.5 py-1 text-[13px] font-medium text-ink">
-                <span className={`h-2 w-2 rounded-full ${statusDot}`} />
+                <StatusDot
+                  variant={statusVariant}
+                  label={statusText}
+                  isPulsing={online && sseConnected}
+                />
                 <span className="hidden sm:inline">{statusText}</span>
                 {!online && <WifiOff className="h-3.5 w-3.5 sm:hidden" />}
               </span>
@@ -464,6 +572,36 @@ function MainApp() {
         </header>
 
         <main className="flex-1 px-3 sm:px-6 pt-4 pb-40 lg:pb-8 max-w-[1600px] w-full mx-auto">
+          {welcomeOfferOpen && !loading && (
+            <div className="mb-3 rounded-[14px] border border-accent/25 bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="h-9 w-9 rounded-full bg-accent-soft text-accent flex items-center justify-center shrink-0">
+                  <GraduationCap className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-[14px] font-bold text-ink">Показать краткое обучение по всему процессу?</div>
+                  <div className="text-[13px] text-muted">
+                    За 1 минуту пройдём путь товара: Приёмка → Каталог → Продажа → Касса → Выдача на складе по QR
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 ml-auto">
+                <button type="button" onClick={dismissWelcomeOffer} className="t-btn-secondary t-btn-sm">
+                  Не сейчас
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    dismissWelcomeOffer();
+                    setTourMode('full');
+                  }}
+                  className="t-btn-primary t-btn-sm"
+                >
+                  Показать процесс
+                </button>
+              </div>
+            </div>
+          )}
           {loading && products.length === 0 ? (
             <div className="t-panel py-20 text-center text-[15px] text-muted">Загрузка…</div>
           ) : (
@@ -475,6 +613,7 @@ function MainApp() {
                   clientPrices={clientPrices}
                   settings={settings}
                   online={online}
+                  quickAddSignal={quickAddSignal}
                   onClientsChanged={loadBootstrap}
                   onOrdersChanged={refreshOrders}
                   onOfflineQueued={async () => setOfflineCount(await getOfflineQueueCountIdb())}
@@ -505,7 +644,27 @@ function MainApp() {
                   onNotify={notify}
                 />
               )}
-              {role === 'labels' && <LabelPrintPanel products={products} onNotify={notify} />}
+              {role === 'receiving' && (
+                <ReceivingView
+                  receipts={receipts}
+                  suppliers={suppliers}
+                  products={products}
+                  onRefreshAll={loadBootstrap}
+                  onPrintLabels={(items) => {
+                    setLabelPreselect({ items, nonce: Date.now() });
+                    setRole('labels');
+                  }}
+                  onNotify={notify}
+                />
+              )}
+              {role === 'labels' && (
+                <LabelPrintPanel
+                  products={products}
+                  settings={settings}
+                  preselect={labelPreselect}
+                  onNotify={notify}
+                />
+              )}
               {role === 'owner' && (
                 <OwnerView
                   products={products}
@@ -524,7 +683,7 @@ function MainApp() {
       {/* Таб-бар как в iOS */}
       <nav
         aria-label="Разделы"
-        className="glass safe-bottom lg:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-line grid grid-cols-6"
+        className="glass safe-bottom lg:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-line grid grid-cols-7"
       >
         {navItems.map((item) => {
           const Icon = item.icon;
@@ -535,12 +694,12 @@ function MainApp() {
               type="button"
               aria-current={active ? 'page' : undefined}
               onClick={() => setRole(item.key)}
-              className={`relative h-14 flex flex-col items-center justify-center gap-1 text-[11px] font-medium cursor-pointer ${
+              className={`relative h-14 flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer ${
                 active ? 'text-accent' : 'text-muted'
               }`}
             >
               <span className="relative">
-                <Icon className="h-6 w-6" strokeWidth={active ? 2.2 : 1.8} />
+                <Icon className="h-5 w-5" strokeWidth={active ? 2.2 : 1.8} />
                 {item.badge !== undefined && (
                   <span
                     key={item.badge}
@@ -555,6 +714,17 @@ function MainApp() {
           );
         })}
       </nav>
+
+      {/* 21st.dev Global Command Palette (Ctrl+K) */}
+      <CommandPalette
+        open={commandOpen}
+        onOpenChange={setCommandOpen}
+        products={products}
+        orders={orders}
+        clients={clients}
+        onNavigate={setRole}
+        onQuickAddProduct={handleQuickAddFromPalette}
+      />
 
       {/* Уведомления-баннеры, как в iOS */}
       <div

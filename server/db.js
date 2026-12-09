@@ -13,20 +13,19 @@ const dbPath = path.join(dataDir, 'qazopt.sqlite');
 export const db = new DatabaseSync(dbPath);
 
 db.exec('PRAGMA journal_mode = WAL;');
-db.exec('PRAGMA foreign_keys = ON;');
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS settings (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS products (
+/**
+ * Таблица товаров. Штрихкоды не уникальны: у оригинала и копии бывает один и тот же код,
+ * какой из них — выбирает человек при скане.
+ */
+function productsTableSql(name) {
+  return `
+  CREATE TABLE IF NOT EXISTS ${name} (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     sku TEXT UNIQUE,
-    barcode TEXT UNIQUE,
-    box_barcode TEXT UNIQUE,
+    barcode TEXT,
+    box_barcode TEXT,
     pack_size INTEGER NOT NULL DEFAULT 1,
     unit TEXT NOT NULL DEFAULT 'шт',
     category TEXT NOT NULL DEFAULT 'Общее',
@@ -35,8 +34,25 @@ db.exec(`
     bulk_price REAL NOT NULL,
     stock INTEGER NOT NULL DEFAULT 0,
     emoji TEXT NOT NULL DEFAULT '📦',
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    purchase_price REAL NOT NULL DEFAULT 0,
+    min_stock INTEGER NOT NULL DEFAULT 10,
+    brand TEXT NOT NULL DEFAULT '',
+    variant TEXT NOT NULL DEFAULT '',
+    photo TEXT NOT NULL DEFAULT '',
+    track_expiry INTEGER NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT ''
+  );`;
+}
+db.exec('PRAGMA foreign_keys = ON;');
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
   );
+
+${productsTableSql('products')}
 
   CREATE TABLE IF NOT EXISTS clients (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -106,6 +122,175 @@ db.exec(`
   );
 `);
 
+export const photosDir = path.join(dataDir, 'photos');
+fs.mkdirSync(photosDir, { recursive: true });
+
+const tableColumns = (table) => db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+
+/**
+ * Старая база: у штрихкодов был UNIQUE, и оригинал с копией нельзя было завести с одним кодом.
+ * SQLite не умеет снимать ограничение, поэтому таблица пересобирается. Перед этим — резервная копия.
+ */
+function migrateProductsTable() {
+  const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'products'").get()?.sql || '';
+  if (!/barcode TEXT UNIQUE/i.test(sql)) return;
+
+  try {
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+    const backupDir = path.join(dataDir, 'backup');
+    fs.mkdirSync(backupDir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    fs.copyFileSync(dbPath, path.join(backupDir, `before-receiving-${stamp}.sqlite`));
+  } catch (err) {
+    console.warn('Резервная копия перед обновлением базы не сохранилась:', err.message);
+  }
+
+  const oldCols = tableColumns('products');
+  db.exec('PRAGMA foreign_keys = OFF;');
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec('DROP TABLE IF EXISTS products_new;');
+    db.exec(productsTableSql('products_new'));
+    const newCols = tableColumns('products_new');
+    const common = oldCols.filter((c) => newCols.includes(c)).join(', ');
+    db.exec(`INSERT INTO products_new (${common}) SELECT ${common} FROM products;`);
+    db.exec('DROP TABLE products;');
+    db.exec('ALTER TABLE products_new RENAME TO products;');
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON;');
+  }
+}
+migrateProductsTable();
+
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode);
+  CREATE INDEX IF NOT EXISTS idx_products_box_barcode ON products(box_barcode);
+
+  -- Дополнительные штрихкоды товара: другая упаковка, старая этикетка, код поставщика
+  CREATE TABLE IF NOT EXISTS product_barcodes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    code TEXT NOT NULL,
+    qty INTEGER NOT NULL DEFAULT 1,
+    UNIQUE (product_id, code)
+  );
+  CREATE INDEX IF NOT EXISTS idx_product_barcodes_code ON product_barcodes(code);
+
+  -- Каждое изменение остатка: приёмка, выдача, инвентаризация, списание
+  CREATE TABLE IF NOT EXISTS stock_moves (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    type TEXT NOT NULL,
+    qty INTEGER NOT NULL,
+    stock_after INTEGER NOT NULL,
+    ref_type TEXT NOT NULL DEFAULT '',
+    ref_id INTEGER,
+    ref_number TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    user_name TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_stock_moves_product ON stock_moves(product_id, id);
+
+  CREATE TABLE IF NOT EXISTS suppliers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    phone TEXT NOT NULL DEFAULT '',
+    bin TEXT NOT NULL DEFAULT '',
+    city TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    debt REAL NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+
+  -- Долг поставщику: приёмка увеличивает, оплата уменьшает
+  CREATE TABLE IF NOT EXISTS supplier_transactions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    supplier_id INTEGER NOT NULL REFERENCES suppliers(id) ON DELETE CASCADE,
+    receipt_id INTEGER,
+    type TEXT NOT NULL,
+    amount REAL NOT NULL,
+    payment_method TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  );
+
+  -- Приёмка: open — склад сканирует, review — офис проверяет цены, posted — проведена
+  CREATE TABLE IF NOT EXISTS receipts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    receipt_number TEXT UNIQUE NOT NULL,
+    supplier_id INTEGER REFERENCES suppliers(id) ON DELETE SET NULL,
+    supplier_name TEXT NOT NULL DEFAULT '',
+    supplier_doc TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open',
+    comment TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    submitted_at TEXT,
+    submitted_by TEXT NOT NULL DEFAULT '',
+    posted_at TEXT,
+    posted_by TEXT NOT NULL DEFAULT '',
+    total_cost REAL NOT NULL DEFAULT 0,
+    paid_amount REAL NOT NULL DEFAULT 0,
+    payment_method TEXT NOT NULL DEFAULT ''
+  );
+
+  -- Строка приёмки. product_id = NULL — новый товар, его создаст проведение (new_* поля)
+  CREATE TABLE IF NOT EXISTS receipt_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    receipt_id INTEGER NOT NULL REFERENCES receipts(id) ON DELETE CASCADE,
+    product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+    product_name TEXT NOT NULL,
+    barcode TEXT NOT NULL DEFAULT '',
+    box_barcode TEXT NOT NULL DEFAULT '',
+    pack_size INTEGER NOT NULL DEFAULT 1,
+    unit TEXT NOT NULL DEFAULT 'шт',
+    shelf TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT '',
+    brand TEXT NOT NULL DEFAULT '',
+    variant TEXT NOT NULL DEFAULT '',
+    qty INTEGER NOT NULL DEFAULT 0,
+    cost_price REAL NOT NULL DEFAULT 0,
+    new_wholesale_price REAL,
+    new_bulk_price REAL,
+    expiry_date TEXT NOT NULL DEFAULT '',
+    batch TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX IF NOT EXISTS idx_receipt_items_receipt ON receipt_items(receipt_id);
+
+  -- Партии со сроком годности: что и когда пришло, до какого числа годно
+  CREATE TABLE IF NOT EXISTS product_batches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    receipt_id INTEGER REFERENCES receipts(id) ON DELETE SET NULL,
+    receipt_number TEXT NOT NULL DEFAULT '',
+    batch TEXT NOT NULL DEFAULT '',
+    expiry_date TEXT NOT NULL DEFAULT '',
+    qty INTEGER NOT NULL DEFAULT 0,
+    cost_price REAL NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_product_batches_product ON product_batches(product_id);
+`);
+
+/**
+ * Запись в историю движения. Вызывать после того, как остаток товара уже изменён.
+ */
+export function recordStockMove({ productId, type, qty, refType = '', refId = null, refNumber = '', note = '', userName = '' }) {
+  if (!productId || !qty) return;
+  const row = db.prepare('SELECT stock FROM products WHERE id = ?').get(productId);
+  if (!row) return;
+  db.prepare(`
+    INSERT INTO stock_moves (product_id, type, qty, stock_after, ref_type, ref_id, ref_number, note, user_name, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(productId, type, Math.trunc(qty), row.stock, refType, refId, refNumber, note, userName, new Date().toISOString());
+}
+
 /**
  * Execute a callback inside an explicit SQLite transaction.
  */
@@ -141,7 +326,8 @@ const DEFAULT_SETTINGS = {
   address: 'пр. Рыскулова 103, оптовый склад №4',
   phone: '+7 (707) 555-01-42',
   invoice_note: 'Претензии по количеству и качеству принимаются при получении товара на складе.',
-  next_order_num: '1004'
+  next_order_num: '1004',
+  next_receipt_num: '1'
 };
 
 export function seedIfNeeded() {
@@ -339,8 +525,8 @@ export function seedIfNeeded() {
     ];
 
     const insertProduct = db.prepare(`
-      INSERT INTO products (name, sku, barcode, box_barcode, pack_size, unit, category, shelf, wholesale_price, bulk_price, stock, emoji)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO products (name, sku, barcode, box_barcode, pack_size, unit, category, shelf, wholesale_price, bulk_price, stock, emoji, purchase_price)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const productIds = [];
@@ -357,10 +543,16 @@ export function seedIfNeeded() {
         p.wholesale_price,
         p.bulk_price,
         p.stock,
-        p.emoji
+        p.emoji,
+        // демо-закуп: примерно 82% от крупного опта
+        Math.round(p.bulk_price * 0.82)
       );
       productIds.push(Number(info.lastInsertRowid));
     }
+
+    const insertSupplier = db.prepare('INSERT INTO suppliers (name, phone, city, notes, debt) VALUES (?, ?, ?, ?, ?)');
+    insertSupplier.run('ТОО «Алматы Напитки Дистрибуция»', '+7 (727) 344-10-20', 'Алматы', 'Привоз по средам, отсрочка 10 дней', 0);
+    insertSupplier.run('ИП «Хим-Опт Сервис»', '+7 (701) 220-45-67', 'Алматы', 'Бытовая химия, предоплата 50%', 0);
 
     const clientsData = [
       {

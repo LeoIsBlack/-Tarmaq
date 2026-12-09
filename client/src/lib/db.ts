@@ -30,20 +30,45 @@ class TarmaqDatabase extends Dexie {
 
 export const tarmaqDb = new TarmaqDatabase();
 
-// In-memory O(1) barcode & SKU lookup indexes kept in sync with IndexedDB for <1ms scans
-const barcodeIndex = new Map<string, Product>();
-const boxBarcodeIndex = new Map<string, Product>();
+// Быстрый поиск по штрихкоду в памяти (<1 мс на скан). Один код может быть у нескольких товаров:
+// оригинал и копия продаются с одинаковым штрихкодом — тогда выбирает человек.
+export interface CodeMatch {
+  product: Product;
+  matchType: 'box' | 'unit';
+  suggestedQty: number;
+}
+const codeIndex = new Map<string, CodeMatch[]>();
 const skuIndex = new Map<string, Product>();
 
 export function rebuildProductIndexes(products: Product[]): void {
-  barcodeIndex.clear();
-  boxBarcodeIndex.clear();
+  codeIndex.clear();
   skuIndex.clear();
+  const add = (code: string | null | undefined, m: CodeMatch) => {
+    const c = code?.trim();
+    if (!c) return;
+    const list = codeIndex.get(c) || [];
+    if (list.some((x) => x.product.id === m.product.id)) return;
+    list.push(m);
+    codeIndex.set(c, list);
+  };
   for (const p of products) {
-    if (p.barcode) barcodeIndex.set(p.barcode.trim(), p);
-    if (p.box_barcode) boxBarcodeIndex.set(p.box_barcode.trim(), p);
+    add(p.box_barcode, { product: p, matchType: 'box', suggestedQty: Math.max(1, p.pack_size || 1) });
+    add(p.barcode, { product: p, matchType: 'unit', suggestedQty: 1 });
+    for (const e of p.extra_barcodes || []) {
+      add(e.code, { product: p, matchType: e.qty > 1 ? 'box' : 'unit', suggestedQty: Math.max(1, e.qty || 1) });
+    }
     if (p.sku) skuIndex.set(p.sku.trim().toLowerCase(), p);
   }
+}
+
+/** Все товары с этим кодом (обычно один) */
+export function lookupAllFast(rawCode: string): CodeMatch[] {
+  const code = rawCode.trim();
+  if (!code) return [];
+  const list = codeIndex.get(code);
+  if (list && list.length > 0) return list;
+  const bySku = skuIndex.get(code.toLowerCase());
+  return bySku ? [{ product: bySku, matchType: 'unit', suggestedQty: 1 }] : [];
 }
 
 export async function hydrateCatalogFromIdb(): Promise<{
@@ -141,33 +166,8 @@ export async function saveCatalogToIdb(payload: {
   return syncedAt;
 }
 
-export function lookupProductFast(rawCode: string): {
-  product: Product;
-  matchType: 'box' | 'unit';
-  suggestedQty: number;
-} | null {
-  const code = rawCode.trim();
-  if (!code) return null;
-
-  const boxMatch = boxBarcodeIndex.get(code);
-  if (boxMatch) {
-    return {
-      product: boxMatch,
-      matchType: 'box',
-      suggestedQty: Math.max(1, boxMatch.pack_size || 1)
-    };
-  }
-
-  const unitMatch = barcodeIndex.get(code) || skuIndex.get(code.toLowerCase());
-  if (unitMatch) {
-    return {
-      product: unitMatch,
-      matchType: 'unit',
-      suggestedQty: 1
-    };
-  }
-
-  return null;
+export function lookupProductFast(rawCode: string): CodeMatch | null {
+  return lookupAllFast(rawCode)[0] || null;
 }
 
 export function searchProductsFast(
@@ -181,10 +181,13 @@ export function searchProductsFast(
 
   const items = products.filter((p) => {
     if (category !== 'Все' && p.category !== category) return false;
-    if (onlyLowStock && p.stock > 10) return false;
+    if (onlyLowStock && p.stock > (p.min_stock ?? 10)) return false;
     if (!q) return true;
     return (
       p.name.toLowerCase().includes(q) ||
+      (p.brand && p.brand.toLowerCase().includes(q)) ||
+      (p.variant && p.variant.toLowerCase().includes(q)) ||
+      (p.extra_barcodes || []).some((e) => e.code.includes(q)) ||
       (p.sku && p.sku.toLowerCase().includes(q)) ||
       (p.barcode && p.barcode.includes(q)) ||
       (p.box_barcode && p.box_barcode.includes(q)) ||

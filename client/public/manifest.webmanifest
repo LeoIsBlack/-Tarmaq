@@ -1,29 +1,17 @@
 {
   "name": "Tarmaq — Оптовая торговля и склад",
   "short_name": "Tarmaq",
-  "description": "Оптовая торговля: накладные A4 с QR и выдача со склада",
+  "description": "Оптовая торговля: приёмка, накладные с QR и выдача со склада",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#F2F2F7",
-  "theme_color": "#F2F2F7",
+  "background_color": "#0F1E36",
+  "theme_color": "#0F1E36",
   "orientation": "any",
   "icons": [
     {
-      "src": "/icon.svg",
+      "src": "/icon.svg?v=3",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any"
-    },
-    {
-      "src": "/brand/icon-192.png",
-      "sizes": "192x192",
-      "type": "image/png",
-      "purpose": "any maskable"
-    },
-    {
-      "src": "/brand/icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png",
       "purpose": "any maskable"
     }
   ]

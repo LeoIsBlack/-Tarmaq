@@ -2,7 +2,7 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { seedIfNeeded } from './db.js';
+import { photosDir, seedIfNeeded } from './db.js';
 import { sseHandler } from './sse.js';
 import { createApiRouter } from './routes.js';
 import { getLanUrls } from './network.js';
@@ -23,6 +23,9 @@ app.use('/api', createApiRouter(PORT));
 app.use('/api', (req, res) => {
   res.status(404).json({ error: 'NOT_FOUND', message: 'Нет такого адреса API' });
 });
+
+// Фото товаров (data/photos)
+app.use('/photos', express.static(photosDir, { maxAge: '30d', immutable: true, fallthrough: false }));
 
 // Serve built React PWA
 const clientDist = path.resolve(__dirname, '..', 'client', 'dist');
@@ -50,7 +53,8 @@ app.use((err, req, res, next) => {
   if (status >= 500) console.error(err);
   res.status(status).json({
     error: typeof err.code === 'string' && status < 500 ? err.code : 'SERVER_ERROR',
-    message: status < 500 ? err.message : 'Ошибка на сервере. Повторите ещё раз.'
+    message: status < 500 ? err.message : 'Ошибка на сервере. Повторите ещё раз.',
+    ...(status < 500 && err.extra && typeof err.extra === 'object' ? err.extra : {})
   });
 });
 

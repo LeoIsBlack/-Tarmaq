@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { useFreshKeys } from '../hooks/useFreshKeys';
-import { PayIcon } from '../components/PayIcon';
+import { OrderPayBadge, PayIcon } from '../components/PayIcon';
 import { FileText, History, Printer, QrCode, Search, SlidersHorizontal, UserPlus, Users, Wallet } from 'lucide-react';
 import type { Client, ClientPrice, DebtTransaction, Order, OrderItem, PriceTier, Product, Settings } from '../types';
 import {
@@ -13,7 +14,6 @@ import {
   orderStatusMeta,
   orderVersion,
   passUrl,
-  paymentMeta,
   paymentMethodLabel
 } from '../lib/api';
 import { useHotkeys } from '../hooks/useHotkeys';
@@ -477,28 +477,22 @@ export function OfficeView({
           value={formatTenge(kpis.totalDebt)}
           hint={kpis.debtors > 0 ? `Должников: ${kpis.debtors}` : 'Никто не должен'}
           tone={kpis.totalDebt > 0 ? 'danger' : 'default'}
+          progress={clients.length > 0 ? kpis.debtors / clients.length : 0}
         />
       </div>
 
       <div className="t-toolbar">
         <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
-          <div className="t-tabs" data-tour="office-tabs">
-            <button
-              type="button"
-              onClick={() => setTab('orders')}
-              className={`t-tab ${tab === 'orders' ? 't-tab-active' : ''}`}
+          <div data-tour="office-tabs" className="max-w-full overflow-x-auto no-scrollbar">
+            <SegmentedControl
+              label="Раздел заказов и клиентов"
+              size="md"
+              value={tab}
+              onChange={(v) => setTab(v as 'orders' | 'clients')}
             >
-              <FileText className="h-3.5 w-3.5" />
-              Накладные
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('clients')}
-              className={`t-tab ${tab === 'clients' ? 't-tab-active' : ''}`}
-            >
-              <Users className="h-3.5 w-3.5" />
-              Клиенты и долги
-            </button>
+              <SegmentedControlItem value="orders" label="Накладные" icon={<FileText className="h-3.5 w-3.5" />} />
+              <SegmentedControlItem value="clients" label="Клиенты и долги" icon={<Users className="h-3.5 w-3.5" />} />
+            </SegmentedControl>
           </div>
 
           <div className="relative flex-1 min-w-[200px] max-w-md" data-tour="office-search">
@@ -517,17 +511,19 @@ export function OfficeView({
         </div>
 
         {tab === 'orders' ? (
-          <div className="t-tabs">
-            {STATUS_FILTERS.map((f) => (
-              <button
-                key={f.key}
-                type="button"
-                onClick={() => setStatusFilter(f.key)}
-                className={`t-tab ${statusFilter === f.key ? 't-tab-active' : ''}`}
+          <div className="max-w-full overflow-x-auto no-scrollbar">
+            <div className="w-max">
+              <SegmentedControl
+                label="Фильтр статуса накладных"
+                size="md"
+                value={statusFilter}
+                onChange={(v) => setStatusFilter(v as StatusFilter)}
               >
-                {f.label}
-              </button>
-            ))}
+                {STATUS_FILTERS.map((f) => (
+                  <SegmentedControlItem key={f.key} value={f.key} label={f.label} />
+                ))}
+              </SegmentedControl>
+            </div>
           </div>
         ) : (
           <div className="flex items-center gap-2">
@@ -573,7 +569,6 @@ export function OfficeView({
                 ) : (
                   filteredOrders.map((o, idx) => {
                     const st = orderStatusMeta(o.status);
-                    const pay = paymentMeta(o);
                     const cancelled = o.status === 'cancelled';
                     return (
                       <tr
@@ -597,9 +592,7 @@ export function OfficeView({
                           <div className={`truncate max-sm:font-semibold ${cancelled ? 'text-muted' : 'text-ink'}`}>{o.client_name}</div>
                           <div className="sm:hidden mt-1 flex flex-wrap gap-1">
                             <span className={`t-badge ${st.badgeClass}`}>{st.label}</span>
-                            {o.payment_status !== 'unpaid' && !cancelled && (
-                              <span className={`t-badge ${pay.badgeClass}`}>{pay.label}</span>
-                            )}
+                            {!cancelled && <OrderPayBadge order={o} />}
                           </div>
                         </td>
                         <td data-l="Создана" className="text-[13px] text-muted tabular-nums whitespace-nowrap max-[1360px]:hidden">
@@ -608,15 +601,15 @@ export function OfficeView({
                         <td data-l="Статус" className="max-sm:hidden">
                           <div className="flex flex-col items-start gap-1">
                             <span className={`t-badge ${st.badgeClass} whitespace-nowrap`}>{st.label}</span>
-                            {o.payment_status !== 'unpaid' && !cancelled && (
-                              <span className={`min-[1360px]:hidden t-badge ${pay.badgeClass} whitespace-nowrap`}>{pay.label}</span>
+                            {!cancelled && (
+                              <span className="min-[1360px]:hidden">
+                                <OrderPayBadge order={o} />
+                              </span>
                             )}
                           </div>
                         </td>
                         <td data-l="Оплата" className="max-[1360px]:hidden">
-                          {o.payment_status !== 'unpaid' && !cancelled && (
-                            <span className={`t-badge ${pay.badgeClass} whitespace-nowrap`}>{pay.label}</span>
-                          )}
+                          {!cancelled && <OrderPayBadge order={o} />}
                         </td>
                         <td
                           data-l="Сумма"
@@ -905,17 +898,17 @@ export function OfficeView({
               <section className="rounded-[16px] border border-line px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0">
                   <div className="text-[13px] text-muted">Оплата</div>
-                  <div className="text-[15px] font-semibold text-ink tabular-nums">
-                    {order.payment_status === 'paid' &&
-                      `${paymentMethodLabel(order.payment_method) === '—' ? 'Оплачено' : paymentMethodLabel(order.payment_method)} · ${formatTenge(order.paid_amount)}`}
+                  <div className="text-[15px] font-semibold text-ink tabular-nums flex items-center gap-2 mt-0.5">
+                    <OrderPayBadge order={order} showUnpaid />
+                    {order.payment_status === 'paid' && <span>{formatTenge(order.paid_amount)}</span>}
                     {order.payment_status === 'debt' && (
-                      <span className="text-danger">В долг · {formatTenge(order.debt_amount)}</span>
+                      <span className="text-danger">{formatTenge(order.debt_amount)}</span>
                     )}
                     {order.payment_status === 'partial' && (
-                      <>
-                        Оплачено {formatTenge(order.paid_amount)} ·{' '}
+                      <span>
+                        {formatTenge(order.paid_amount)} ·{' '}
                         <span className="text-danger">в долг {formatTenge(order.debt_amount)}</span>
-                      </>
+                      </span>
                     )}
                   </div>
                   {order.status === 'issued' && order.debt_amount > 0 && (
@@ -999,6 +992,7 @@ export function OfficeView({
           items={selected.items}
           client={selected.client}
           settings={settings}
+          onSettingsSaved={() => void onRefreshAll()}
           onClose={() => setInvoiceOpen(false)}
           onNotify={(title, detail) => onNotify('info', title, detail)}
         />
@@ -1084,16 +1078,27 @@ export function OfficeView({
             </div>
             <div>
               <span className="t-label">Способ оплаты</span>
-              <Segmented
-                ariaLabel="Способ оплаты"
-                value={repayMethod}
-                onChange={setRepayMethod}
-                options={[
-                  { value: 'cash', label: 'Наличные' },
-                  { value: 'kaspi', label: 'Kaspi' },
-                  { value: 'card', label: 'Карта' }
-                ]}
-              />
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { id: 'cash', label: 'Наличные' },
+                    { id: 'kaspi', label: 'Kaspi' },
+                    { id: 'card', label: 'Карта' }
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setRepayMethod(m.id)}
+                    className={`h-10 rounded-[10px] text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      repayMethod === m.id ? 'bg-navy text-white' : 'bg-fill text-ink hover:bg-fill-2'
+                    }`}
+                  >
+                    <PayIcon mode={m.id} className="h-4 w-4" />
+                    {m.label}
+                  </button>
+                ))}
+              </div>
             </div>
             <div>
               <label htmlFor="repay-note" className="t-label">

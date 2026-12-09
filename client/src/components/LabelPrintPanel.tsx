@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import JsBarcode from 'jsbarcode';
-import { Check, Printer, Search } from 'lucide-react';
-import type { Product } from '../types';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
+import { Switch } from '@astryxdesign/core/Switch';
+import { ArrowDown, ArrowUp, Check, Printer, Search, SlidersHorizontal } from 'lucide-react';
+import type { Product, Settings } from '../types';
 import { formatTenge } from '../lib/api';
 import { useHotkeys } from '../hooks/useHotkeys';
 import { useBarcodeWedge } from '../hooks/useBarcodeWedge';
@@ -11,11 +13,15 @@ import { ScanButton } from './ScanButton';
 
 interface LabelPrintPanelProps {
   products: Product[];
+  settings?: Settings;
+  preselect?: { items: { productId: number; qty: number }[]; nonce: number } | null;
   onNotify?: (type: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
 }
 
-type LabelSize = '58x40' | '40x30';
+type LabelSize = '58x40' | '40x30' | '30x20' | 'custom';
 type CodeType = 'unit' | 'box';
+type LabelPartId = 'logo' | 'title' | 'barcode' | 'footer';
+type LabelAlign = 'left' | 'center' | 'right';
 
 const PREVIEW_LIMIT = 8;
 const MAX_COPIES = 100;
@@ -50,48 +56,92 @@ function ThermalLabel({
   product,
   code,
   codeType,
-  size,
+  widthMm,
+  heightMm,
   showPrice,
-  showSku
+  showSku,
+  showLogo,
+  storeLogo,
+  companyName,
+  align,
+  order
 }: {
   product: Product;
   code: string;
   codeType: CodeType;
-  size: LabelSize;
+  widthMm: number;
+  heightMm: number;
   showPrice: boolean;
   showSku: boolean;
+  showLogo: boolean;
+  storeLogo?: string;
+  companyName?: string;
+  align: LabelAlign;
+  order: LabelPartId[];
 }) {
-  const isLarge = size === '58x40';
+  const isLarge = widthMm >= 50 && heightMm >= 35;
+  const isTiny = heightMm <= 24;
   const footLeft = showSku ? product.sku || product.shelf : product.shelf;
+  const alignCls = align === 'center' ? 'text-center items-center' : align === 'right' ? 'text-right items-end' : 'text-left items-start';
+  const barcodeHeight = isTiny ? 16 : isLarge ? 32 : 22;
 
   return (
     <div
-      style={{ width: isLarge ? '58mm' : '40mm', height: isLarge ? '40mm' : '30mm' }}
+      style={{ width: `${widthMm}mm`, height: `${heightMm}mm` }}
       className="thermal-label bg-white text-black border border-line-strong print:border-0 p-1.5 flex flex-col justify-between overflow-hidden"
     >
-      <div className={`font-bold leading-tight line-clamp-2 ${isLarge ? 'text-[10px]' : 'text-[8px]'}`}>
-        {product.name}
-      </div>
-      {codeType === 'box' && (
-        <div className={`font-semibold ${isLarge ? 'text-[9px]' : 'text-[7px]'}`}>
-          Коробка · {product.pack_size} {product.unit}
-        </div>
-      )}
-
-      <div className="my-auto">
-        <BarcodeSvg code={code} height={isLarge ? 34 : 24} />
-      </div>
-
-      {(footLeft || showPrice) && (
-        <div className="flex items-center justify-between gap-1 border-t border-black/15 pt-0.5">
-          <span className="text-[8px] truncate">{footLeft}</span>
-          {showPrice && (
-            <span className={`font-bold tabular-nums ${isLarge ? 'text-[11px]' : 'text-[9px]'}`}>
-              {formatTenge(codeType === 'box' ? product.wholesale_price * product.pack_size : product.wholesale_price)}
-            </span>
-          )}
-        </div>
-      )}
+      {order.map((part) => {
+        if (part === 'logo') {
+          if (!showLogo) return null;
+          return (
+            <div key="logo" className={`flex flex-col ${alignCls} shrink-0`}>
+              {storeLogo ? (
+                <img src={storeLogo} alt="" className={`${isTiny ? 'h-2.5' : 'h-3.5'} w-auto object-contain`} />
+              ) : (
+                <span className="text-[7px] font-bold uppercase tracking-wider truncate max-w-full">
+                  {companyName || 'Tarmaq'}
+                </span>
+              )}
+            </div>
+          );
+        }
+        if (part === 'title') {
+          return (
+            <div key="title" className={`flex flex-col ${alignCls} shrink-0`}>
+              <div className={`font-bold leading-tight line-clamp-2 ${isLarge ? 'text-[10px]' : 'text-[8px]'}`}>
+                {product.name}
+                {product.variant ? ` (${product.variant})` : ''}
+              </div>
+              {codeType === 'box' && (
+                <div className={`font-semibold ${isLarge ? 'text-[9px]' : 'text-[7px]'}`}>
+                  Коробка · {product.pack_size} {product.unit}
+                </div>
+              )}
+            </div>
+          );
+        }
+        if (part === 'barcode') {
+          return (
+            <div key="barcode" className="my-auto">
+              <BarcodeSvg code={code} height={barcodeHeight} />
+            </div>
+          );
+        }
+        if (part === 'footer') {
+          if (!footLeft && !showPrice) return null;
+          return (
+            <div key="footer" className="flex items-center justify-between gap-1 border-t border-black/15 pt-0.5 shrink-0">
+              <span className="text-[8px] truncate">{footLeft}</span>
+              {showPrice && (
+                <span className={`font-bold tabular-nums ${isLarge ? 'text-[11px]' : 'text-[9px]'}`}>
+                  {formatTenge(codeType === 'box' ? product.wholesale_price * product.pack_size : product.wholesale_price)}
+                </span>
+              )}
+            </div>
+          );
+        }
+        return null;
+      })}
     </div>
   );
 }
@@ -124,13 +174,32 @@ function CopiesInput({ value, label, onCommit }: { value: number; label: string;
   );
 }
 
-export function LabelPrintPanel({ products, onNotify }: LabelPrintPanelProps) {
+export function LabelPrintPanel({ products, settings, preselect, onNotify }: LabelPrintPanelProps) {
   const [selected, setSelected] = useState<Record<number, number>>({});
+  const lastPreselectNonce = useRef<number | null>(null);
+  useEffect(() => {
+    if (!preselect || preselect.nonce === lastPreselectNonce.current) return;
+    lastPreselectNonce.current = preselect.nonce;
+    const next: Record<number, number> = {};
+    for (const it of preselect.items) {
+      next[it.productId] = Math.max(1, Math.min(MAX_COPIES, Math.floor(it.qty) || 1));
+    }
+    setSelected(next);
+  }, [preselect]);
   const [labelSize, setLabelSize] = useState<LabelSize>('58x40');
+  const [customW, setCustomW] = useState(58);
+  const [customH, setCustomH] = useState(40);
   const [codeType, setCodeType] = useState<CodeType>('unit');
   const [showPrice, setShowPrice] = useState(true);
   const [showSku, setShowSku] = useState(true);
+  const [showLogo, setShowLogo] = useState(false);
+  const [labelAlign, setLabelAlign] = useState<LabelAlign>('left');
+  const [partOrder, setPartOrder] = useState<LabelPartId[]>(['logo', 'title', 'barcode', 'footer']);
+  const [designOpen, setDesignOpen] = useState(false);
   const [query, setQuery] = useState('');
+
+  const effW = labelSize === '58x40' ? 58 : labelSize === '40x30' ? 40 : labelSize === '30x20' ? 30 : customW;
+  const effH = labelSize === '58x40' ? 40 : labelSize === '40x30' ? 30 : labelSize === '30x20' ? 20 : customH;
 
   useEffect(() => {
     const onAfterPrint = () => {
@@ -183,7 +252,9 @@ export function LabelPrintPanel({ products, onNotify }: LabelPrintPanelProps) {
   const addByBarcode = (raw: string) => {
     const code = normalizeBarcode(raw.trim());
     if (!code) return;
-    const p = products.find((x) => x.barcode === code || x.box_barcode === code);
+    const p =
+      products.find((x) => x.barcode === code || x.box_barcode === code) ||
+      products.find((x) => (x.extra_barcodes || []).some((e) => e.code === code));
     if (!p) {
       onNotify?.('error', 'Товар не найден', `Штрихкода ${code} нет в каталоге`);
       return;
@@ -215,18 +286,17 @@ export function LabelPrintPanel({ products, onNotify }: LabelPrintPanelProps) {
       return;
     }
     // Страница = размер этикетки, без полей: иначе термопринтер напечатает её на «листе A4»
-    const [w, h] = labelSize.split('x');
     let style = document.getElementById('label-page-size');
     if (!style) {
       style = document.createElement('style');
       style.id = 'label-page-size';
       document.head.appendChild(style);
     }
-    style.textContent = `@page { size: ${w}mm ${h}mm; margin: 0; }`;
+    style.textContent = `@page { size: ${effW}mm ${effH}mm; margin: 0; }`;
     document.body.classList.remove('print-mode-invoice');
     document.body.classList.add('print-mode-labels');
     window.print();
-  }, [labelsQueue.length, labelSize, onNotify]);
+  }, [labelsQueue.length, effW, effH, onNotify]);
 
   useHotkeys({ F9: handlePrint }, true);
 
@@ -248,7 +318,7 @@ export function LabelPrintPanel({ products, onNotify }: LabelPrintPanelProps) {
                 className="t-input w-full !pl-9"
                 onKeyDown={(e) => {
                   // сканер в поле поиска: код и Enter
-                  if (e.key === 'Enter' && /^d{8,}$/.test(normalizeBarcode(query.trim()))) {
+                  if (e.key === 'Enter' && /^\d{8,}$/.test(normalizeBarcode(query.trim()))) {
                     e.preventDefault();
                     addByBarcode(query);
                     setQuery('');
@@ -258,70 +328,146 @@ export function LabelPrintPanel({ products, onNotify }: LabelPrintPanelProps) {
             </div>
             <ScanButton onCode={addByBarcode} title="Добавить товар сканом" />
 
-            <div className="t-tabs" role="radiogroup" aria-label="Размер этикетки">
-              {(['58x40', '40x30'] as const).map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  role="radio"
-                  aria-checked={labelSize === s}
-                  onClick={() => setLabelSize(s)}
-                  className={`t-tab ${labelSize === s ? 't-tab-active' : ''}`}
-                >
-                  {s.replace('x', '×')} мм
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              label="Размер этикетки"
+              size="md"
+              value={labelSize}
+              onChange={(v) => setLabelSize(v as LabelSize)}
+            >
+              <SegmentedControlItem value="58x40" label="58×40" />
+              <SegmentedControlItem value="40x30" label="40×30" />
+              <SegmentedControlItem value="30x20" label="30×20" />
+              <SegmentedControlItem value="custom" label="Свой" />
+            </SegmentedControl>
 
-            <div className="t-tabs" role="radiogroup" aria-label="Какой штрихкод">
-              <button
-                type="button"
-                role="radio"
-                aria-checked={codeType === 'unit'}
-                onClick={() => setCodeType('unit')}
-                className={`t-tab ${codeType === 'unit' ? 't-tab-active' : ''}`}
-              >
-                На штуку
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={codeType === 'box'}
-                onClick={() => setCodeType('box')}
-                className={`t-tab ${codeType === 'box' ? 't-tab-active' : ''}`}
-              >
-                На коробку
-              </button>
-            </div>
+            <SegmentedControl
+              label="Какой штрихкод"
+              size="md"
+              value={codeType}
+              onChange={(v) => setCodeType(v as CodeType)}
+            >
+              <SegmentedControlItem value="unit" label="На штуку" />
+              <SegmentedControlItem value="box" label="На коробку" />
+            </SegmentedControl>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {[
-              { on: showPrice, set: setShowPrice, label: 'Цена' },
-              { on: showSku, set: setShowSku, label: 'Артикул' }
-            ].map((t) => (
-              <button
-                key={t.label}
-                type="button"
-                role="switch"
-                aria-checked={t.on}
-                onClick={() => t.set((v) => !v)}
-                className={`t-btn-secondary ${t.on ? '!bg-accent-soft !text-accent' : '!text-muted'}`}
-              >
-                {t.on ? (
-                  <Check className="h-4 w-4" strokeWidth={2.5} />
-                ) : (
-                  <span className="h-4 w-4 rounded-full border-[1.5px] border-line-strong" />
-                )}
-                {t.label}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-3">
+            <Switch
+              size="sm"
+              label="Цена"
+              value={showPrice}
+              onChange={(checked) => setShowPrice(checked)}
+            />
+            <Switch
+              size="sm"
+              label="Артикул"
+              value={showSku}
+              onChange={(checked) => setShowSku(checked)}
+            />
+            <button
+              type="button"
+              onClick={() => setDesignOpen((v) => !v)}
+              className={designOpen ? 't-btn-dark' : 't-btn-secondary'}
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+              <span className="hidden sm:inline">Макет</span>
+            </button>
             <button type="button" disabled={labelsQueue.length === 0} onClick={handlePrint} className="t-btn-primary">
               <Printer className="h-4 w-4" />
               {labelsQueue.length > 0 ? `Печать · ${labelsQueue.length}` : 'Печать'}
             </button>
           </div>
         </div>
+
+        {(designOpen || labelSize === 'custom') && (
+          <div className="t-panel p-3.5 flex flex-wrap items-center justify-between gap-3 text-[13px]">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-1.5">
+                <span className="text-muted">Размер, мм:</span>
+                <input
+                  type="number"
+                  min={20}
+                  max={150}
+                  value={effW}
+                  onChange={(e) => {
+                    setLabelSize('custom');
+                    setCustomW(Math.max(20, Math.min(150, Number(e.target.value) || 58)));
+                  }}
+                  aria-label="Ширина этикетки мм"
+                  className="t-input !h-8 w-16 text-center tabular-nums"
+                />
+                <span>×</span>
+                <input
+                  type="number"
+                  min={15}
+                  max={150}
+                  value={effH}
+                  onChange={(e) => {
+                    setLabelSize('custom');
+                    setCustomH(Math.max(15, Math.min(150, Number(e.target.value) || 40)));
+                  }}
+                  aria-label="Высота этикетки мм"
+                  className="t-input !h-8 w-16 text-center tabular-nums"
+                />
+              </div>
+              <Switch size="sm" label="Лого магазина" value={showLogo} onChange={setShowLogo} />
+              <SegmentedControl
+                label="Выравнивание текста этикетки"
+                size="sm"
+                value={labelAlign}
+                onChange={(v) => setLabelAlign(v as LabelAlign)}
+              >
+                <SegmentedControlItem value="left" label="Слева" />
+                <SegmentedControlItem value="center" label="Центр" />
+                <SegmentedControlItem value="right" label="Справа" />
+              </SegmentedControl>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[12px] text-muted mr-1">Порядок:</span>
+              {partOrder.map((pid, idx) => {
+                const titles: Record<LabelPartId, string> = {
+                  logo: 'Лого',
+                  title: 'Название',
+                  barcode: 'Штрихкод',
+                  footer: 'Цена'
+                };
+                return (
+                  <div key={pid} className="inline-flex items-center gap-0.5 rounded-[8px] bg-fill px-2 py-1 text-[12px] font-medium">
+                    <span>{titles[pid]}</span>
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      onClick={() =>
+                        setPartOrder((arr) => {
+                          const n = [...arr];
+                          [n[idx - 1], n[idx]] = [n[idx], n[idx - 1]];
+                          return n;
+                        })
+                      }
+                      className="h-5 w-5 rounded hover:bg-white flex items-center justify-center disabled:opacity-30 cursor-pointer"
+                    >
+                      <ArrowUp className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === partOrder.length - 1}
+                      onClick={() =>
+                        setPartOrder((arr) => {
+                          const n = [...arr];
+                          [n[idx + 1], n[idx]] = [n[idx], n[idx + 1]];
+                          return n;
+                        })
+                      }
+                      className="h-5 w-5 rounded hover:bg-white flex items-center justify-center disabled:opacity-30 cursor-pointer"
+                    >
+                      <ArrowDown className="h-3 w-3" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
           <section className="lg:col-span-7 t-panel overflow-hidden" data-tour="labels-list">
@@ -427,7 +573,7 @@ export function LabelPrintPanel({ products, onNotify }: LabelPrintPanelProps) {
           >
             <div className="h-12 px-4 border-b border-line flex items-center justify-between">
               <h2 className="section-title">Так будет на этикетке</h2>
-              <span className="text-[13px] text-muted tabular-nums">{labelSize.replace('x', '×')} мм</span>
+              <span className="text-[13px] text-muted tabular-nums">{effW}×{effH} мм</span>
             </div>
 
             <div className="p-4 bg-fill min-h-[280px]">
@@ -441,9 +587,15 @@ export function LabelPrintPanel({ products, onNotify }: LabelPrintPanelProps) {
                       product={item.product}
                       code={item.code}
                       codeType={codeType}
-                      size={labelSize}
+                      widthMm={effW}
+                      heightMm={effH}
                       showPrice={showPrice}
                       showSku={showSku}
+                      showLogo={showLogo}
+                      storeLogo={settings?.store_logo}
+                      companyName={settings?.company_name}
+                      align={labelAlign}
+                      order={partOrder}
                     />
                   ))}
                   {hiddenInPreview > 0 && (
@@ -478,9 +630,15 @@ export function LabelPrintPanel({ products, onNotify }: LabelPrintPanelProps) {
               product={item.product}
               code={item.code}
               codeType={codeType}
-              size={labelSize}
+              widthMm={effW}
+              heightMm={effH}
               showPrice={showPrice}
               showSku={showSku}
+              showLogo={showLogo}
+              storeLogo={settings?.store_logo}
+              companyName={settings?.company_name}
+              align={labelAlign}
+              order={partOrder}
             />
           ))}
         </div>,

@@ -1,4 +1,4 @@
-export type Role = 'invoice' | 'products' | 'office' | 'warehouse' | 'labels' | 'owner';
+export type Role = 'invoice' | 'products' | 'office' | 'warehouse' | 'receiving' | 'labels' | 'owner';
 
 export type PriceTier = 'wholesale' | 'bulk';
 
@@ -14,6 +14,8 @@ export interface Settings {
   phone: string;
   invoice_note: string;
   next_order_num?: string;
+  store_logo?: string;
+  receipt_template?: string;
 }
 
 export interface Product {
@@ -31,6 +33,129 @@ export interface Product {
   stock: number;
   emoji: string;
   created_at?: string;
+  /** Последняя закупочная цена (из приёмки или вручную) */
+  purchase_price: number;
+  /** Свой порог «заканчивается» */
+  min_stock: number;
+  brand: string;
+  /** «Оригинал», «Копия»… — различает товары с одним штрихкодом */
+  variant: string;
+  /** /photos/… или пусто */
+  photo: string;
+  track_expiry: number;
+  note: string;
+  /** Доп. штрихкоды: qty — сколько штук означает один скан */
+  extra_barcodes: { code: string; qty: number }[];
+}
+
+export interface Supplier {
+  id: number;
+  name: string;
+  phone: string;
+  bin: string;
+  city: string;
+  notes: string;
+  /** Наш долг поставщику */
+  debt: number;
+  receipts_count?: number;
+  last_receipt_at?: string | null;
+  created_at?: string;
+}
+
+export interface SupplierTransaction {
+  id: number;
+  supplier_id: number;
+  receipt_id: number | null;
+  receipt_number?: string | null;
+  type: 'receipt' | 'payment' | 'adjustment';
+  amount: number;
+  payment_method: string;
+  note: string;
+  created_at: string;
+}
+
+export type ReceiptStatus = 'open' | 'review' | 'posted' | 'cancelled';
+
+export interface Receipt {
+  id: number;
+  receipt_number: string;
+  supplier_id: number | null;
+  supplier_name: string;
+  supplier_doc: string;
+  status: ReceiptStatus;
+  comment: string;
+  created_by: string;
+  created_at: string;
+  submitted_at: string | null;
+  submitted_by: string;
+  posted_at: string | null;
+  posted_by: string;
+  total_cost: number;
+  paid_amount: number;
+  payment_method: string;
+  items_count?: number;
+  total_qty?: number;
+  new_count?: number;
+}
+
+export interface ReceiptItem {
+  id: number;
+  receipt_id: number;
+  /** null — новый товар, появится в каталоге при проведении */
+  product_id: number | null;
+  product_name: string;
+  barcode: string;
+  box_barcode: string;
+  pack_size: number;
+  unit: string;
+  shelf: string;
+  category: string;
+  brand: string;
+  variant: string;
+  qty: number;
+  cost_price: number;
+  new_wholesale_price: number | null;
+  new_bulk_price: number | null;
+  expiry_date: string;
+  batch: string;
+  current_stock: number | null;
+  current_wholesale: number | null;
+  current_bulk: number | null;
+  current_purchase: number | null;
+  track_expiry: number | null;
+  photo: string | null;
+}
+
+export interface ReceiptDetails {
+  receipt: Receipt;
+  items: ReceiptItem[];
+  supplier: Supplier | null;
+}
+
+export interface StockMove {
+  id: number;
+  product_id: number;
+  type: 'receipt' | 'issue' | 'adjust' | 'writeoff' | 'initial';
+  qty: number;
+  stock_after: number;
+  ref_type: string;
+  ref_id: number | null;
+  ref_number: string;
+  note: string;
+  user_name: string;
+  created_at: string;
+}
+
+export interface ProductBatch {
+  id: number;
+  product_id: number;
+  receipt_id: number | null;
+  receipt_number: string;
+  batch: string;
+  expiry_date: string;
+  qty: number;
+  cost_price: number;
+  created_at: string;
 }
 
 export interface Client {
@@ -152,6 +277,9 @@ export interface ReportSummary {
   totalPaid: number;
   totalOrderDebt: number;
   totalReceivables: number;
+  totalSupplierDebt?: number;
+  grossProfit?: number;
+  profitSalesCovered?: number;
   statusCounts: {
     new: number;
     ready: number;

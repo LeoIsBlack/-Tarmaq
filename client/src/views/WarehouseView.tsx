@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { ProgressBar } from '@astryxdesign/core/ProgressBar';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { useFreshKeys } from '../hooks/useFreshKeys';
 import { ArrowLeft, Camera, CheckCircle2, Minus, PackageCheck, Printer, QrCode, ScanLine, XCircle } from 'lucide-react';
+import { Banner } from '../components/ui21st/Banner';
+import { CircleProgress } from '../components/ui21st/CircleProgress';
+import { OrderPayBadge } from '../components/PayIcon';
 import type { Client, Order, OrderItem, Product, Settings } from '../types';
 import {
   apiFetch,
@@ -11,8 +16,7 @@ import {
   hasPhysicalKeyboard,
   isToday,
   orderStatusMeta,
-  orderVersion,
-  paymentMeta
+  orderVersion
 } from '../lib/api';
 import { useBarcodeWedge } from '../hooks/useBarcodeWedge';
 import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
@@ -340,8 +344,6 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
     const leftUnits = totalUnits - pickedUnits;
     const allPicked = leftUnits === 0;
     const canIssue = !isIssued && !isCancelled && !isUnpaid && allPicked;
-    const pay = paymentMeta(order);
-    const pct = totalUnits > 0 ? Math.round((pickedUnits / totalUnits) * 100) : 0;
     // Непроверенные сверху и по полкам — так короче путь по складу
     const sortedItems = [...items].sort((a, b) => {
       const da = a.picked_qty >= a.qty ? 1 : 0;
@@ -353,7 +355,12 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
     return (
       <div className="space-y-3 max-w-3xl mx-auto pb-4">
         <div className="flex items-center gap-2">
-          <button type="button" onClick={() => setActiveData(null)} className="t-btn-secondary !px-3" aria-label="К очереди">
+          <button
+            type="button"
+            onClick={() => setActiveData(null)}
+            className="t-btn-secondary !px-3 !bg-white !border !border-line hover:!bg-fill-2"
+            aria-label="К очереди"
+          >
             <ArrowLeft className="h-4 w-4" />
             <span className="hidden sm:inline">Очередь</span>
           </button>
@@ -363,11 +370,11 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
               {order.client_name} · {formatTenge(order.total_amount)}
             </div>
           </div>
-          {!isUnpaid && !isCancelled && <span className={`t-badge ${pay.badgeClass}`}>{pay.label}</span>}
+          {!isUnpaid && !isCancelled && <OrderPayBadge order={order} />}
           <button
             type="button"
             onClick={() => setInvoiceOpen(true)}
-            className="t-btn-secondary !px-3"
+            className="t-btn-secondary !px-3 !bg-white !border !border-line hover:!bg-fill-2"
             aria-label="Печать накладной A4"
             title="Печать A4"
           >
@@ -376,49 +383,59 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
         </div>
 
         {isIssued && warnIssued && (
-          <div className="t-panel p-4 !bg-danger-soft" role="alert">
+          <Banner variant="danger" size="lg" role="alert">
             <div className="text-[17px] font-bold text-danger">Уже выдана. Повторно не выдавать</div>
             <div className="text-[14px] text-ink mt-0.5">
               {formatDateTime(order.issued_at)} · {order.issued_by || 'Кладовщик'}
             </div>
-          </div>
+          </Banner>
         )}
 
         {isIssued && !warnIssued && (
-          <div className="t-panel p-4 flex items-center gap-3">
-            <CheckCircle2 className="h-6 w-6 shrink-0 text-success" />
-            <div className="min-w-0">
-              <div className="text-[16px] font-semibold text-ink">Выдана</div>
-              <div className="text-[13px] text-muted">
-                {formatDateTime(order.issued_at)} · {order.issued_by || 'Кладовщик'}. Можно сканировать следующую накладную.
-              </div>
+          <Banner
+            variant="success"
+            size="lg"
+            icon={<CheckCircle2 className="h-6 w-6 text-success" />}
+          >
+            <div className="text-[16px] font-semibold text-ink">Выдана</div>
+            <div className="text-[13px] text-muted">
+              {formatDateTime(order.issued_at)} · {order.issued_by || 'Кладовщик'}. Можно сканировать следующую накладную.
             </div>
-          </div>
+          </Banner>
         )}
 
         {isCancelled && (
-          <div className="t-panel p-4 !bg-danger-soft" role="alert">
+          <Banner variant="danger" size="lg" role="alert">
             <div className="text-[17px] font-bold text-danger">Накладная отменена. Не выдавать</div>
-          </div>
+          </Banner>
         )}
 
         {!isIssued && !isCancelled && isUnpaid && (
-          <div className="t-panel p-4 !bg-warning-soft" role="alert">
+          <Banner variant="warning" size="lg" role="alert">
             <div className="text-[17px] font-bold text-warning">Не оплачена</div>
             <div className="text-[14px] text-ink mt-0.5">
               Отправьте клиента к продавцу. Как только оплату примут, экран обновится сам.
             </div>
-          </div>
+          </Banner>
         )}
 
         {!isIssued && !isCancelled && (
           <div className="t-panel p-4 sm:p-5 space-y-3">
             <div className="flex items-end justify-between gap-3">
-              <div>
-                <div className="text-[13px] text-muted">Проверено</div>
-                <div className="text-[28px] font-bold tracking-tight tabular-nums leading-none mt-1">
-                  {pickedUnits}
-                  <span className="text-muted"> из {totalUnits} шт</span>
+              <div className="flex items-center gap-3">
+                <CircleProgress
+                  progress={totalUnits > 0 ? pickedUnits / totalUnits : 0}
+                  size={38}
+                  radius={15}
+                  strokeWidth={3.5}
+                  indicatorClassName={allPicked ? 'text-success' : 'text-accent'}
+                />
+                <div>
+                  <div className="text-[13px] text-muted">Проверено</div>
+                  <div className="text-[28px] font-bold tracking-tight tabular-nums leading-none mt-1">
+                    {pickedUnits}
+                    <span className="text-muted"> из {totalUnits} шт</span>
+                  </div>
                 </div>
               </div>
               <button type="button" onClick={() => setScannerOpen(true)} className="t-btn-secondary">
@@ -426,19 +443,13 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
                 Камера
               </button>
             </div>
-            <div
-              className="h-2.5 w-full rounded-full bg-line overflow-hidden"
-              role="progressbar"
-              aria-valuemin={0}
-              aria-valuemax={totalUnits}
-              aria-valuenow={pickedUnits}
-              aria-label="Проверено товаров"
-            >
-              <div
-                className={`h-full rounded-full transition-[width] duration-300 ${allPicked ? 'bg-success' : 'bg-accent'}`}
-                style={{ width: `${pct}%` }}
-              />
-            </div>
+            <ProgressBar
+              label="Проверено товаров"
+              isLabelHidden
+              value={pickedUnits}
+              max={Math.max(1, totalUnits)}
+              variant={allPicked ? 'success' : 'accent'}
+            />
             <div
               key={lastScan ? `${lastScan.ok}-${lastScan.text}-${pickedUnits}` : 'idle'}
               className={`rounded-[12px] px-3.5 py-3 text-[15px] font-medium flex items-center gap-2.5 ${
@@ -604,6 +615,7 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
           items={items}
           client={client}
           settings={settings}
+          onSettingsSaved={() => void onRefreshAll()}
           onClose={() => setInvoiceOpen(false)}
           onNotify={(title, detail) => onNotify('info', title, detail)}
         />
@@ -615,7 +627,12 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
   return (
     <div className="space-y-3">
       <div className="kpi-strip grid-cols-3" data-tour="wh-kpi">
-        <KpiCard label="К выдаче" value={String(kpis.ready)} hint="Оплачены" />
+        <KpiCard
+          label="К выдаче"
+          value={String(kpis.ready)}
+          hint="Оплачены"
+          progress={pendingOrders.length > 0 ? kpis.ready / pendingOrders.length : undefined}
+        />
         <KpiCard
           label="Ждут оплаты"
           value={String(kpis.waiting)}
@@ -627,22 +644,15 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
 
       <div className="t-toolbar">
         <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
-          <div className="t-tabs">
-            <button
-              type="button"
-              onClick={() => setQueueTab('pending')}
-              className={`t-tab ${queueTab === 'pending' ? 't-tab-active' : ''}`}
-            >
-              Очередь ({pendingOrders.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setQueueTab('issued')}
-              className={`t-tab ${queueTab === 'issued' ? 't-tab-active' : ''}`}
-            >
-              Выдано ({issuedOrders.length})
-            </button>
-          </div>
+          <SegmentedControl
+            label="Очередь выдачи со склада"
+            size="md"
+            value={queueTab}
+            onChange={(v) => setQueueTab(v as 'pending' | 'issued')}
+          >
+            <SegmentedControlItem value="pending" label={`Очередь (${pendingOrders.length})`} />
+            <SegmentedControlItem value="issued" label={`Выдано (${issuedOrders.length})`} />
+          </SegmentedControl>
 
           <div className="relative flex-1 min-w-[220px] max-w-md" data-tour="wh-scan">
             <QrCode className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />

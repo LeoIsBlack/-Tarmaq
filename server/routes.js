@@ -1,86 +1,65 @@
 import express from 'express';
 import crypto from 'node:crypto';
-import { db, getAllSettings, runInTransaction } from './db.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { db, getAllSettings, photosDir, recordStockMove, runInTransaction } from './db.js';
 import { broadcast } from './sse.js';
 import { generateKazakhEan13 } from './ean13.js';
 import { getLanUrls } from './network.js';
+import {
+  HttpError,
+  MAX_LINE_QTY,
+  MAX_ORDER_TOTAL,
+  MAX_PACK,
+  MAX_PRICE,
+  MAX_STOCK,
+  attachExtras,
+  barcodeError,
+  checkProductCodes,
+  cleanStr,
+  codeInUse,
+  fmtLimit,
+  getProduct,
+  lookupCode,
+  nextAutoSku,
+  normalizeScan,
+  nullableStr,
+  parseExtras,
+  phoneError,
+  productLabel,
+  saveExtras,
+  toInt,
+  toNum
+} from './catalog.js';
+import { createInventoryRoutes } from './inventory.js';
 
-// Ошибка с HTTP-статусом: её текст показывается пользователю как есть
-export class HttpError extends Error {
-  constructor(status, code, message) {
-    super(message);
-    this.status = status;
-    this.code = code;
-  }
-}
+export { HttpError };
 
 // Нарушение уникальности в SQLite → понятная фраза вместо «UNIQUE constraint failed»
 function dbErrorMessage(err) {
   const m = String(err?.message || '');
-  if (m.includes('products.box_barcode')) return 'Этот штрихкод коробки уже есть у другого товара';
-  if (m.includes('products.barcode')) return 'Этот штрихкод уже есть у другого товара';
   if (m.includes('products.sku')) return 'Такой артикул уже есть у другого товара';
   return 'Не удалось сохранить товар';
 }
 
+const STOCK_REASONS = {
+  inventory: 'Инвентаризация',
+  defect: 'Брак',
+  expired: 'Просрочка',
+  lost: 'Недостача',
+  found: 'Излишек',
+  other: 'Другое'
+};
+
 export function createApiRouter(port) {
   const router = express.Router();
 
-  const cleanStr = (val, fallback = '') =>
-    val === undefined || val === null ? fallback : String(val).trim();
-
-  const nullableStr = (val) => {
-    const s = cleanStr(val, '');
-    return s.length > 0 ? s : null;
-  };
-
-  const toNum = (val, fallback = 0) => {
-    const n = Number(val);
-    return Number.isFinite(n) ? n : fallback;
-  };
-
-  const toInt = (val, fallback = 0) => Math.trunc(toNum(val, fallback));
-
-  // Пределы для оптовой базы (те же в client/src/lib/limits.ts)
-  const MAX_PRICE = 100_000_000;
-  const MAX_LINE_QTY = 99_999;
-  const MAX_STOCK = 9_999_999;
-  const MAX_PACK = 10_000;
-  const MAX_ORDER_TOTAL = 100_000_000; // одна накладная, ₸
-  const fmtLimit = (n) => n.toLocaleString('ru-RU');
-
   /** Проверка цен, коробки и остатка товара; возвращает текст ошибки или null */
-  const productLimitError = ({ wholesale, bulk, pack, stock }) => {
-    if (wholesale > MAX_PRICE || bulk > MAX_PRICE) return `Цена не больше ${fmtLimit(MAX_PRICE)} ₸`;
+  const productLimitError = ({ wholesale, bulk, pack, stock, purchase = 0 }) => {
+    if (wholesale > MAX_PRICE || bulk > MAX_PRICE || purchase > MAX_PRICE) return `Цена не больше ${fmtLimit(MAX_PRICE)} ₸`;
+    if (purchase < 0) return 'Закупочная цена не может быть отрицательной';
     if (pack > MAX_PACK) return `В коробке не больше ${fmtLimit(MAX_PACK)} шт`;
     if (stock < 0 || stock > MAX_STOCK) return `Остаток от 0 до ${fmtLimit(MAX_STOCK)}`;
-    return null;
-  };
-
-  // Штрихкод: только цифры, 8–14 знаков (EAN-8, UPC-12, EAN-13, ITF-14)
-  const barcodeError = (raw, label = 'Штрихкод') => {
-    const s = cleanStr(raw, '');
-    if (!s) return null;
-    return /^\d{8,14}$/.test(s) ? null : `${label}: от 8 до 14 цифр`;
-  };
-  // Сканер прислал один код несколько раз подряд — оставляем один
-  const normalizeScan = (raw) => {
-    const s = cleanStr(raw, '').replace(/\s+/g, '');
-    if (/^\d+$/.test(s) && s.length > 14) {
-      for (let len = 8; len <= 14; len++) {
-        if (s.length % len === 0 && s === s.slice(0, len).repeat(s.length / len)) return s.slice(0, len);
-      }
-    }
-    return s;
-  };
-
-  /** Телефон: только цифры, +, пробелы, скобки, дефис; если указан — 10–12 цифр */
-  const phoneError = (raw) => {
-    const s = cleanStr(raw, '');
-    if (!s) return null;
-    if (!/^[+\d\s()-]*$/.test(s)) return 'В телефоне могут быть только цифры';
-    const digits = s.replace(/\D/g, '').length;
-    if (digits < 10 || digits > 12) return 'Телефон: 10–12 цифр, например +7 701 123 45 67';
     return null;
   };
 
@@ -96,43 +75,12 @@ export function createApiRouter(port) {
     return { order, items, client };
   }
 
-  function barcodeExists(code, excludeProductId = null) {
-    if (!code) return false;
-    const row = excludeProductId
-      ? db
-          .prepare('SELECT id FROM products WHERE (barcode = ? OR box_barcode = ?) AND id != ?')
-          .get(code, code, excludeProductId)
-      : db.prepare('SELECT id FROM products WHERE barcode = ? OR box_barcode = ?').get(code, code);
-    return Boolean(row);
-  }
-
-  // Штрихкод штуки и коробки не должны совпадать между собой и с кодами других товаров:
-  // иначе скан добавит не тот товар или не то количество
-  function barcodeConflict(barcode, boxBarcode, excludeProductId) {
-    if (barcode && boxBarcode && barcode === boxBarcode) {
-      return 'Штрихкод штуки и штрихкод коробки должны различаться';
-    }
-    if (barcode && barcodeExists(barcode, excludeProductId)) {
-      return `Штрихкод ${barcode} уже есть у другого товара`;
-    }
-    if (boxBarcode && barcodeExists(boxBarcode, excludeProductId)) {
-      return `Штрихкод ${boxBarcode} уже есть у другого товара`;
-    }
-    return null;
-  }
-
-  // Артикул по порядку: SKU-0001, SKU-0002… — без совпадений при быстром добавлении
-  function nextAutoSku() {
-    for (let n = db.prepare('SELECT COUNT(*) AS c FROM products').get().c + 1; ; n += 1) {
-      const sku = `SKU-${String(n).padStart(4, '0')}`;
-      if (!db.prepare('SELECT 1 FROM products WHERE sku = ?').get(sku)) return sku;
-    }
-  }
+  const allProducts = () => attachExtras(db.prepare('SELECT * FROM products ORDER BY category ASC, name ASC').all());
 
   // ---------------- BOOTSTRAP ----------------
   router.get('/bootstrap', (req, res) => {
     const settings = getAllSettings();
-    const products = db.prepare('SELECT * FROM products ORDER BY category ASC, name ASC').all();
+    const products = allProducts();
     const clients = db
       .prepare(`
         SELECT c.*,
@@ -157,7 +105,7 @@ export function createApiRouter(port) {
   router.get('/products', (req, res) => {
     const q = cleanStr(req.query.q).toLowerCase();
     const category = cleanStr(req.query.category);
-    let rows = db.prepare('SELECT * FROM products ORDER BY category ASC, name ASC').all();
+    let rows = allProducts();
     if (category && category !== 'Все') {
       rows = rows.filter((p) => p.category === category);
     }
@@ -165,6 +113,7 @@ export function createApiRouter(port) {
       rows = rows.filter(
         (p) =>
           p.name.toLowerCase().includes(q) ||
+          (p.brand && p.brand.toLowerCase().includes(q)) ||
           (p.sku && p.sku.toLowerCase().includes(q)) ||
           (p.barcode && p.barcode.toLowerCase().includes(q)) ||
           (p.box_barcode && p.box_barcode.toLowerCase().includes(q)) ||
@@ -174,104 +123,115 @@ export function createApiRouter(port) {
     res.json({ products: rows });
   });
 
+  // Один код может быть у оригинала и копии — тогда matches > 1 и выбирает человек
   router.get('/products/lookup', (req, res) => {
     const code = normalizeScan(req.query.code);
     if (!code) {
       return res.status(400).json({ error: 'MISSING_CODE', message: 'Не указан штрихкод' });
     }
-    const byBox = db.prepare('SELECT * FROM products WHERE box_barcode = ?').get(code);
-    if (byBox) {
-      return res.json({
-        product: byBox,
-        matchType: 'box',
-        suggestedQty: Math.max(1, byBox.pack_size || 1)
-      });
+    const matches = lookupCode(code).map((m) => ({
+      product: getProduct(m.product.id),
+      matchType: m.matchType,
+      suggestedQty: m.qty
+    }));
+    if (matches.length === 0) {
+      return res.status(404).json({ error: 'NOT_FOUND', message: `Товар со штрихкодом «${code}» не найден` });
     }
-    const byUnit = db
-      .prepare('SELECT * FROM products WHERE barcode = ? OR LOWER(sku) = LOWER(?)')
-      .get(code, code);
-    if (byUnit) {
-      return res.json({
-        product: byUnit,
-        matchType: 'unit',
-        suggestedQty: 1
-      });
-    }
-    return res.status(404).json({
-      error: 'NOT_FOUND',
-      message: `Товар со штрихкодом «${code}» не найден`
-    });
+    res.json({ ...matches[0], matches });
   });
 
   router.post('/products/generate-barcode', (req, res) => {
-    const barcode = generateKazakhEan13((c) => barcodeExists(c));
+    const barcode = generateKazakhEan13((c) => codeInUse(c));
     res.json({ barcode });
   });
 
+  /** Поля карточки, общие для создания и правки. existing — текущий товар при правке. */
+  function readProductBody(body, existing = null) {
+    const pick = (key, fallback) => (body[key] !== undefined ? body[key] : existing ? existing[key] : fallback);
+    const name = cleanStr(pick('name', ''));
+    if (!name) throw new HttpError(400, 'VALIDATION', 'Введите название товара');
+    const wholesale = Math.max(0, toNum(pick('wholesale_price', 0), 0));
+    if (wholesale <= 0) throw new HttpError(400, 'VALIDATION', 'Укажите оптовую цену');
+    // Пустая или нулевая цена крупного опта = цена опта, иначе товар уйдёт крупному клиенту за 0 ₸
+    const bulkRaw = toNum(pick('bulk_price', 0), 0);
+    const bulk = bulkRaw > 0 ? bulkRaw : wholesale;
+    const pricesChanged = !existing || wholesale !== existing.wholesale_price || bulk !== existing.bulk_price;
+    if (pricesChanged && bulk > wholesale) {
+      throw new HttpError(400, 'VALIDATION', 'Крупный опт не может быть дороже опта');
+    }
+    const purchase = Math.max(0, toNum(pick('purchase_price', 0), 0));
+    const pack = Math.max(1, toInt(pick('pack_size', 1), 1));
+    const limitErr = productLimitError({ wholesale, bulk, pack, stock: 0, purchase });
+    if (limitErr) throw new HttpError(400, 'VALIDATION', limitErr);
+    const minStock = Math.max(0, Math.min(MAX_STOCK, toInt(pick('min_stock', 10), 10)));
+    return {
+      name,
+      sku: nullableStr(pick('sku', null)),
+      barcode: nullableStr(normalizeScan(pick('barcode', ''))),
+      box_barcode: nullableStr(normalizeScan(pick('box_barcode', ''))),
+      pack_size: pack,
+      unit: cleanStr(pick('unit', 'шт'), 'шт') || 'шт',
+      category: cleanStr(pick('category', 'Общее'), 'Общее') || 'Общее',
+      shelf: cleanStr(pick('shelf', ''), ''),
+      wholesale_price: wholesale,
+      bulk_price: bulk,
+      purchase_price: purchase,
+      min_stock: minStock,
+      brand: cleanStr(pick('brand', ''), '').slice(0, 80),
+      variant: cleanStr(pick('variant', ''), '').slice(0, 40),
+      track_expiry: pick('track_expiry', 0) ? 1 : 0,
+      note: cleanStr(pick('note', ''), '').slice(0, 500),
+      emoji: cleanStr(pick('emoji', '📦'), '📦') || '📦'
+    };
+  }
+
   router.post('/products', (req, res) => {
     const body = req.body || {};
-    const name = cleanStr(body.name);
-    if (!name) {
-      return res.status(400).json({ error: 'VALIDATION', message: 'Введите название товара' });
+    const f = readProductBody(body);
+    const extras = parseExtras(body.extra_barcodes);
+    const stock = toInt(body.stock, 0);
+    if (stock < 0 || stock > MAX_STOCK) {
+      throw new HttpError(400, 'VALIDATION', `Остаток от 0 до ${fmtLimit(MAX_STOCK)}`);
     }
-    const wholesale = toNum(body.wholesale_price, -1);
-    if (wholesale <= 0) {
-      return res.status(400).json({ error: 'VALIDATION', message: 'Укажите оптовую цену' });
-    }
-    // Пустая или нулевая цена крупного опта = цена опта, иначе товар уйдёт крупному клиенту за 0 ₸
-    const bulkRaw = toNum(body.bulk_price, 0);
-    const bulk = bulkRaw > 0 ? bulkRaw : wholesale;
-    if (bulk > wholesale) {
-      return res.status(400).json({ error: 'VALIDATION', message: 'Крупный опт не может быть дороже опта' });
-    }
-    const limitErr = productLimitError({
-      wholesale,
-      bulk,
-      pack: toInt(body.pack_size, 1),
-      stock: toInt(body.stock, 0)
+    checkProductCodes({
+      barcode: f.barcode,
+      boxBarcode: f.box_barcode,
+      extras,
+      excludeId: null,
+      allowShared: Boolean(body.allow_shared_barcode),
+      variant: f.variant
     });
-    if (limitErr) {
-      return res.status(400).json({ error: 'VALIDATION', message: limitErr });
-    }
-    const ownBarcode = nullableStr(body.barcode);
-    const boxBarcode = nullableStr(body.box_barcode);
-    const codeErr = barcodeError(ownBarcode) || barcodeError(boxBarcode, 'Штрихкод коробки');
-    if (codeErr) {
-      return res.status(400).json({ error: 'VALIDATION', message: codeErr });
-    }
-    const conflict = barcodeConflict(ownBarcode, boxBarcode, null);
-    if (conflict) {
-      return res.status(400).json({ error: 'DUPLICATE_BARCODE', message: conflict });
-    }
-    const barcode = ownBarcode || generateKazakhEan13((c) => barcodeExists(c));
-    const sku = nullableStr(body.sku) || nextAutoSku();
+    // Без своего штрихкода товару создаётся казахстанский EAN-13
+    const barcode = f.barcode || generateKazakhEan13((c) => codeInUse(c));
+    const sku = f.sku || nextAutoSku();
 
+    let productId;
     try {
-      const info = db
-        .prepare(`
-          INSERT INTO products (name, sku, barcode, box_barcode, pack_size, unit, category, shelf, wholesale_price, bulk_price, stock, emoji)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `)
-        .run(
-          name,
-          sku,
-          barcode,
-          boxBarcode,
-          Math.max(1, toInt(body.pack_size, 1)),
-          cleanStr(body.unit, 'шт') || 'шт',
-          cleanStr(body.category, 'Общее') || 'Общее',
-          cleanStr(body.shelf, ''),
-          wholesale,
-          bulk,
-          toInt(body.stock, 0),
-          cleanStr(body.emoji, '📦') || '📦'
-        );
-      const product = db.prepare('SELECT * FROM products WHERE id = ?').get(Number(info.lastInsertRowid));
-      broadcast('products_updated', { productId: product.id });
-      res.status(201).json({ product });
+      productId = runInTransaction(() => {
+        const info = db
+          .prepare(`
+            INSERT INTO products (name, sku, barcode, box_barcode, pack_size, unit, category, shelf, wholesale_price, bulk_price, stock, emoji,
+              purchase_price, min_stock, brand, variant, track_expiry, note)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `)
+          .run(
+            f.name, sku, barcode, f.box_barcode, f.pack_size, f.unit, f.category, f.shelf, f.wholesale_price, f.bulk_price,
+            stock, f.emoji, f.purchase_price, f.min_stock, f.brand, f.variant, f.track_expiry, f.note
+          );
+        const id = Number(info.lastInsertRowid);
+        saveExtras(id, extras);
+        if (stock > 0) {
+          recordStockMove({ productId: id, type: 'initial', qty: stock, note: 'Начальный остаток', userName: cleanStr(body.user_name) });
+        }
+        return id;
+      });
     } catch (err) {
-      res.status(400).json({ error: 'DUPLICATE_OR_INVALID', message: dbErrorMessage(err) });
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(400, 'DUPLICATE_OR_INVALID', dbErrorMessage(err));
     }
+    const product = getProduct(productId);
+    broadcast('products_updated', { productId });
+    res.status(201).json({ product });
   });
 
   router.put('/products/:id', (req, res) => {
@@ -281,81 +241,179 @@ export function createApiRouter(port) {
       return res.status(404).json({ error: 'NOT_FOUND', message: 'Товар не найден' });
     }
     const body = req.body || {};
-    const name = cleanStr(body.name, existing.name);
-    if (!name) {
-      return res.status(400).json({ error: 'VALIDATION', message: 'Название не может быть пустым' });
-    }
-    // проверяем только изменённые коды, чтобы старая запись не мешала поправить цену
-    const codeErr =
-      (body.barcode != null && cleanStr(body.barcode) !== (existing.barcode || '') ? barcodeError(body.barcode) : null) ||
-      (body.box_barcode != null && cleanStr(body.box_barcode) !== (existing.box_barcode || '')
-        ? barcodeError(body.box_barcode, 'Штрихкод коробки')
-        : null);
-    if (codeErr) {
-      return res.status(400).json({ error: 'VALIDATION', message: codeErr });
-    }
-    const conflict = barcodeConflict(
-      nullableStr(body.barcode ?? existing.barcode),
-      nullableStr(body.box_barcode ?? existing.box_barcode),
-      id
-    );
-    if (conflict) {
-      return res.status(400).json({ error: 'DUPLICATE_BARCODE', message: conflict });
-    }
-    const wholesale = Math.max(0, toNum(body.wholesale_price ?? existing.wholesale_price, 0));
-    if (wholesale <= 0) {
-      return res.status(400).json({ error: 'VALIDATION', message: 'Укажите оптовую цену' });
-    }
-    const bulkRaw = toNum(body.bulk_price ?? existing.bulk_price, 0);
-    const bulk = bulkRaw > 0 ? bulkRaw : wholesale;
-    const pricesChanged = wholesale !== existing.wholesale_price || bulk !== existing.bulk_price;
-    if (pricesChanged && bulk > wholesale) {
-      return res.status(400).json({ error: 'VALIDATION', message: 'Крупный опт не может быть дороже опта' });
-    }
-    const limitErr = productLimitError({
-      wholesale,
-      bulk,
-      pack: toInt(body.pack_size ?? existing.pack_size, 1),
-      // старый остаток (может уйти в минус после выдачи) не мешает поменять цену
-      stock: body.stock != null && toInt(body.stock, 0) !== existing.stock ? toInt(body.stock, 0) : 0
+    const f = readProductBody(body, existing);
+    const extras =
+      body.extra_barcodes !== undefined
+        ? parseExtras(body.extra_barcodes)
+        : db.prepare('SELECT code, qty FROM product_barcodes WHERE product_id = ?').all(id);
+    // Старый код у товара мог быть неправильной длины — проверяем только изменённые и новые
+    const oldExtras = new Set(db.prepare('SELECT code FROM product_barcodes WHERE product_id = ?').all(id).map((r) => r.code));
+    checkProductCodes({
+      barcode: f.barcode !== existing.barcode ? f.barcode : null,
+      boxBarcode: f.box_barcode !== existing.box_barcode ? f.box_barcode : null,
+      extras: extras.filter((e) => !oldExtras.has(e.code)),
+      excludeId: id,
+      allowShared: Boolean(body.allow_shared_barcode),
+      variant: f.variant
     });
-    if (limitErr) {
-      return res.status(400).json({ error: 'VALIDATION', message: limitErr });
+    const allOwn = [f.barcode, f.box_barcode, ...extras.map((e) => e.code)].filter(Boolean);
+    if (new Set(allOwn).size !== allOwn.length) {
+      throw new HttpError(400, 'VALIDATION', 'Штрихкоды товара не должны повторяться: у штуки, коробки и доп. кодов — разные');
+    }
+    // Остаток меняется только с причиной (POST /products/:id/stock). Старые клиенты присылают stock — учитываем как инвентаризацию.
+    const stockGiven = body.stock !== undefined && body.stock !== null && toInt(body.stock, existing.stock) !== existing.stock;
+    const nextStock = stockGiven ? toInt(body.stock, 0) : existing.stock;
+    if (stockGiven && (nextStock < 0 || nextStock > MAX_STOCK)) {
+      throw new HttpError(400, 'VALIDATION', `Остаток от 0 до ${fmtLimit(MAX_STOCK)}`);
     }
     try {
-      db.prepare(`
-        UPDATE products
-        SET name = ?, sku = ?, barcode = ?, box_barcode = ?, pack_size = ?, unit = ?, category = ?, shelf = ?, wholesale_price = ?, bulk_price = ?, stock = ?, emoji = ?
-        WHERE id = ?
-      `).run(
-        name,
-        nullableStr(body.sku ?? existing.sku),
-        nullableStr(body.barcode ?? existing.barcode),
-        nullableStr(body.box_barcode ?? existing.box_barcode),
-        Math.max(1, toInt(body.pack_size ?? existing.pack_size, 1)),
-        cleanStr(body.unit ?? existing.unit, 'шт') || 'шт',
-        cleanStr(body.category ?? existing.category, 'Общее') || 'Общее',
-        cleanStr(body.shelf ?? existing.shelf, ''),
-        wholesale,
-        bulk,
-        toInt(body.stock ?? existing.stock, 0),
-        cleanStr(body.emoji ?? existing.emoji, '📦') || '📦',
-        id
-      );
-      const product = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
-      broadcast('products_updated', { productId: id });
-      res.json({ product });
+      runInTransaction(() => {
+        db.prepare(`
+          UPDATE products
+          SET name = ?, sku = ?, barcode = ?, box_barcode = ?, pack_size = ?, unit = ?, category = ?, shelf = ?, wholesale_price = ?, bulk_price = ?,
+              stock = ?, emoji = ?, purchase_price = ?, min_stock = ?, brand = ?, variant = ?, track_expiry = ?, note = ?
+          WHERE id = ?
+        `).run(
+          f.name, f.sku, f.barcode, f.box_barcode, f.pack_size, f.unit, f.category, f.shelf, f.wholesale_price, f.bulk_price,
+          nextStock, f.emoji, f.purchase_price, f.min_stock, f.brand, f.variant, f.track_expiry, f.note, id
+        );
+        saveExtras(id, extras);
+        if (stockGiven) {
+          recordStockMove({
+            productId: id,
+            type: 'adjust',
+            qty: nextStock - existing.stock,
+            note: 'Правка остатка в карточке',
+            userName: cleanStr(body.user_name)
+          });
+        }
+      });
     } catch (err) {
-      res.status(400).json({ error: 'UPDATE_FAILED', message: dbErrorMessage(err) });
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(400, 'UPDATE_FAILED', dbErrorMessage(err));
     }
+    const product = getProduct(id);
+    broadcast('products_updated', { productId: id });
+    res.json({ product });
   });
+
+  // Изменение остатка с причиной: инвентаризация (поставить точное число) или списание
+  router.post('/products/:id/stock', (req, res) => {
+    const id = Number(req.params.id);
+    const body = req.body || {};
+    const mode = body.mode === 'writeoff' ? 'writeoff' : 'set';
+    const reasonKey = STOCK_REASONS[body.reason] ? body.reason : mode === 'writeoff' ? 'defect' : 'inventory';
+    const comment = cleanStr(body.comment).slice(0, 200);
+    const qty = toInt(body.qty, -1);
+    if (qty < 0 || qty > MAX_STOCK) {
+      throw new HttpError(400, 'VALIDATION', `Количество от 0 до ${fmtLimit(MAX_STOCK)}`);
+    }
+    const product = runInTransaction(() => {
+      const p = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
+      if (!p) throw new HttpError(404, 'NOT_FOUND', 'Товар не найден');
+      let delta;
+      if (mode === 'writeoff') {
+        if (qty === 0) throw new HttpError(400, 'VALIDATION', 'Сколько списать?');
+        if (qty > Math.max(0, p.stock)) {
+          throw new HttpError(400, 'VALIDATION', `На складе только ${Math.max(0, p.stock)} ${p.unit} — больше списать нельзя`);
+        }
+        delta = -qty;
+      } else {
+        delta = qty - p.stock;
+        if (delta === 0) throw new HttpError(400, 'NO_CHANGE', 'Остаток и так такой');
+      }
+      db.prepare('UPDATE products SET stock = stock + ? WHERE id = ?').run(delta, id);
+      recordStockMove({
+        productId: id,
+        type: mode === 'writeoff' ? 'writeoff' : 'adjust',
+        qty: delta,
+        note: [STOCK_REASONS[reasonKey], comment].filter(Boolean).join(': '),
+        userName: cleanStr(body.user_name)
+      });
+      return getProduct(id);
+    });
+    broadcast('products_updated', { productId: id });
+    res.json({ product });
+  });
+
+  // История движения и партии товара
+  router.get('/products/:id/history', (req, res) => {
+    const id = Number(req.params.id);
+    const product = getProduct(id);
+    if (!product) throw new HttpError(404, 'NOT_FOUND', 'Товар не найден');
+    const moves = db
+      .prepare('SELECT * FROM stock_moves WHERE product_id = ? ORDER BY id DESC LIMIT 300')
+      .all(id);
+    const batches = db
+      .prepare(`SELECT * FROM product_batches WHERE product_id = ? ORDER BY CASE WHEN expiry_date = '' THEN 1 ELSE 0 END, expiry_date ASC, id DESC LIMIT 100`)
+      .all(id);
+    const lastReceipt = db
+      .prepare(`
+        SELECT r.receipt_number, r.supplier_name, r.posted_at, ri.cost_price, ri.qty
+        FROM receipt_items ri JOIN receipts r ON r.id = ri.receipt_id
+        WHERE ri.product_id = ? AND r.status = 'posted'
+        ORDER BY r.posted_at DESC LIMIT 5
+      `)
+      .all(id);
+    res.json({ product, moves, batches, receipts: lastReceipt });
+  });
+
+  // Фото товара: приходит уже уменьшенным (JPEG/WebP data URL), хранится файлом в data/photos
+  router.post('/products/:id/photo', (req, res) => {
+    const id = Number(req.params.id);
+    const p = db.prepare('SELECT id, photo FROM products WHERE id = ?').get(id);
+    if (!p) throw new HttpError(404, 'NOT_FOUND', 'Товар не найден');
+    const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(req.body?.data || ''));
+    if (!m) throw new HttpError(400, 'VALIDATION', 'Нужна картинка JPEG, PNG или WebP');
+    const buf = Buffer.from(m[2], 'base64');
+    if (buf.length > 3 * 1024 * 1024) throw new HttpError(400, 'VALIDATION', 'Фото больше 3 МБ — выберите поменьше');
+    const ext = m[1] === 'jpeg' ? 'jpg' : m[1];
+    const file = `p${id}-${Date.now().toString(36)}.${ext}`;
+    fs.writeFileSync(path.join(photosDir, file), buf);
+    removePhotoFile(p.photo);
+    db.prepare('UPDATE products SET photo = ? WHERE id = ?').run(`/photos/${file}`, id);
+    broadcast('products_updated', { productId: id });
+    res.json({ product: getProduct(id) });
+  });
+
+  router.delete('/products/:id/photo', (req, res) => {
+    const id = Number(req.params.id);
+    const p = db.prepare('SELECT id, photo FROM products WHERE id = ?').get(id);
+    if (!p) throw new HttpError(404, 'NOT_FOUND', 'Товар не найден');
+    removePhotoFile(p.photo);
+    db.prepare("UPDATE products SET photo = '' WHERE id = ?").run(id);
+    broadcast('products_updated', { productId: id });
+    res.json({ product: getProduct(id) });
+  });
+
+  function removePhotoFile(photo) {
+    const name = String(photo || '').replace(/^\/photos\//, '');
+    if (!name || name.includes('/') || name.includes('\\') || name.includes('..')) return;
+    try {
+      fs.unlinkSync(path.join(photosDir, name));
+    } catch {
+      // файла уже нет
+    }
+  }
 
   router.delete('/products/:id', (req, res) => {
     const id = Number(req.params.id);
-    const info = db.prepare('DELETE FROM products WHERE id = ?').run(id);
-    if (info.changes === 0) {
+    const p = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
+    if (!p) {
       return res.status(404).json({ error: 'NOT_FOUND', message: 'Товар не найден' });
     }
+    // В непроведённой приёмке товар ещё ждёт оприходования — удалять нельзя, иначе строка потеряется
+    const openReceipt = db
+      .prepare(`
+        SELECT r.receipt_number FROM receipt_items ri JOIN receipts r ON r.id = ri.receipt_id
+        WHERE ri.product_id = ? AND r.status IN ('open', 'review') LIMIT 1
+      `)
+      .get(id);
+    if (openReceipt) {
+      throw new HttpError(409, 'IN_RECEIPT', `Товар есть в непроведённой приёмке ${openReceipt.receipt_number}`);
+    }
+    db.prepare('DELETE FROM products WHERE id = ?').run(id);
+    removePhotoFile(p.photo);
     broadcast('products_updated', { deletedId: id });
     res.json({ ok: true });
   });
@@ -375,15 +433,17 @@ export function createApiRouter(port) {
     const given = (v) => v !== undefined && v !== null && String(v).trim() !== '';
 
     runInTransaction(() => {
-      const findByBarcode = db.prepare('SELECT * FROM products WHERE barcode = ?');
+      const findByBarcode = db.prepare('SELECT * FROM products WHERE barcode = ? ORDER BY id LIMIT 1');
       const findBySku = db.prepare('SELECT * FROM products WHERE sku = ?');
       const insertStmt = db.prepare(`
-        INSERT INTO products (name, sku, barcode, box_barcode, pack_size, unit, category, shelf, wholesale_price, bulk_price, stock, emoji)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO products (name, sku, barcode, box_barcode, pack_size, unit, category, shelf, wholesale_price, bulk_price, stock, emoji,
+          purchase_price, min_stock, brand, variant)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       const updateStmt = db.prepare(`
         UPDATE products
-        SET name = ?, box_barcode = ?, pack_size = ?, unit = ?, category = ?, shelf = ?, wholesale_price = ?, bulk_price = ?, stock = ?
+        SET name = ?, box_barcode = ?, pack_size = ?, unit = ?, category = ?, shelf = ?, wholesale_price = ?, bulk_price = ?, stock = ?,
+            purchase_price = ?, min_stock = ?, brand = ?, variant = ?
         WHERE id = ?
       `);
 
@@ -404,26 +464,30 @@ export function createApiRouter(port) {
         const shelf = cleanStr(raw.shelf, '');
         const wholesaleIn = Math.max(0, toNum(raw.wholesale_price, 0));
         const bulkIn = Math.max(0, toNum(raw.bulk_price, 0));
+        const purchaseIn = given(raw.purchase_price) ? Math.max(0, toNum(raw.purchase_price, 0)) : null;
+        const minIn = given(raw.min_stock) ? Math.max(0, Math.min(MAX_STOCK, toInt(raw.min_stock, 0))) : null;
+        const brandIn = given(raw.brand) ? cleanStr(raw.brand).slice(0, 80) : null;
+        const variantIn = given(raw.variant) ? cleanStr(raw.variant).slice(0, 40) : null;
         const stockIn = given(raw.stock) ? Math.max(0, toInt(raw.stock, 0)) : null;
         const emoji = cleanStr(raw.emoji, '📦') || '📦';
-        if (productLimitError({ wholesale: wholesaleIn, bulk: bulkIn, pack: packIn ?? 1, stock: stockIn ?? 0 })) {
+        if (productLimitError({ wholesale: wholesaleIn, bulk: bulkIn, pack: packIn ?? 1, stock: stockIn ?? 0, purchase: purchaseIn ?? 0 })) {
           skipped += 1;
           continue;
         }
 
-        let existing = barcode ? findByBarcode.get(barcode) : null;
-        if (!existing && sku) {
-          existing = findBySku.get(sku);
+        let existing = sku ? findBySku.get(sku) : null;
+        if (!existing && barcode) {
+          existing = findByBarcode.get(barcode);
         }
 
         if (existing) {
           const wholesale = wholesaleIn > 0 ? wholesaleIn : existing.wholesale_price;
           // Крупный опт «как опт» следует за новой ценой опта; свой крупный опт сохраняется
-          const bulk =
-            Math.min(
-              wholesale,
-              bulkIn > 0 ? bulkIn : existing.bulk_price === existing.wholesale_price ? wholesale : existing.bulk_price
-            );
+          const bulk = Math.min(
+            wholesale,
+            bulkIn > 0 ? bulkIn : existing.bulk_price === existing.wholesale_price ? wholesale : existing.bulk_price
+          );
+          const nextStock = stockIn ?? existing.stock;
           updateStmt.run(
             name,
             boxBarcode ?? existing.box_barcode,
@@ -433,9 +497,16 @@ export function createApiRouter(port) {
             shelf || existing.shelf,
             wholesale,
             bulk,
-            stockIn ?? existing.stock,
+            nextStock,
+            purchaseIn ?? existing.purchase_price,
+            minIn ?? existing.min_stock,
+            brandIn ?? existing.brand,
+            variantIn ?? existing.variant,
             existing.id
           );
+          if (nextStock !== existing.stock) {
+            recordStockMove({ productId: existing.id, type: 'adjust', qty: nextStock - existing.stock, note: 'Загрузка из Excel' });
+          }
           updated += 1;
         } else if (wholesaleIn <= 0) {
           // Как и при ручном добавлении: товар без цены не создаём, иначе его продадут за 0 ₸
@@ -443,29 +514,32 @@ export function createApiRouter(port) {
         } else {
           const wholesale = wholesaleIn;
           const bulk = bulkIn > 0 ? Math.min(bulkIn, wholesale) : wholesale;
-          const packSize = packIn ?? 1;
-          const unit = unitIn ?? 'шт';
-          const category = categoryIn ?? 'Общее';
           const stock = stockIn ?? 0;
-          if (!barcode || barcodeExists(barcode)) {
-            barcode = generateKazakhEan13((c) => barcodeExists(c));
+          if (!barcode || codeInUse(barcode)) {
+            barcode = generateKazakhEan13((c) => codeInUse(c));
           }
-          const finalSku =
-            sku && !findBySku.get(sku) ? sku : `IMP-${Date.now().toString().slice(-4)}-${created + 1}`;
-          insertStmt.run(
+          const finalSku = sku && !findBySku.get(sku) ? sku : nextAutoSku();
+          const info = insertStmt.run(
             name,
             finalSku,
             barcode,
-            boxBarcode && !barcodeExists(boxBarcode) ? boxBarcode : null,
-            packSize,
-            unit,
-            category,
+            boxBarcode && !codeInUse(boxBarcode) ? boxBarcode : null,
+            packIn ?? 1,
+            unitIn ?? 'шт',
+            categoryIn ?? 'Общее',
             shelf,
             wholesale,
             bulk,
             stock,
-            emoji
+            emoji,
+            purchaseIn ?? 0,
+            minIn ?? 10,
+            brandIn ?? '',
+            variantIn ?? ''
           );
+          if (stock > 0) {
+            recordStockMove({ productId: Number(info.lastInsertRowid), type: 'initial', qty: stock, note: 'Загрузка из Excel' });
+          }
           created += 1;
         }
       }
@@ -474,6 +548,8 @@ export function createApiRouter(port) {
     if (created + updated > 0) broadcast('products_updated', { imported: created + updated });
     res.json({ created, updated, skipped, no_price: noPrice });
   });
+
+  createInventoryRoutes(router);
 
   // ---------------- CLIENTS & DEBTS ----------------
   router.get('/clients', (req, res) => {
@@ -818,7 +894,7 @@ export function createApiRouter(port) {
 
         preparedItems.push({
           product_id: product ? product.id : null,
-          product_name: cleanStr(item.product_name, product?.name || 'Товар'),
+          product_name: product ? productLabel(product) : cleanStr(item.product_name, 'Товар'),
           sku: cleanStr(item.sku, product?.sku || ''),
           barcode: cleanStr(item.barcode, product?.barcode || ''),
           shelf: cleanStr(item.shelf, product?.shelf || ''),
@@ -1052,20 +1128,21 @@ export function createApiRouter(port) {
       let units = 1;
       let matches = items.filter((it) => it.barcode && it.barcode === code);
       if (matches.length === 0) {
-        const product = db
-          .prepare('SELECT id, name, pack_size FROM products WHERE barcode = ? OR box_barcode = ? OR sku = ?')
-          .get(code, code, code);
-        if (product) {
-          matches = items.filter((it) => it.product_id === product.id);
-          const byBox = db.prepare('SELECT 1 FROM products WHERE id = ? AND box_barcode = ?').get(product.id, code);
-          if (byBox) units = Math.max(1, product.pack_size || 1);
-          if (matches.length === 0) {
+        // Код коробки, доп. штрихкод или общий код оригинала и копии — берём тот товар, что есть в накладной
+        const found = lookupCode(code);
+        if (found.length > 0) {
+          const inOrder = found.filter((m) => items.some((it) => it.product_id === m.product.id));
+          if (inOrder.length === 0) {
             return {
               errorStatus: 422,
               error: 'NOT_IN_ORDER',
-              message: `«${product.name}» нет в этой накладной`
+              message: `«${productLabel(found[0].product)}» нет в этой накладной`
             };
           }
+          const ids = new Set(inOrder.map((m) => m.product.id));
+          matches = items.filter((it) => ids.has(it.product_id));
+          const firstOpen = matches.find((it) => it.picked_qty < it.qty) || matches[0];
+          units = inOrder.find((m) => m.product.id === firstOpen.product_id)?.qty || 1;
         }
       }
       if (matches.length === 0) {
@@ -1147,6 +1224,16 @@ export function createApiRouter(port) {
       for (const item of items) {
         if (item.product_id) {
           deductStmt.run(item.qty, item.product_id);
+          recordStockMove({
+            productId: item.product_id,
+            type: 'issue',
+            qty: -item.qty,
+            refType: 'order',
+            refId: order.id,
+            refNumber: order.order_number,
+            note: order.client_name,
+            userName: issuedBy
+          });
         }
       }
 
@@ -1319,9 +1406,14 @@ export function createApiRouter(port) {
     const totalReceivables = db
       .prepare('SELECT COALESCE(SUM(debt), 0) AS total FROM clients')
       .get().total;
+    const totalSupplierDebt = db
+      .prepare('SELECT COALESCE(SUM(debt), 0) AS total FROM suppliers')
+      .get().total;
 
     const orderIds = filteredOrders.map((o) => o.id);
     let topProducts = [];
+    let grossProfit = 0;
+    let profitSalesCovered = 0;
     if (orderIds.length > 0) {
       const placeholders = orderIds.map(() => '?').join(',');
       topProducts = db
@@ -1336,10 +1428,22 @@ export function createApiRouter(port) {
           LIMIT 8
         `)
         .all(...orderIds);
+      const profitRow = db
+        .prepare(`
+          SELECT
+            COALESCE(SUM(CASE WHEN p.purchase_price > 0 THEN (oi.unit_price - p.purchase_price) * oi.qty ELSE 0 END), 0) AS profit,
+            COALESCE(SUM(CASE WHEN p.purchase_price > 0 THEN oi.line_total ELSE 0 END), 0) AS covered
+          FROM order_items oi
+          LEFT JOIN products p ON p.id = oi.product_id
+          WHERE oi.order_id IN (${placeholders})
+        `)
+        .get(...orderIds);
+      grossProfit = Math.round(profitRow?.profit || 0);
+      profitSalesCovered = Math.round(profitRow?.covered || 0);
     }
 
     const lowStockProducts = db
-      .prepare('SELECT * FROM products WHERE stock <= 10 ORDER BY stock ASC, name ASC')
+      .prepare('SELECT * FROM products WHERE stock <= min_stock ORDER BY stock ASC, name ASC')
       .all();
 
     res.json({
@@ -1349,10 +1453,151 @@ export function createApiRouter(port) {
       totalPaid: Math.round(totalPaid),
       totalOrderDebt: Math.round(totalOrderDebt),
       totalReceivables: Math.round(totalReceivables),
+      totalSupplierDebt: Math.round(totalSupplierDebt),
+      grossProfit,
+      profitSalesCovered,
       statusCounts,
       paymentBreakdown,
       topProducts,
       lowStockProducts
+    });
+  });
+
+  // Полный детальный отчёт для экрана аналитики и многостраничной выгрузки в Excel
+  router.get('/reports/full', (req, res) => {
+    const period = cleanStr(req.query.period, 'month');
+    const fromQ = cleanStr(req.query.from);
+    const toQ = cleanStr(req.query.to);
+    const now = Date.now();
+    let cutoffIso = null;
+    let untilIso = null;
+
+    if (fromQ && /^\d{4}-\d{2}-\d{2}$/.test(fromQ)) {
+      cutoffIso = new Date(`${fromQ}T00:00:00`).toISOString();
+    } else if (period === 'day') {
+      const d = new Date();
+      d.setHours(0, 0, 0, 0);
+      cutoffIso = d.toISOString();
+    } else if (period === 'week') {
+      cutoffIso = new Date(now - 7 * 24 * 3600 * 1000).toISOString();
+    } else if (period === 'month') {
+      cutoffIso = new Date(now - 30 * 24 * 3600 * 1000).toISOString();
+    }
+    if (toQ && /^\d{4}-\d{2}-\d{2}$/.test(toQ)) {
+      untilIso = new Date(`${toQ}T23:59:59.999`).toISOString();
+    }
+
+    const inRange = (iso) => {
+      if (!iso) return false;
+      if (cutoffIso && iso < cutoffIso) return false;
+      if (untilIso && iso > untilIso) return false;
+      return true;
+    };
+
+    const allOrders = db.prepare('SELECT * FROM orders ORDER BY id DESC').all();
+    const periodOrders = allOrders.filter((o) => inRange(o.created_at));
+    const activeOrders = periodOrders.filter((o) => o.status !== 'cancelled');
+    const activeOrderIds = activeOrders.map((o) => o.id);
+
+    let productSales = [];
+    if (activeOrderIds.length > 0) {
+      const ph = activeOrderIds.map(() => '?').join(',');
+      productSales = db
+        .prepare(`
+          SELECT
+            oi.product_id,
+            oi.product_name,
+            COALESCE(p.sku, oi.sku, '') AS sku,
+            COALESCE(p.category, '') AS category,
+            COALESCE(oi.unit, 'шт') AS unit,
+            SUM(oi.qty) AS qty,
+            ROUND(SUM(oi.line_total), 2) AS revenue,
+            ROUND(SUM(COALESCE(p.purchase_price, 0) * oi.qty), 2) AS cost,
+            ROUND(SUM(CASE WHEN COALESCE(p.purchase_price, 0) > 0 THEN (oi.unit_price - p.purchase_price) * oi.qty ELSE 0 END), 2) AS profit,
+            MAX(COALESCE(p.purchase_price, 0)) AS unit_cost
+          FROM order_items oi
+          LEFT JOIN products p ON p.id = oi.product_id
+          WHERE oi.order_id IN (${ph})
+          GROUP BY COALESCE(CAST(oi.product_id AS TEXT), oi.product_name)
+          ORDER BY revenue DESC
+        `)
+        .all(...activeOrderIds);
+    }
+
+    const allReceipts = db
+      .prepare(`
+        SELECT r.*,
+          (SELECT COUNT(*) FROM receipt_items ri WHERE ri.receipt_id = r.id) AS items_count,
+          (SELECT COALESCE(SUM(ri.qty), 0) FROM receipt_items ri WHERE ri.receipt_id = r.id) AS total_qty
+        FROM receipts r
+        WHERE r.status = 'posted'
+        ORDER BY r.posted_at DESC, r.id DESC
+      `)
+      .all()
+      .filter((r) => inRange(r.posted_at || r.created_at));
+
+    const allMoves = db
+      .prepare(`
+        SELECT sm.*, COALESCE(p.name, 'Удалённый товар') AS product_name, COALESCE(p.sku, '') AS sku, COALESCE(p.unit, 'шт') AS unit
+        FROM stock_moves sm
+        LEFT JOIN products p ON p.id = sm.product_id
+        ORDER BY sm.id DESC
+        LIMIT 1000
+      `)
+      .all()
+      .filter((m) => inRange(m.created_at));
+
+    const clientDebts = db
+      .prepare(`
+        SELECT c.id, c.name, c.phone, c.city, c.price_tier, c.debt,
+          (SELECT COUNT(*) FROM orders o WHERE o.client_id = c.id AND o.status != 'cancelled') AS orders_count,
+          (SELECT COALESCE(SUM(o.total_amount), 0) FROM orders o WHERE o.client_id = c.id AND o.status != 'cancelled') AS total_bought
+        FROM clients c
+        ORDER BY c.debt DESC, c.name ASC
+      `)
+      .all();
+
+    const supplierDebts = db
+      .prepare(`
+        SELECT s.id, s.name, s.bin, s.phone, s.city, s.debt,
+          (SELECT COUNT(*) FROM receipts r WHERE r.supplier_id = s.id AND r.status = 'posted') AS receipts_count,
+          (SELECT COALESCE(SUM(r.total_cost), 0) FROM receipts r WHERE r.supplier_id = s.id AND r.status = 'posted') AS total_supplied
+        FROM suppliers s
+        ORDER BY s.debt DESC, s.name ASC
+      `)
+      .all();
+
+    const allProds = db.prepare('SELECT * FROM products ORDER BY category ASC, name ASC').all();
+    let totalUnits = 0;
+    let costValue = 0;
+    let wholesaleValue = 0;
+    let lowStockCount = 0;
+    let outOfStockCount = 0;
+    for (const p of allProds) {
+      const st = Math.max(0, p.stock || 0);
+      totalUnits += st;
+      costValue += st * (p.purchase_price || 0);
+      wholesaleValue += st * (p.wholesale_price || 0);
+      if (p.stock <= (p.min_stock ?? 10)) lowStockCount += 1;
+      if (p.stock <= 0) outOfStockCount += 1;
+    }
+
+    res.json({
+      period,
+      productSales,
+      orders: periodOrders,
+      receipts: allReceipts,
+      stockMoves: allMoves,
+      clientDebts,
+      supplierDebts,
+      warehouseTotals: {
+        productsCount: allProds.length,
+        totalUnits,
+        costValue: Math.round(costValue),
+        wholesaleValue: Math.round(wholesaleValue),
+        lowStockCount,
+        outOfStockCount
+      }
     });
   });
 
@@ -1363,13 +1608,40 @@ export function createApiRouter(port) {
 
   router.put('/settings', (req, res) => {
     const body = req.body || {};
-    const allowed = ['company_name', 'bin', 'city', 'address', 'phone', 'invoice_note'];
+    const allowed = ['company_name', 'bin', 'city', 'address', 'phone', 'invoice_note', 'receipt_template', 'store_logo'];
     const stmt = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
     for (const key of allowed) {
       if (body[key] !== undefined) {
         stmt.run(key, cleanStr(body[key]));
       }
     }
+    const settings = getAllSettings();
+    broadcast('settings_updated', { settings });
+    res.json({ settings });
+  });
+
+  router.post('/settings/logo', (req, res) => {
+    const raw = String(req.body?.data || '');
+    const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(raw);
+    if (!m) throw new HttpError(400, 'VALIDATION', 'Нужна картинка PNG, JPEG или WebP');
+    const buf = Buffer.from(m[2], 'base64');
+    if (buf.length > 2 * 1024 * 1024) throw new HttpError(400, 'VALIDATION', 'Логотип больше 2 МБ');
+    const prev = getAllSettings().store_logo;
+    const ext = m[1] === 'jpeg' ? 'jpg' : m[1];
+    const file = `store-logo-${Date.now().toString(36)}.${ext}`;
+    fs.writeFileSync(path.join(photosDir, file), buf);
+    removePhotoFile(prev);
+    const logoUrl = `/photos/${file}`;
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('store_logo', ?)").run(logoUrl);
+    const settings = getAllSettings();
+    broadcast('settings_updated', { settings });
+    res.json({ settings, store_logo: logoUrl });
+  });
+
+  router.delete('/settings/logo', (req, res) => {
+    const prev = getAllSettings().store_logo;
+    removePhotoFile(prev);
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('store_logo', '')").run();
     const settings = getAllSettings();
     broadcast('settings_updated', { settings });
     res.json({ settings });

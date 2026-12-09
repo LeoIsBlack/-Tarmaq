@@ -22,8 +22,9 @@ import type {
   Product,
   Settings
 } from '../types';
-import { ApiError, apiFetch, formatTenge, getEffectivePrice, hasPhysicalKeyboard, paymentMeta } from '../lib/api';
-import { enqueueOfflineOrderIdb, lookupProductFast, searchProductsFast } from '../lib/db';
+import { ApiError, apiFetch, formatTenge, getEffectivePrice, hasPhysicalKeyboard, lowStockLimit, paymentMeta, productLabel } from '../lib/api';
+import { enqueueOfflineOrderIdb, lookupAllFast, searchProductsFast, type CodeMatch } from '../lib/db';
+import { chooseDialog } from '../components/ConfirmDialog';
 import { useBarcodeWedge } from '../hooks/useBarcodeWedge';
 import { MAX_LINE_QTY, MAX_ORDER_TOTAL, cleanPhoneInput, normalizeBarcode, phoneError } from '../lib/limits';
 import { useHotkeys } from '../hooks/useHotkeys';
@@ -73,6 +74,7 @@ interface SellerViewProps {
   clientPrices: ClientPrice[];
   settings: Settings;
   online: boolean;
+  quickAddSignal?: { product: Product; nonce: number } | null;
   onClientsChanged: () => Promise<void>;
   onOrdersChanged: () => Promise<void>;
   onOfflineQueued: () => void;
@@ -87,6 +89,7 @@ export function SellerView({
   clientPrices,
   settings,
   online,
+  quickAddSignal,
   onClientsChanged,
   onOrdersChanged,
   onOfflineQueued,
@@ -103,7 +106,8 @@ export function SellerView({
     }
   });
   const [scanError, setScanError] = useState(0);
-  const [lastAdded, setLastAdded] = useState<{ id: number; n: number } | null>(null);
+  const [lastAdded, setLastAdded] = useState<{ id: number; n: number; delta: number } | null>(null);
+  const [removingIds, setRemovingIds] = useState<Record<number, boolean>>({});
   const [scanQuery, setScanQuery] = useState('');
   const [category, setCategory] = useState('Все');
   const [activeRowIdx, setActiveRowIdx] = useState(0);
@@ -143,6 +147,7 @@ export function SellerView({
   const rowRefs = useRef<Record<number, HTMLTableRowElement | null>>({});
   const cartRowRefs = useRef<Record<number, HTMLLIElement | null>>({});
   const payRef = useRef<HTMLElement | null>(null);
+  const processedQuickNonceRef = useRef<number>(0);
 
   // На телефоне фокус в поле открыл бы экранную клавиатуру; сканер ТСД работает и без фокуса
   const focusScan = useCallback(() => {
@@ -165,6 +170,10 @@ export function SellerView({
     () => clients.find((c) => c.id === selectedClientId) || null,
     [clients, selectedClientId]
   );
+  const selectedClientRef = useRef(selectedClient);
+  selectedClientRef.current = selectedClient;
+  const clientPricesRef = useRef(clientPrices);
+  clientPricesRef.current = clientPrices;
 
   // Покупателя сменили на разового — «в долг» больше не к кому записать
   useEffect(() => {
@@ -292,17 +301,24 @@ export function SellerView({
           `Добавлено до ${nextQty.toLocaleString('ru-RU')} ${product.unit}`,
           `${limitMessage(product, limit, byMoney)} · ${product.name}`
         );
-        setLastAdded((prev) => ({ id: product.id, n: (prev?.n || 0) + 1 }));
+        setLastAdded((prev) => ({ id: product.id, n: (prev?.n || 0) + 1, delta: nextQty - have }));
         return;
       }
-      // Успешный скан: подсвечиваем строку в накладной, без всплывающего уведомления на каждый товар
-      setLastAdded((prev) => ({ id: product.id, n: (prev?.n || 0) + 1 }));
+      // Успешный скан: подсвечиваем строку в накладной и показываем тактильный индикатор +N
+      setLastAdded((prev) => ({ id: product.id, n: (prev?.n || 0) + 1, delta: nextQty - have }));
       if (matchType === 'box') {
         onNotify('info', `+1 кор. (${addQty} ${product.unit})`, product.name);
       }
     },
     [onNotify, signalScanError]
   );
+
+  useEffect(() => {
+    if (quickAddSignal && quickAddSignal.nonce !== processedQuickNonceRef.current) {
+      processedQuickNonceRef.current = quickAddSignal.nonce;
+      addProductQty(quickAddSignal.product, 1, 'unit');
+    }
+  }, [quickAddSignal, addProductQty]);
 
   useEffect(() => {
     if (lastAdded) {
@@ -314,15 +330,39 @@ export function SellerView({
     (rawCode: string, times = 1) => {
       const code = normalizeBarcode(rawCode.trim());
       if (!code) return false;
-      const match = lookupProductFast(code);
-      if (match) {
-        addProductQty(match.product, match.suggestedQty * times, match.matchType);
-        setScanQuery('');
-        setScannerOpen(false);
+      const matches = lookupAllFast(code);
+      if (matches.length === 0) return false;
+      const take = (m: CodeMatch) => {
+        addProductQty(m.product, m.suggestedQty * times, m.matchType);
         focusScan();
+      };
+      setScanQuery('');
+      setScannerOpen(false);
+      if (matches.length === 1) {
+        take(matches[0]);
         return true;
       }
-      return false;
+      // Один штрихкод у оригинала и копии — продавец выбирает, что держит в руках
+      void chooseDialog<CodeMatch>({
+        title: 'Какой это товар?',
+        message: `Штрихкод ${code} у ${matches.length} товаров`,
+        options: matches.map((m) => ({
+          value: m,
+          label: productLabel(m.product),
+          image: m.product.photo || '',
+          hint: [
+            m.product.brand,
+            formatTenge(getEffectivePrice(m.product, selectedClientRef.current, clientPricesRef.current).price),
+            m.product.stock > 0 ? `остаток ${m.product.stock} ${m.product.unit}` : 'нет на складе'
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        }))
+      }).then((m) => {
+        if (m) take(m);
+        else focusScan();
+      });
+      return true;
     },
     [addProductQty, focusScan]
   );
@@ -387,16 +427,30 @@ export function SellerView({
       target = Math.max(have, limit);
       onNotify('info', limitMessage(product, limit, byMoney), product.name);
     }
-    cartRef.current = { ...cartRef.current, [product.id]: Math.max(0, target) };
-    setCart((prev) => {
-      const next = { ...prev };
-      if (target <= 0) {
-        delete next[product.id];
-      } else {
-        next[product.id] = target;
-      }
-      return next;
-    });
+    if (target <= 0) {
+      if (have <= 0) return;
+      // Плавная анимация удаления строки (175 мс), чтобы удаление ощущалось физически
+      setRemovingIds((prev) => ({ ...prev, [product.id]: true }));
+      window.setTimeout(() => {
+        delete cartRef.current[product.id];
+        setCart((prev) => {
+          const next = { ...prev };
+          delete next[product.id];
+          return next;
+        });
+        setRemovingIds((prev) => {
+          const next = { ...prev };
+          delete next[product.id];
+          return next;
+        });
+      }, 175);
+      return;
+    }
+    if (target > have) {
+      setLastAdded((prev) => ({ id: product.id, n: (prev?.n || 0) + 1, delta: target - have }));
+    }
+    cartRef.current = { ...cartRef.current, [product.id]: target };
+    setCart((prev) => ({ ...prev, [product.id]: target }));
   };
 
   const resetDraft = useCallback(() => {
@@ -463,7 +517,7 @@ export function SellerView({
               },
         items: cartLines.map((line) => ({
           product_id: line.product.id,
-          product_name: line.product.name,
+          product_name: productLabel(line.product),
           sku: line.product.sku || '',
           barcode: line.product.barcode || '',
           shelf: line.product.shelf || '',
@@ -842,7 +896,7 @@ export function SellerView({
                     const { price, source } = getEffectivePrice(p, selectedClient, clientPrices);
                     const inCart = cart[p.id] || 0;
                     const isActive = rowActive && idx === activeRowIdx;
-                    const stockClass = p.stock <= 0 ? 'text-danger font-medium' : p.stock <= 10 ? 'text-warning font-medium' : '';
+                    const stockClass = p.stock <= 0 ? 'text-danger font-medium' : p.stock <= lowStockLimit(p) ? 'text-warning font-medium' : '';
                     return (
                       <tr
                         key={p.id}
@@ -857,7 +911,10 @@ export function SellerView({
                         className={`cursor-pointer ${isActive ? 't-row-active' : ''}`}
                       >
                         <td className="w-full max-w-0">
-                          <div className="font-medium text-ink line-clamp-2 leading-snug" title={p.name}>{p.name}</div>
+                          <div className="font-medium text-ink line-clamp-2 leading-snug" title={productLabel(p)}>
+                            {p.name}
+                            {p.variant && <span className="t-badge badge-neutral !py-0 ml-1.5 align-[1px]">{p.variant}</span>}
+                          </div>
                           <div className="sm:hidden mt-0.5 font-semibold text-ink tabular-nums">
                             {formatTenge(price)}
                             {source === 'custom' && <span className="ml-1.5 text-[12px] font-medium text-accent">спеццена</span>}
@@ -942,7 +999,7 @@ export function SellerView({
               </tbody>
             </table>
           </div>
-          <div className="hidden lg:block px-5 py-2.5 border-t border-line text-[12px] text-muted">
+          <div className="desktop-hotkey px-5 py-2.5 border-t border-line text-[12px] text-muted">
             <span className="kbd-chip-light">Enter</span> добавить 1 шт · <span className="kbd-chip-light">Shift+Enter</span>{' '}
             коробку · <span className="kbd-chip-light">24*</span> перед штрихкодом добавит 24 шт
           </div>
@@ -992,7 +1049,7 @@ export function SellerView({
         <div className="max-lg:flex-1 max-lg:overflow-y-auto max-lg:overscroll-contain max-lg:p-3 flex flex-col gap-3 lg:gap-4">
         <div className="lg:hidden">{renderClient('-m')}</div>
         <section className="t-panel max-lg:order-2" aria-labelledby="cart-title" data-tour="seller-cart">
-          <div className="px-4 sm:px-5 pt-4 sm:pt-5 pb-3 flex items-center justify-between gap-3">
+          <div className="px-4 sm:px-5 pt-4 sm:pt-5 pb-3 min-h-[68px] flex items-center justify-between gap-3">
             <div>
               <h2 id="cart-title" className="section-title">Накладная</h2>
               <div className="text-[13px] text-muted tabular-nums">
@@ -1025,19 +1082,34 @@ export function SellerView({
           ) : (
             <ul className="border-t border-line lg:max-h-[calc(100vh-560px)] lg:min-h-[140px] lg:overflow-auto">
               {cartLines.map((line) => {
-                const flash = lastAdded?.id === line.product.id ? lastAdded.n : 0;
+                const isFlashing = lastAdded?.id === line.product.id;
+                const flashNonce = isFlashing ? lastAdded.n : 0;
+                const flashDelta = isFlashing ? lastAdded.delta : 0;
+                const isRemoving = Boolean(removingIds[line.product.id]);
                 return (
                   <li
-                    key={`${line.product.id}-${flash}`}
+                    key={line.product.id}
                     ref={(el) => {
                       cartRowRefs.current[line.product.id] = el;
                     }}
-                    className={`px-4 sm:px-5 py-3 border-b border-line last:border-b-0 flex flex-wrap items-center gap-x-2 gap-y-2 lg:gap-x-3 ${
-                      flash ? 'line-added' : ''
+                    className={`cart-item-enter px-4 sm:px-5 py-3 border-b border-line last:border-b-0 flex flex-wrap items-center gap-x-2 gap-y-2 lg:gap-x-3 ${
+                      isRemoving ? 'cart-item-exit' : isFlashing ? 'line-added' : ''
                     }`}
                   >
                     <div className="min-w-0 flex-1 basis-[150px]">
-                      <div className="font-medium text-[15px] text-ink line-clamp-2 leading-snug" title={line.product.name}>{line.product.name}</div>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <div className="font-medium text-[15px] text-ink line-clamp-2 leading-snug" title={productLabel(line.product)}>
+                          {productLabel(line.product)}
+                        </div>
+                        {flashNonce > 0 && flashDelta > 0 && (
+                          <span
+                            key={flashNonce}
+                            className="delta-chip shrink-0 inline-flex items-center rounded-full bg-accent text-white px-2 py-0.5 text-[11px] font-bold tabular-nums"
+                          >
+                            +{flashDelta}
+                          </span>
+                        )}
+                      </div>
                       <div className="text-[13px] text-muted tabular-nums [overflow-wrap:anywhere]">
                         <span className="whitespace-nowrap">{formatTenge(line.unitPrice)} × {line.qty.toLocaleString('ru-RU')}</span>{' '}
                         <span className="whitespace-nowrap">= <span className="font-semibold text-ink">{formatTenge(line.qty * line.unitPrice)}</span></span>
@@ -1049,7 +1121,7 @@ export function SellerView({
                       )}
                     </div>
                     {/* Степпер в стиле iOS */}
-                    <div className="ml-auto flex items-center rounded-full bg-fill p-0.5 shrink-0">
+                    <div key={`step-${flashNonce}`} className={`ml-auto flex items-center rounded-full bg-fill p-0.5 shrink-0 ${flashNonce > 0 ? 'qty-bump' : ''}`}>
                       <button
                         type="button"
                         aria-label={line.qty === 1 ? `Удалить: ${line.product.name}` : 'Меньше на 1'}
@@ -1296,6 +1368,7 @@ export function SellerView({
           items={lastOrderData.items}
           client={lastOrderData.client}
           settings={settings}
+          onSettingsSaved={() => void onClientsChanged()}
           onClose={() => {
             setPrintOpen(false);
             focusScan();

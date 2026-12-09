@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
+import { CircleProgress } from './ui21st/CircleProgress';
 
 interface ModalProps {
   open: boolean;
@@ -94,11 +95,12 @@ interface KpiCardProps {
   value: string;
   hint?: string;
   tone?: 'default' | 'accent' | 'success' | 'warning' | 'danger';
+  progress?: number;
   className?: string;
 }
 
 /** Показатель: подпись обычным текстом, крупное число, пояснение. Цвет — только у числа. */
-export function KpiCard({ label, value, hint, tone = 'default', className = '' }: KpiCardProps) {
+export function KpiCard({ label, value, hint, tone = 'default', progress, className = '' }: KpiCardProps) {
   const valueColor =
     tone === 'accent'
       ? 'text-accent'
@@ -110,9 +112,29 @@ export function KpiCard({ label, value, hint, tone = 'default', className = '' }
       ? 'text-danger'
       : 'text-ink';
 
+  const ringColor =
+    tone === 'success'
+      ? 'text-success'
+      : tone === 'warning'
+      ? 'text-warning'
+      : tone === 'danger'
+      ? 'text-danger'
+      : 'text-accent';
+
   return (
     <div className={`t-panel @container px-3.5 py-3 sm:px-4 sm:py-3.5 min-w-0 ${className}`}>
-      <div className="text-[13px] font-medium text-muted leading-tight">{label}</div>
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-[13px] font-medium text-muted leading-tight">{label}</div>
+        {progress !== undefined && (
+          <CircleProgress
+            progress={progress}
+            size={20}
+            radius={7.5}
+            strokeWidth={2.5}
+            indicatorClassName={ringColor}
+          />
+        )}
+      </div>
       <div
         className={`text-[clamp(17px,11.5cqw,26px)] font-bold tracking-tight tabular-nums leading-tight mt-1 whitespace-nowrap overflow-hidden text-ellipsis ${valueColor}`}
         title={typeof value === "string" || typeof value === "number" ? String(value) : undefined}

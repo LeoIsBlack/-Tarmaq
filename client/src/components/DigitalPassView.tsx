@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, RefreshCw } from 'lucide-react';
-import { apiFetch, formatDateTime, formatTenge, paymentMeta } from '../lib/api';
+import { apiFetch, formatDateTime, formatTenge } from '../lib/api';
 import { QrCodeImg } from './QrCodeImg';
 import { TarmaqLogo } from './TarmaqLogo';
+import { OrderPayBadge } from './PayIcon';
 
 interface PassData {
   company: {
@@ -85,7 +86,6 @@ export function DigitalPassView({ token }: { token: string }) {
   }
 
   const { company, order, items } = data;
-  const pay = paymentMeta(order);
   const isIssued = order.status === 'issued';
   const isCancelled = order.status === 'cancelled';
   const isReady = order.status === 'ready';
@@ -153,13 +153,12 @@ export function DigitalPassView({ token }: { token: string }) {
           {isIssued && <div className="text-[13px] text-muted">QR-код уже использован</div>}
 
           {order.payment_status !== 'unpaid' && !isCancelled && (
-            <div className="pt-2 text-[14px] tabular-nums">
-              {order.payment_status === 'partial' ? (
-                <span className="text-ink">
+            <div className="pt-2 text-[14px] tabular-nums flex flex-col items-center gap-1">
+              <OrderPayBadge order={order} />
+              {order.payment_status === 'partial' && (
+                <span className="text-ink text-[13px]">
                   Оплачено {formatTenge(order.paid_amount)} · <span className="text-danger">долг {formatTenge(order.debt_amount)}</span>
                 </span>
-              ) : (
-                <span className={`t-badge ${pay.badgeClass}`}>{pay.label}</span>
               )}
             </div>
           )}

@@ -34,6 +34,20 @@ export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T
   return data as T;
 }
 
+/** «Масло 1 л (Копия)» — так видно, какой из товаров с одним штрихкодом */
+export function productLabel(p: { name: string; variant?: string | null }): string {
+  return p.variant ? `${p.name} (${p.variant})` : p.name;
+}
+
+/** Порог «заканчивается»: свой у товара, по умолчанию 10 */
+export const lowStockLimit = (p: { min_stock?: number | null }) => p.min_stock ?? 10;
+
+/** Наценка в процентах от закупа; null — закуп не указан */
+export function markupPercent(price: number, cost: number): number | null {
+  if (!(cost > 0) || !(price > 0)) return null;
+  return Math.round(((price - cost) / cost) * 1000) / 10;
+}
+
 export function formatTenge(value: number | null | undefined): string {
   const num = Math.round(Number(value) || 0);
   return `${num.toLocaleString('ru-RU')} ₸`;
@@ -227,7 +241,9 @@ export function subscribeEvents(
     'order_issued',
     'products_updated',
     'client_updated',
-    'settings_updated'
+    'settings_updated',
+    'receipts_updated',
+    'suppliers_updated'
   ];
 
   const listeners = events.map((evName) => {

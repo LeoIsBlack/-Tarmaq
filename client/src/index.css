@@ -8,10 +8,15 @@
   TYPE   Onest (свой файл, работает без интернета); цифры одинаковой ширины
   SHAPE  панели 14 px, поля и кнопки 10 px, метки и статусы 6 px — как наклейки
 */
+@layer reset, theme, base, astryx-base, astryx-theme, components, utilities;
+
 @import "@fontsource-variable/onest";
 @import "tailwindcss";
+@import "@astryxdesign/core/reset.css";
+@import "@astryxdesign/core/astryx.css";
+@import "../themes/tarmaq.css";
 
-@theme {
+@theme inline {
   --font-sans: "Onest Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 
   /* ===== Единая палитра Tarmaq =====
@@ -83,6 +88,10 @@
 @layer base {
   html {
     -webkit-text-size-adjust: 100%;
+    scrollbar-gutter: stable;
+  }
+  svg {
+    flex-shrink: 0;
   }
   body {
     font-family: var(--font-sans);
@@ -148,6 +157,7 @@
     border: 1px solid var(--color-line);
     border-radius: 14px;
     padding: 12px 14px;
+    min-height: 64px;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -299,7 +309,7 @@
     border-radius: 8px;
     padding: 0 12px;
     font-size: 13px;
-    font-weight: 500;
+    font-weight: 600;
     color: var(--text-primary);
     white-space: nowrap;
     cursor: pointer;
@@ -355,7 +365,7 @@
     border-radius: 8px;
     padding: 0 12px;
     font-size: 13px;
-    font-weight: 500;
+    font-weight: 600;
     color: var(--text-primary);
     background-color: var(--color-fill);
     white-space: nowrap;
@@ -585,10 +595,19 @@
     .t-label {
       font-size: 14px;
     }
-    /* Подсказки клавиш (F2, F9, Enter) бессмысленны на сенсорном экране */
+    /* Подсказки клавиш (Ctrl+K, F2, F9, Alt, Enter) скрыты на всех телефонах, планшетах и ТСД */
     .kbd-chip,
-    .kbd-chip-light {
-      display: none;
+    .kbd-chip-light,
+    .desktop-hotkey {
+      display: none !important;
+    }
+  }
+
+  @media (hover: none), (max-width: 1023px) {
+    .kbd-chip,
+    .kbd-chip-light,
+    .desktop-hotkey {
+      display: none !important;
     }
   }
 
@@ -686,12 +705,70 @@
     animation: scan-error 0.9s ease-out;
   }
   @keyframes line-added {
-    0% { background-color: var(--color-accent-soft); }
+    0% { background-color: var(--color-accent-soft-2); }
     100% { background-color: transparent; }
   }
   .line-added,
   .t-table tbody tr.line-added {
-    animation: line-added 1.2s ease-out;
+    animation: line-added 0.9s ease-out;
+  }
+
+  /* Тактильные анимации добавления, изменения количества и удаления позиции */
+  @keyframes cart-item-enter {
+    0% {
+      opacity: 0;
+      transform: translateX(-10px) scale(0.985);
+      background-color: var(--color-accent-soft);
+    }
+    100% {
+      opacity: 1;
+      transform: none;
+      background-color: transparent;
+    }
+  }
+  .cart-item-enter {
+    animation: cart-item-enter 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.05);
+  }
+
+  @keyframes cart-item-exit {
+    0% {
+      opacity: 1;
+      transform: translateX(0) scale(1);
+      max-height: 110px;
+    }
+    100% {
+      opacity: 0;
+      transform: translateX(18px) scale(0.96);
+      max-height: 0;
+      padding-top: 0;
+      padding-bottom: 0;
+      border-bottom-width: 0;
+    }
+  }
+  .cart-item-exit {
+    overflow: hidden;
+    pointer-events: none;
+    animation: cart-item-exit 0.18s ease-in forwards;
+  }
+
+  @keyframes qty-bump {
+    0% { transform: scale(1); }
+    45% { transform: scale(1.24); }
+    100% { transform: scale(1); }
+  }
+  .qty-bump {
+    animation: qty-bump 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+  }
+
+  @keyframes delta-float {
+    0% { opacity: 0; transform: translateY(5px) scale(0.85); }
+    20% { opacity: 1; transform: translateY(-1px) scale(1); }
+    75% { opacity: 1; transform: translateY(-4px) scale(1); }
+    100% { opacity: 0; transform: translateY(-10px) scale(0.95); }
+  }
+  .delta-chip {
+    animation: delta-float 0.85s ease-out forwards;
+    pointer-events: none;
   }
   /* Живой список: новая накладная или смена статуса пришли с другого устройства */
   @keyframes row-fresh {
