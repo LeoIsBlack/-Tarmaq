@@ -6,6 +6,7 @@ import { photosDir, seedIfNeeded } from './db.js';
 import { sseHandler } from './sse.js';
 import { createApiRouter } from './routes.js';
 import { getLanUrls } from './network.js';
+import { authMiddleware, createAuthRoutes } from './auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
@@ -14,6 +15,10 @@ seedIfNeeded();
 
 const app = express();
 app.use(express.json({ limit: '8mb' }));
+
+// Вход сотрудников и проверка прав — раньше любых данных
+app.use('/api', createAuthRoutes());
+app.use('/api', authMiddleware);
 
 // Real-time Server-Sent Events
 app.get('/api/events', sseHandler);

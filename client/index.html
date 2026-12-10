@@ -14,6 +14,30 @@
   </head>
   <body class="bg-fill text-ink antialiased">
     <div id="root"></div>
+    <script>
+      // Старый браузер (часто на ТСД с Android 7): вместо белого экрана — понятная подсказка.
+      // Нарочно на ES5 и без стилей приложения: они там не работают.
+      (function () {
+        var ok = false;
+        try {
+          ok = !!(window.CSS && CSS.supports && CSS.supports('color', 'color-mix(in srgb, red, blue)')) &&
+            'noModule' in document.createElement('script');
+        } catch (e) {}
+        if (ok) return;
+        var m = navigator.userAgent.match(/Chrome\/(\d+)/);
+        var ver = m ? 'Chrome ' + m[1] : 'встроенный браузер';
+        var root = document.getElementById('root');
+        root.id = 'root-old-browser';
+        root.innerHTML =
+          '<div style="font-family:sans-serif;max-width:420px;margin:40px auto;padding:20px;line-height:1.45;color:#0F1E36">' +
+          '<h2 style="margin:0 0 10px">Браузер устарел</h2>' +
+          '<p>Сейчас открыто в: <b>' + ver + '</b>. Tarmaq работает в Chrome 111 или новее.</p>' +
+          '<p>Что сделать на ТСД:</p><ol style="padding-left:20px">' +
+          '<li>Обновите Chrome в Play Маркете (на Android 7 доступна версия 119 — её достаточно).</li>' +
+          '<li>Нет Play Маркета — установите Chrome 119 из APK-файла.</li>' +
+          '<li>Откройте этот же адрес в новом браузере.</li></ol></div>';
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

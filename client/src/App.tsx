@@ -10,6 +10,7 @@ import {
   FilePlus2,
   GraduationCap,
   Info,
+  LogOut,
   Package,
   PackageCheck,
   RefreshCw,
@@ -34,6 +35,7 @@ import type {
 } from './types';
 import { apiFetch, formatTenge, hasPhysicalKeyboard, setLanOrigin, subscribeEvents } from './lib/api';
 import {
+  tarmaqDb,
   flushOfflineQueueIdb,
   getOfflineQueueCountIdb,
   hydrateCatalogFromIdb,
@@ -51,8 +53,36 @@ import { OwnerView } from './views/OwnerView';
 import { LabelPrintPanel } from './components/LabelPrintPanel';
 import { FULL_PROCESS_TOUR, TOURS, Tour } from './components/Tour';
 import { CommandPalette } from './components/ui21st/CommandPalette';
+import { LoginScreen } from './components/LoginScreen';
+import {
+  ACCESS_LABELS,
+  AUTH_REQUIRED_EVENT,
+  AccessContext,
+  AuthActionsContext,
+  SECTIONS_BY_ACCESS,
+  accessInfo,
+  clearStaffSession,
+  getCachedStaff,
+  getStaffToken,
+  rememberAccessEnabled,
+  saveStaffSession,
+  wasAccessEnabled,
+  useAccess,
+  useAuthActions,
+  type AuthActions,
+  type StaffMember
+} from './lib/auth';
 
 const WELCOME_OFFER_KEY = 'tarmaq.welcomeOfferSeen';
+
+// Нижнее меню телефона: столько колонок, сколько разделов доступно сотруднику
+const TAB_COLS: Record<number, string> = {
+  3: 'grid-cols-3',
+  4: 'grid-cols-4',
+  5: 'grid-cols-5',
+  6: 'grid-cols-6',
+  7: 'grid-cols-7'
+};
 
 const DEFAULT_SETTINGS: Settings = {
   company_name: 'ТОО «Tarmaq ОптБаза»',
@@ -73,11 +103,95 @@ export function App() {
     return <DigitalPassView token={passToken} />;
   }
 
-  return <MainApp />;
+  return <AuthGate />;
+}
+
+/**
+ * Вход сотрудников. Пока владелец не задал PIN — приложение открыто, как раньше.
+ * Без сети работаем по запомненному входу, чтобы продажа офлайн не вставала.
+ */
+function AuthGate() {
+  const [auth, setAuth] = useState<{ checked: boolean; enabled: boolean; staff: StaffMember | null }>(() => {
+    const cached = getStaffToken() ? getCachedStaff() : null;
+    return { checked: false, enabled: Boolean(cached) || wasAccessEnabled(), staff: cached };
+  });
+
+  const recheck = useCallback(() => {
+    apiFetch<{ enabled: boolean; staff: StaffMember | null }>('/api/auth/me')
+      .then((r) => {
+        rememberAccessEnabled(r.enabled);
+        if (!r.staff) clearStaffSession();
+        else saveStaffSession(getStaffToken(), r.staff);
+        setAuth({ checked: true, enabled: r.enabled, staff: r.enabled ? r.staff : null });
+      })
+      // Нет сети: работаем по запомненному входу. Если вход по PIN был включён, а сотрудник не выбран —
+      // экран входа (он сам покажет «Нет связи»), а не открытое приложение с правами владельца
+      .catch(() => setAuth((a) => ({ ...a, checked: true, enabled: a.enabled || wasAccessEnabled() })));
+  }, []);
+
+  useEffect(() => {
+    recheck();
+    const onRequired = () => {
+      rememberAccessEnabled(true);
+      clearStaffSession();
+      setAuth({ checked: true, enabled: true, staff: null });
+    };
+    window.addEventListener(AUTH_REQUIRED_EVENT, onRequired);
+    return () => window.removeEventListener(AUTH_REQUIRED_EVENT, onRequired);
+  }, [recheck]);
+
+  const actions = useMemo<AuthActions>(
+    () => ({
+      login: (token, staff) => {
+        // Раз вошли под сотрудником — вход по PIN включён; запоминаем на случай работы без сети
+        rememberAccessEnabled(true);
+        saveStaffSession(token, staff);
+        setAuth({ checked: true, enabled: true, staff });
+      },
+      logout: () => {
+        apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
+        clearStaffSession();
+        // Следующий сотрудник на этом устройстве не должен получить чужой каталог из памяти
+        void tarmaqDb.products.clear().catch(() => undefined);
+        setAuth((a) => ({ checked: true, enabled: a.enabled, staff: null }));
+      },
+      recheck
+    }),
+    [recheck]
+  );
+
+  const access = useMemo(() => accessInfo(auth.enabled, auth.staff), [auth.enabled, auth.staff]);
+
+  if (!auth.checked && !auth.staff) {
+    return <div className="min-h-screen bg-fill flex items-center justify-center text-[15px] text-muted">Загрузка…</div>;
+  }
+  if (auth.enabled && !auth.staff) {
+    return <LoginScreen onLoggedIn={actions.login} offlineHint={!auth.checked} />;
+  }
+  return (
+    <AuthActionsContext.Provider value={actions}>
+      <AccessContext.Provider value={access}>
+        {/* Другой сотрудник — другой набор данных и разделов: приложение начинается заново */}
+        <MainApp key={auth.staff ? `staff-${auth.staff.id}` : 'open'} />
+      </AccessContext.Provider>
+    </AuthActionsContext.Provider>
+  );
 }
 
 function MainApp() {
-  const [role, setRole] = useState<Role>('invoice');
+  const acc = useAccess();
+  const authActions = useAuthActions();
+  const allowedSections = SECTIONS_BY_ACCESS[acc.access];
+  const canOpen = useCallback((r: Role) => allowedSections.includes(r), [allowedSections]);
+  const [role, setRoleRaw] = useState<Role>(() => (allowedSections.includes('invoice') ? 'invoice' : allowedSections[0]));
+  // Все переходы идут через проверку: склад не откроет отчёты ни из меню, ни по Alt+7, ни из поиска
+  const setRole = useCallback(
+    (r: Role) => {
+      if (allowedSections.includes(r)) setRoleRaw(r);
+    },
+    [allowedSections]
+  );
+  const [staffMenuOpen, setStaffMenuOpen] = useState(false);
   const [online, setOnline] = useState<boolean>(navigator.onLine);
   const [sseConnected, setSseConnected] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
@@ -320,14 +434,15 @@ function MainApp() {
     [receipts]
   );
 
-  const navItems: {
+  type NavItem = {
     key: Role;
     label: string;
     shortLabel: string;
     icon: typeof FilePlus2;
     badge?: number;
     hotkey: string;
-  }[] = [
+  };
+  const allNavItems: NavItem[] = [
     {
       key: 'invoice',
       label: 'Новая продажа',
@@ -381,6 +496,7 @@ function MainApp() {
       hotkey: 'Alt+7'
     }
   ];
+  const navItems = allNavItems.filter((n) => allowedSections.includes(n.key));
 
   const activeNav = navItems.find((n) => n.key === role) || navItems[0];
 
@@ -402,7 +518,7 @@ function MainApp() {
       {tourMode === 'full' && (
         <Tour
           key="full-process"
-          steps={FULL_PROCESS_TOUR}
+          steps={FULL_PROCESS_TOUR.filter((st) => !st.role || allowedSections.includes(st.role))}
           currentRole={role}
           onNavigate={setRole}
           onClose={closeTour}
@@ -521,6 +637,7 @@ function MainApp() {
                   <>
                     <div className="fixed inset-0 z-30" onClick={() => setTourMenuOpen(false)} />
                     <div className="select-pop absolute right-0 top-10 z-40 w-72 rounded-[14px] bg-white border border-line shadow-[0_12px_36px_rgba(0,0,0,0.14)] p-1.5 space-y-1">
+                      {acc.access !== 'warehouse' && (
                       <button
                         type="button"
                         onClick={() => {
@@ -535,6 +652,7 @@ function MainApp() {
                           От приёмки товара до продажи, чека с QR и выдачи на складе
                         </div>
                       </button>
+                      )}
                       {TOURS[role] && (
                         <button
                           type="button"
@@ -552,6 +670,43 @@ function MainApp() {
                   </>
                 )}
               </div>
+              {acc.staff && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setStaffMenuOpen((v) => !v)}
+                    className="inline-flex items-center gap-1.5 h-8 rounded-full bg-fill hover:bg-fill-2 pl-1 pr-2.5 text-[13px] font-semibold text-ink cursor-pointer transition-colors"
+                    aria-label={`Сотрудник: ${acc.staff.name}`}
+                  >
+                    <span className="h-6 w-6 rounded-full bg-accent text-white text-[12px] font-bold flex items-center justify-center">
+                      {acc.staff.name.trim().charAt(0).toUpperCase()}
+                    </span>
+                    <span className="hidden md:inline max-w-[9rem] truncate">{acc.staff.name}</span>
+                  </button>
+                  {staffMenuOpen && (
+                    <>
+                      <div className="fixed inset-0 z-30" onClick={() => setStaffMenuOpen(false)} />
+                      <div className="select-pop absolute right-0 top-10 z-40 w-64 rounded-[14px] bg-white border border-line shadow-[0_12px_36px_rgba(0,0,0,0.14)] p-1.5">
+                        <div className="px-3 py-2">
+                          <div className="text-[14px] font-semibold text-ink truncate">{acc.staff.name}</div>
+                          <div className="text-[12px] text-muted">{ACCESS_LABELS[acc.access]}</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStaffMenuOpen(false);
+                            authActions.logout();
+                          }}
+                          className="w-full text-left rounded-[10px] px-3 py-2.5 hover:bg-fill cursor-pointer flex items-center gap-2.5 text-[14px] font-medium text-ink"
+                        >
+                          <LogOut className="h-4 w-4 text-muted" />
+                          Сменить сотрудника
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
               {offlineCount > 0 && (
                 <button type="button" onClick={syncOfflineOrders} className="t-badge badge-warning cursor-pointer !py-1.5">
                   <RefreshCw className="h-3.5 w-3.5" />
@@ -572,7 +727,7 @@ function MainApp() {
         </header>
 
         <main className="flex-1 px-3 sm:px-6 pt-4 pb-40 lg:pb-8 max-w-[1600px] w-full mx-auto">
-          {welcomeOfferOpen && !loading && (
+          {welcomeOfferOpen && !loading && acc.access !== 'warehouse' && (
             <div className="mb-3 rounded-[14px] border border-accent/25 bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <span className="h-9 w-9 rounded-full bg-accent-soft text-accent flex items-center justify-center shrink-0">
@@ -683,7 +838,7 @@ function MainApp() {
       {/* Таб-бар как в iOS */}
       <nav
         aria-label="Разделы"
-        className="glass safe-bottom lg:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-line grid grid-cols-7"
+        className={`glass safe-bottom lg:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-line grid ${TAB_COLS[navItems.length] || 'grid-cols-7'}`}
       >
         {navItems.map((item) => {
           const Icon = item.icon;
@@ -723,7 +878,8 @@ function MainApp() {
         orders={orders}
         clients={clients}
         onNavigate={setRole}
-        onQuickAddProduct={handleQuickAddFromPalette}
+        allowed={allowedSections}
+        onQuickAddProduct={canOpen('invoice') ? handleQuickAddFromPalette : undefined}
       />
 
       {/* Уведомления-баннеры, как в iOS */}

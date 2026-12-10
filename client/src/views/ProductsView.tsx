@@ -13,6 +13,7 @@ import { ScanButton } from '../components/ScanButton';
 import { useBarcodeWedge } from '../hooks/useBarcodeWedge';
 import { BarcodePickerModal, type BarcodeCandidate } from '../components/BarcodePickerModal';
 import { ImportExportModal } from '../components/ImportExportModal';
+import { useAccess } from '../lib/auth';
 import {
   ProductCardModal,
   emptyProductDraft,
@@ -29,6 +30,9 @@ interface ProductsViewProps {
 type StockFilter = 'all' | 'low' | 'zero' | 'nobarcode';
 
 export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewProps) {
+  const acc = useAccess();
+  // Склад: остатки, полки, штрихкоды и инвентаризация. Без закупа, наценки, импорта и удаления
+  const isAdmin = acc.canPrice;
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('Все');
   const [stockFilter, setStockFilter] = useState<StockFilter>('all');
@@ -134,6 +138,10 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
       onNotify('error', 'Это не штрихкод товара', `«${code}»: нужно от 8 до 14 цифр`);
       return;
     }
+    if (!isAdmin) {
+      onNotify('info', 'Такого товара нет в каталоге', `Штрихкод ${code}. Новый товар заводится через «Приёмку»`);
+      return;
+    }
     setDraft({ ...emptyProductDraft(category === 'Все' ? '' : category), barcode: code });
     onNotify('info', 'Новый товар', `Штрихкода ${code} ещё нет в каталоге`);
   };
@@ -187,14 +195,16 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
 
   return (
     <div className="space-y-3">
-      <div className="kpi-strip grid-cols-2 lg:grid-cols-4" data-tour="prod-kpi">
+      <div className={`kpi-strip grid-cols-2 ${isAdmin ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`} data-tour="prod-kpi">
         <KpiCard label="Товаров" value={String(products.length)} hint={`Категорий: ${categoryNames.length}`} />
+        {isAdmin && (
         <KpiCard
           label="Склад по закупу"
           value={stats.purchaseValue > 0 ? formatTenge(stats.purchaseValue) : '—'}
           hint={`Штук: ${stats.units.toLocaleString('ru-RU')}`}
           className="max-sm:hidden"
         />
+        )}
         <KpiCard label="Склад по опту" value={formatTenge(stats.wholesaleValue)} className="max-sm:hidden" />
         <KpiCard
           label="Ниже минимума"
@@ -261,6 +271,7 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
           />
         </div>
 
+        {isAdmin && (
         <div className="ml-auto flex items-center gap-2" data-tour="prod-actions">
           <button
             type="button"
@@ -283,6 +294,7 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
             <span className="hidden sm:inline">Товар</span>
           </button>
         </div>
+        )}
       </div>
 
       <div className="t-panel overflow-hidden" data-tour="prod-list">
@@ -293,8 +305,8 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
                 <th className="text-left">Товар</th>
                 <th className="text-left max-sm:hidden">Штрихкод</th>
                 <th className="text-left max-lg:hidden">Полка</th>
-                <th className="text-right max-xl:hidden">Закуп</th>
-                <th className="text-right max-sm:hidden">Опт / наценка</th>
+                {isAdmin && <th className="text-right max-xl:hidden">Закуп</th>}
+                <th className="text-right max-sm:hidden">{isAdmin ? 'Опт / наценка' : 'Опт'}</th>
                 <th className="text-right max-xl:hidden">Кр. опт</th>
                 <th className="text-right">Остаток</th>
                 <th className="w-px max-xl:hidden" />
@@ -303,13 +315,13 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
             <tbody>
               {filteredProducts.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="text-center !py-10 text-[14px] text-muted">
+                  <td colSpan={isAdmin ? 8 : 7} className="text-center !py-10 text-[14px] text-muted">
                     {products.length === 0 ? 'Каталог пуст. Добавьте товар или загрузите Excel' : 'Ничего не найдено'}
                   </td>
                 </tr>
               ) : (
                 filteredProducts.map((p, idx) => {
-                  const mk = markupPercent(p.wholesale_price, p.purchase_price);
+                  const mk = isAdmin ? markupPercent(p.wholesale_price, p.purchase_price) : null;
                   const limit = lowStockLimit(p);
                   return (
                     <tr
@@ -372,9 +384,11 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
                       <td data-l="Полка" className="max-lg:hidden">
                         {p.shelf && <span className="t-shelf">{p.shelf}</span>}
                       </td>
-                      <td data-l="Закуп" className="text-right tabular-nums text-[13px] text-muted whitespace-nowrap max-xl:hidden">
-                        {p.purchase_price > 0 ? formatTenge(p.purchase_price) : '—'}
-                      </td>
+                      {isAdmin && (
+                        <td data-l="Закуп" className="text-right tabular-nums text-[13px] text-muted whitespace-nowrap max-xl:hidden">
+                          {p.purchase_price > 0 ? formatTenge(p.purchase_price) : '—'}
+                        </td>
+                      )}
                       <td data-l="Опт" className="text-right tabular-nums whitespace-nowrap max-sm:hidden">
                         <div className="font-semibold text-ink">{formatTenge(p.wholesale_price)}</div>
                         {mk !== null && (
@@ -407,6 +421,7 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
                               <Pencil className="h-4 w-4" />
                             </button>
                           </Tooltip>
+                          {isAdmin && (
                           <Tooltip content="Удалить товар" hasHoverIndication={false}>
                             <button
                               type="button"
@@ -417,6 +432,7 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
                               <Trash2 className="h-4 w-4" />
                             </button>
                           </Tooltip>
+                          )}
                         </div>
                       </td>
                     </tr>

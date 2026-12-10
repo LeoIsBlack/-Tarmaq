@@ -26,6 +26,7 @@ import { KpiCard } from '../components/ui';
 import { PayIcon, type PayIconMode } from '../components/PayIcon';
 import { ExcelIcon } from '../components/ExcelIcon';
 import { InvoiceA4Modal } from '../components/InvoiceA4Modal';
+import { StaffAccessPanel } from '../components/StaffAccessPanel';
 
 interface OwnerViewProps {
   products: Product[];
@@ -718,7 +719,7 @@ export function OwnerView({ products, orders, settings, networkUrls, onRefreshAl
               onChange={(v) => setTab(v as 'reports' | 'settings')}
             >
               <SegmentedControlItem value="reports" label="Отчёты и аналитика" />
-              <SegmentedControlItem value="settings" label="Реквизиты, чек и Wi-Fi" />
+              <SegmentedControlItem value="settings" label="Настройки и сотрудники" />
             </SegmentedControl>
           </div>
         </div>
@@ -1742,7 +1743,13 @@ export function OwnerView({ products, orders, settings, networkUrls, onRefreshAl
                   .join(', ')}
               </div>
             )}
+            <div className="text-[12px] text-muted">
+              ТСД на старом Android: откройте адрес в Chrome (нужна версия 111 или новее — проверьте в chrome://version), а
+              сканер переключите в режим «Эмуляция клавиатуры».
+            </div>
           </section>
+
+          <StaffAccessPanel onNotify={onNotify} />
         </div>
       )}
 

@@ -25,6 +25,7 @@ import { UnitPicker } from './UnitPicker';
 import { VariantPicker } from './VariantPicker';
 import { compressImageFile } from '../lib/photo';
 import { suggestUnit } from '../lib/units';
+import { useAccess } from '../lib/auth';
 
 type CardTab = 'main' | 'codes' | 'prices' | 'stock' | 'history';
 
@@ -154,6 +155,7 @@ export function ProductCardModal({
   onNotify
 }: ProductCardModalProps) {
   const [draft, setDraft] = useState<ProductCardDraft | null>(initialDraft);
+  const acc = useAccess();
   const [tab, setTab] = useState<CardTab>('main');
   const [saving, setSaving] = useState(false);
   const [newCategory, setNewCategory] = useState(false);
@@ -500,7 +502,7 @@ export function ProductCardModal({
       icon={<Package className="h-5 w-5" />}
       footer={
         <>
-          {isEdit && onDelete && draft.id && (
+          {isEdit && onDelete && draft.id && acc.canPrice && (
             <button
               type="button"
               onClick={() => onDelete(draft.id!)}
@@ -536,7 +538,7 @@ export function ProductCardModal({
             >
               <SegmentedControlItem value="main" label="Основное" />
               <SegmentedControlItem value="codes" label="Коды и упаковка" />
-              <SegmentedControlItem value="prices" label="Цены и наценка" />
+              {acc.canPrice && <SegmentedControlItem value="prices" label="Цены и наценка" />}
               <SegmentedControlItem value="stock" label="Склад" />
               {isEdit && <SegmentedControlItem value="history" label="История и партии" />}
             </SegmentedControl>
@@ -902,7 +904,7 @@ export function ProductCardModal({
           )}
 
           {/* ---------- ЦЕНЫ И НАЦЕНКА ---------- */}
-          {tab === 'prices' && (
+          {tab === 'prices' && acc.canPrice && (
             <>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -1033,7 +1035,7 @@ export function ProductCardModal({
                       <div className="text-[12px] text-muted mt-1 tabular-nums">
                         {packNum > 1 && `${Math.floor(Math.max(0, stockNum) / packNum)} кор. · `}
                         По опту: {formatTenge(Math.max(0, stockNum) * wholesaleNum)}
-                        {purchaseNum > 0 && ` · По закупу: ${formatTenge(Math.max(0, stockNum) * purchaseNum)}`}
+                        {acc.seesCosts && purchaseNum > 0 && ` · По закупу: ${formatTenge(Math.max(0, stockNum) * purchaseNum)}`}
                       </div>
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -1190,7 +1192,7 @@ export function ProductCardModal({
                               <th className="text-left">Срок годности</th>
                               <th className="text-left">Партия / приёмка</th>
                               <th className="text-right">Кол-во</th>
-                              <th className="text-right">Закуп</th>
+                              {acc.seesCosts && <th className="text-right">Закуп</th>}
                             </tr>
                           </thead>
                           <tbody>
@@ -1220,9 +1222,11 @@ export function ProductCardModal({
                                     <span className="text-muted">{b.receipt_number}</span>
                                   </td>
                                   <td className="text-right tabular-nums font-medium">{b.qty}</td>
-                                  <td className="text-right tabular-nums text-muted">
-                                    {b.cost_price > 0 ? formatTenge(b.cost_price) : '—'}
-                                  </td>
+                                  {acc.seesCosts && (
+                                    <td className="text-right tabular-nums text-muted">
+                                      {b.cost_price > 0 ? formatTenge(b.cost_price) : '—'}
+                                    </td>
+                                  )}
                                 </tr>
                               );
                             })}
@@ -1232,7 +1236,7 @@ export function ProductCardModal({
                     </div>
                   )}
 
-                  {recentReceipts.length > 0 && (
+                  {acc.seesCosts && recentReceipts.length > 0 && (
                     <div className="space-y-2">
                       <div className="text-[13px] font-semibold text-ink flex items-center gap-1.5">
                         <TrendingUp className="h-4 w-4 text-success" />

@@ -23,6 +23,8 @@ interface CommandPaletteProps {
   orders: Order[];
   clients: Client[];
   onNavigate: (role: Role) => void;
+  /** Разделы, доступные сотруднику; без списка — все */
+  allowed?: Role[];
   onQuickAddProduct?: (product: Product) => void;
 }
 
@@ -36,6 +38,7 @@ export function CommandPalette({
   orders,
   clients,
   onNavigate,
+  allowed,
   onQuickAddProduct
 }: CommandPaletteProps) {
   useEffect(() => {
@@ -111,7 +114,9 @@ export function CommandPalette({
                 { role: 'receiving' as Role, label: 'Приёмка и поставщики', hint: 'Alt+5', icon: Truck },
                 { role: 'labels' as Role, label: 'Печать этикеток', hint: 'Alt+6', icon: Tag },
                 { role: 'owner' as Role, label: 'Отчёты и настройки', hint: 'Alt+7', icon: BarChart3 }
-              ].map((nav) => {
+              ]
+                .filter((nav) => !allowed || allowed.includes(nav.role))
+                .map((nav) => {
                 const Icon = nav.icon;
                 return (
                   <Command.Item
@@ -138,7 +143,9 @@ export function CommandPalette({
                     key={o.id}
                     value={`накладная заказ ${o.order_number} ${o.client_name} ${o.qr_token}`}
                     onSelect={() =>
-                      runAndClose(() => onNavigate(o.status === 'ready' ? 'warehouse' : 'office'))
+                      runAndClose(() =>
+                        onNavigate(o.status === 'ready' || (allowed && !allowed.includes('office')) ? 'warehouse' : 'office')
+                      )
                     }
                     className={itemCls}
                   >
@@ -164,7 +171,7 @@ export function CommandPalette({
             </Command.Group>
 
             <Command.Group
-              heading="Товары (выберите, чтобы добавить в продажу)"
+              heading={onQuickAddProduct ? 'Товары (выберите, чтобы добавить в продажу)' : 'Товары'}
               className={`mt-1 ${groupHeadingCls}`}
             >
               {products.map((p) => (
@@ -191,6 +198,7 @@ export function CommandPalette({
               ))}
             </Command.Group>
 
+            {(!allowed || allowed.includes('office')) && (
             <Command.Group heading="Клиенты" className={`mt-1 ${groupHeadingCls}`}>
               {clients.map((c) => (
                 <Command.Item
@@ -213,6 +221,7 @@ export function CommandPalette({
                 </Command.Item>
               ))}
             </Command.Group>
+            )}
           </Command.List>
         </Command>
       </div>

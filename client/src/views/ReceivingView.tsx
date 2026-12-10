@@ -56,6 +56,7 @@ import { compressImageFile } from '../lib/photo';
 import { suggestUnit, unitsSummary } from '../lib/units';
 import { CatalogPickerModal } from '../components/CatalogPickerModal';
 import { findSimilarProducts, type BarcodeLookup } from '../lib/productMatch';
+import { getStaffToken, useAccess } from '../lib/auth';
 
 interface ReceivingViewProps {
   receipts: Receipt[];
@@ -188,7 +189,10 @@ export function ReceivingView({
   const [hitsOpen, setHitsOpen] = useState(false);
   const [hitIndex, setHitIndex] = useState(-1);
   const [lastScanId, setLastScanId] = useState<number | null>(null);
-  const [staffName, setStaffName] = useState(loadStaff);
+  const acc = useAccess();
+  // Склад не видит закуп и не проводит: цены проверяет и проводит офис
+  const costs = acc.seesCosts;
+  const [staffName, setStaffName] = useState(() => acc.staff?.name || loadStaff());
   const scanRef = useRef<HTMLInputElement | null>(null);
 
   // Модалка создания / правки шапки приёмки
@@ -475,7 +479,8 @@ export function ReceivingView({
   const loadPhotoFromUrl = async (url: string, session: number) => {
     setNiPhotoLoading(true);
     try {
-      const res = await fetch(url);
+      const token = getStaffToken();
+      const res = await fetch(url, token ? { headers: { 'X-Tarmaq-Token': token } } : undefined);
       if (!res.ok) return;
       const blob = await res.blob();
       const data = await compressImageFile(new File([blob], 'photo.jpg', { type: blob.type || 'image/jpeg' }));
@@ -1256,8 +1261,13 @@ export function ReceivingView({
               )}
             </div>
             <div className="text-[13px] text-muted truncate">
-              {receipt.supplier_name || 'Без поставщика (ввод остатков)'} · {items.length} поз. · {totalUnits} ·{' '}
-              <span className="font-semibold text-ink tabular-nums">{formatTenge(receipt.total_cost)}</span>
+              {receipt.supplier_name || 'Без поставщика (ввод остатков)'} · {items.length} поз. · {totalUnits}
+              {costs && (
+                <>
+                  {' · '}
+                  <span className="font-semibold text-ink tabular-nums">{formatTenge(receipt.total_cost)}</span>
+                </>
+              )}
             </div>
           </div>
 
@@ -1288,7 +1298,7 @@ export function ReceivingView({
             </button>
           )}
 
-          {isPosted && (
+          {isPosted && acc.canPrice && (
             <button
               type="button"
               onClick={() => void handleUnpostReceipt(false)}
@@ -1319,7 +1329,15 @@ export function ReceivingView({
         </div>
 
         {/* Статус-баннеры */}
-        {receipt.status === 'review' && (
+        {receipt.status === 'review' && !acc.canPrice && (
+          <Banner variant="info" size="default" icon={<ClipboardCheck className="h-5 w-5 text-accent" />}>
+            <div className="font-semibold text-ink">Отправлено в офис</div>
+            <div className="text-[13px] text-muted mt-0.5">
+              Офис проверит цены и проведёт приёмку. Забыли товар — нажмите «Вернуть на склад» и досканируйте.
+            </div>
+          </Banner>
+        )}
+        {receipt.status === 'review' && acc.canPrice && (
           <Banner variant="warning" size="default" icon={<ClipboardCheck className="h-5 w-5 text-warning" />}>
             <div className="font-semibold text-ink">Склад закончил — проверьте закупочные и оптовые цены</div>
             <div className="text-[13px] text-muted mt-0.5">
@@ -1335,6 +1353,7 @@ export function ReceivingView({
               Проведена {formatDateTime(receipt.posted_at)}
               {receipt.posted_by ? ` · ${receipt.posted_by}` : ''}
             </div>
+            {costs && (
             <div className="text-[13px] text-muted mt-0.5 tabular-nums">
               Итого: {formatTenge(receipt.total_cost)} · Оплачено: {formatTenge(receipt.paid_amount)}
               {receipt.total_cost - receipt.paid_amount > 0 && (
@@ -1344,6 +1363,7 @@ export function ReceivingView({
                 </span>
               )}
             </div>
+            )}
           </Banner>
         )}
 
@@ -1657,9 +1677,11 @@ export function ReceivingView({
                         +{it.pack_size}
                       </button>
                     )}
-                    <span className="ml-auto text-right text-[14px] font-semibold tabular-nums">
-                      {it.cost_price > 0 ? formatTenge(qty * it.cost_price) : ''}
-                    </span>
+                    {costs && (
+                      <span className="ml-auto text-right text-[14px] font-semibold tabular-nums">
+                        {it.cost_price > 0 ? formatTenge(qty * it.cost_price) : ''}
+                      </span>
+                    )}
                   </div>
 
                   {it.track_expiry ? (
@@ -1667,6 +1689,8 @@ export function ReceivingView({
                       <ExpiryInput
                         value={it.expiry_date || ''}
                         label={`Срок годности: ${it.product_name}`}
+                        productName={it.product_name}
+                        rememberKey={it.product_id ? `p${it.product_id}` : it.barcode || it.product_name}
                         isDisabled={!editable}
                         isRequired={needsExpiry && editable}
                         showPresets
@@ -1684,9 +1708,17 @@ export function ReceivingView({
                     className="mt-2 flex w-full items-center gap-2 rounded-[8px] py-1 text-left text-[12px] text-muted tabular-nums cursor-pointer"
                   >
                     <span className="min-w-0 flex-1 truncate">
-                      Закуп {it.cost_price > 0 ? formatTenge(it.cost_price) : '—'} · Опт{' '}
-                      {wholesale > 0 ? formatTenge(wholesale) : '—'}
-                      {needsPrice && <span className="text-danger font-semibold"> · нужен опт</span>}
+                      {acc.canPrice ? (
+                        <>
+                          Закуп {it.cost_price > 0 ? formatTenge(it.cost_price) : '—'} · Опт{' '}
+                          {wholesale > 0 ? formatTenge(wholesale) : '—'}
+                          {needsPrice && <span className="text-danger font-semibold"> · нужен опт</span>}
+                        </>
+                      ) : it.track_expiry ? (
+                        'Партия'
+                      ) : (
+                        'Срок годности и партия'
+                      )}
                       {it.batch ? ` · партия ${it.batch}` : ''}
                     </span>
                     <ChevronDown className={`h-4 w-4 shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
@@ -1694,6 +1726,8 @@ export function ReceivingView({
 
                   {isOpen && (
                     <div className="mt-1 grid grid-cols-2 gap-2">
+                      {acc.canPrice && (
+                      <>
                       <label className="block">
                         <span className="t-label !mb-1 !text-[12px]">Закуп за 1 {it.unit}, ₸</span>
                         <InlineNumInput
@@ -1726,11 +1760,15 @@ export function ReceivingView({
                           Опт +25 % → {formatTenge(starterPrice)}
                         </button>
                       )}
+                      </>
+                      )}
                       {!it.track_expiry && (
                         <div className="col-span-2">
                           <ExpiryInput
                             value={it.expiry_date || ''}
                             label={`Срок годности: ${it.product_name}`}
+                            productName={it.product_name}
+                            rememberKey={it.product_id ? `p${it.product_id}` : it.barcode || it.product_name}
                             isDisabled={!editable}
                             onChange={(next) => {
                               if (next !== (it.expiry_date || '')) void patchItem(it.id, { expiry_date: next });
@@ -1765,21 +1803,25 @@ export function ReceivingView({
                 <tr>
                   <th className="text-left min-w-[200px]">Товар</th>
                   <th className="text-right w-[170px]">Кол-во</th>
-                  <th className="text-right w-[125px]" title="Закупочная цена одной единицы товара">
-                    Закуп за 1 ед., ₸
-                  </th>
-                  <th className="text-right w-[150px]" title="Оптовая цена продажи одной единицы товара">
-                    Опт за 1 ед., ₸
-                  </th>
+                  {acc.canPrice && (
+                    <>
+                      <th className="text-right w-[125px]" title="Закупочная цена одной единицы товара">
+                        Закуп за 1 ед., ₸
+                      </th>
+                      <th className="text-right w-[150px]" title="Оптовая цена продажи одной единицы товара">
+                        Опт за 1 ед., ₸
+                      </th>
+                    </>
+                  )}
                   <th className="text-left w-[180px]">Срок / партия</th>
-                  <th className="text-right w-[110px]">Сумма</th>
+                  {acc.canPrice && <th className="text-right w-[110px]">Сумма</th>}
                   {editable && <th className="w-px" />}
                 </tr>
               </thead>
               <tbody>
                 {items.length === 0 ? (
                   <tr>
-                    <td colSpan={editable ? 7 : 6} className="text-center !py-12 text-[14px] text-muted">
+                    <td colSpan={(editable ? 7 : 6) - (acc.canPrice ? 0 : 3)} className="text-center !py-12 text-[14px] text-muted">
                       Отсканируйте первый товар или найдите его в поле выше
                     </td>
                   </tr>
@@ -1938,6 +1980,8 @@ export function ReceivingView({
                           )}
                         </td>
 
+                        {acc.canPrice && (
+                        <>
                         <td className="text-right align-top">
                           <InlineNumInput
                             value={it.cost_price}
@@ -2002,11 +2046,15 @@ export function ReceivingView({
                             </button>
                           )}
                         </td>
+                        </>
+                        )}
 
                         <td className="align-top">
                           <ExpiryInput
                             value={it.expiry_date || ''}
                             label={`Срок годности: ${it.product_name}`}
+                            productName={it.product_name}
+                            rememberKey={it.product_id ? `p${it.product_id}` : it.barcode || it.product_name}
                             isDisabled={!editable}
                             isRequired={needsExpiry && editable}
                             showPresets={Boolean(it.track_expiry)}
@@ -2028,6 +2076,7 @@ export function ReceivingView({
                           />
                         </td>
 
+                        {acc.canPrice && (
                         <td className="text-right font-semibold tabular-nums whitespace-nowrap align-top pt-3">
                           {formatTenge(it.qty * it.cost_price)}
                           {it.qty > 0 && it.cost_price > 0 && (
@@ -2036,6 +2085,7 @@ export function ReceivingView({
                             </div>
                           )}
                         </td>
+                        )}
 
                         {editable && (
                           <td className="text-right align-top pt-2">
@@ -2066,12 +2116,14 @@ export function ReceivingView({
                 Позиций: <span className="font-semibold text-ink tabular-nums">{items.length}</span> · Количество:{' '}
                 <span className="font-semibold text-ink tabular-nums">{totalUnits}</span>
               </div>
-              <div className="text-[22px] font-bold tracking-tight tabular-nums">
-                Итого: <span key={receipt.total_cost} className="receipt-total-tick">{formatTenge(receipt.total_cost)}</span>
-              </div>
-              {(missingPricesCount > 0 || missingExpiryCount > 0) && (
+              {costs && (
+                <div className="text-[22px] font-bold tracking-tight tabular-nums">
+                  Итого: <span key={receipt.total_cost} className="receipt-total-tick">{formatTenge(receipt.total_cost)}</span>
+                </div>
+              )}
+              {((acc.canPrice && missingPricesCount > 0) || missingExpiryCount > 0) && (
                 <div className="flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-danger font-medium">
-                  {missingPricesCount > 0 && (
+                  {acc.canPrice && missingPricesCount > 0 && (
                     <button
                       type="button"
                       onClick={() => {
@@ -2108,14 +2160,16 @@ export function ReceivingView({
               </button>
               {receipt.status === 'open' ? (
                 <>
-                  <button
-                    type="button"
-                    disabled={items.length === 0}
-                    onClick={openPostModal}
-                    className="t-btn-secondary"
-                  >
-                    Провести сразу
-                  </button>
+                  {acc.canPrice && (
+                    <button
+                      type="button"
+                      disabled={items.length === 0}
+                      onClick={openPostModal}
+                      className="t-btn-secondary"
+                    >
+                      Провести сразу
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={items.length === 0}
@@ -2132,15 +2186,17 @@ export function ReceivingView({
                     <RotateCcw className="h-4 w-4" />
                     Вернуть на склад
                   </button>
-                  <button
-                    type="button"
-                    disabled={items.length === 0 || missingPricesCount > 0 || missingExpiryCount > 0}
-                    onClick={openPostModal}
-                    className="t-btn-success"
-                  >
-                    <CheckCircle2 className="h-4 w-4" />
-                    Провести приёмку
-                  </button>
+                  {acc.canPrice && (
+                    <button
+                      type="button"
+                      disabled={items.length === 0 || missingPricesCount > 0 || missingExpiryCount > 0}
+                      onClick={openPostModal}
+                      className="t-btn-success"
+                    >
+                      <CheckCircle2 className="h-4 w-4" />
+                      Провести приёмку
+                    </button>
+                  )}
                 </>
               )}
             </div>
@@ -2490,7 +2546,8 @@ export function ReceivingView({
                 />
               </div>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className={`grid grid-cols-1 gap-3 ${costs ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
+              {costs && (
               <div>
                 <label htmlFor="ni-cost" className="t-label">Закуп за 1 {niUnit.trim() || 'шт'}, ₸</label>
                 <input
@@ -2508,6 +2565,7 @@ export function ReceivingView({
                   </div>
                 )}
               </div>
+              )}
               <div>
                 <label htmlFor="ni-cat" className="t-label">
                   Категория{autoTag('category')}
@@ -2715,7 +2773,7 @@ export function ReceivingView({
   // ==================== СПИСОК ПРИЁМОК И ПОСТАВЩИКОВ ====================
   return (
     <div className="space-y-3">
-      <div className="kpi-strip grid-cols-2 lg:grid-cols-4">
+      <div className={`kpi-strip grid-cols-2 ${costs ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
         <KpiCard
           label="На складе"
           value={String(kpis.openCnt)}
@@ -2733,19 +2791,22 @@ export function ReceivingView({
         <KpiCard
           label="Проведено"
           value={String(kpis.postedCnt)}
-          hint={kpis.postedSum > 0 ? `На ${formatTenge(kpis.postedSum)}` : 'Ещё нет приходов'}
+          hint={costs && kpis.postedSum > 0 ? `На ${formatTenge(kpis.postedSum)}` : kpis.postedCnt > 0 ? 'Остатки обновлены' : 'Ещё нет приходов'}
           tone="success"
         />
-        <KpiCard
-          label="Долг поставщикам"
-          value={formatTenge(kpis.supplierDebt)}
-          hint={kpis.debtors > 0 ? `Поставщиков с долгом: ${kpis.debtors}` : 'Всё оплачено'}
-          tone={kpis.supplierDebt > 0 ? 'danger' : 'default'}
-        />
+        {costs && (
+          <KpiCard
+            label="Долг поставщикам"
+            value={formatTenge(kpis.supplierDebt)}
+            hint={kpis.debtors > 0 ? `Поставщиков с долгом: ${kpis.debtors}` : 'Всё оплачено'}
+            tone={kpis.supplierDebt > 0 ? 'danger' : 'default'}
+          />
+        )}
       </div>
 
       <div className="t-toolbar">
         <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
+          {costs && (
           <div className="max-w-full overflow-x-auto no-scrollbar">
             <div className="w-max">
               <SegmentedControl
@@ -2763,6 +2824,7 @@ export function ReceivingView({
               </SegmentedControl>
             </div>
           </div>
+          )}
 
           <div className="relative flex-1 min-w-[180px] max-w-md">
             <Search className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -2828,7 +2890,7 @@ export function ReceivingView({
                   <th className="text-left max-lg:hidden">Создана</th>
                   <th className="text-left">Статус</th>
                   <th className="text-right max-sm:hidden">Позиций</th>
-                  <th className="text-right">Сумма</th>
+                  {costs && <th className="text-right">Сумма</th>}
                   <th className="w-px" />
                 </tr>
               </thead>
@@ -2875,9 +2937,11 @@ export function ReceivingView({
                         <td className="text-right tabular-nums text-[13px] text-muted whitespace-nowrap max-sm:hidden">
                           {r.items_count || 0} поз. · {r.total_qty || 0} шт
                         </td>
-                        <td className="text-right font-semibold tabular-nums whitespace-nowrap">
-                          {formatTenge(r.total_cost)}
-                        </td>
+                        {costs && (
+                          <td className="text-right font-semibold tabular-nums whitespace-nowrap">
+                            {formatTenge(r.total_cost)}
+                          </td>
+                        )}
                         <td className="text-right whitespace-nowrap">
                           <button
                             type="button"
@@ -2886,9 +2950,9 @@ export function ReceivingView({
                               e.stopPropagation();
                               void openReceipt(r.id);
                             }}
-                            className={r.status === 'review' ? 't-btn-primary t-btn-sm' : 't-btn-secondary t-btn-sm'}
+                            className={r.status === 'review' && acc.canPrice ? 't-btn-primary t-btn-sm' : 't-btn-secondary t-btn-sm'}
                           >
-                            {r.status === 'review' ? 'Проверить' : r.status === 'open' ? 'Принимать' : 'Открыть'}
+                            {r.status === 'review' && acc.canPrice ? 'Проверить' : r.status === 'open' ? 'Принимать' : 'Открыть'}
                           </button>
                         </td>
                       </tr>

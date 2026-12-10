@@ -1,4 +1,5 @@
 import type { Client, ClientPrice, Product } from '../types';
+import { AUTH_REQUIRED_EVENT, getStaffToken } from './auth';
 
 export class ApiError extends Error {
   status: number;
@@ -14,16 +15,22 @@ export class ApiError extends Error {
 }
 
 export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
+  const token = getStaffToken();
   const res = await fetch(url, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
+      ...(token ? { 'X-Tarmaq-Token': token } : {}),
       ...(options?.headers || {})
     }
   });
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    // Вход сбросили (сменили PIN, отключили сотрудника) — показываем экран входа
+    if (res.status === 401 && data?.error === 'AUTH_REQUIRED' && !url.includes('/api/auth/')) {
+      window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
+    }
     throw new ApiError(
       res.status,
       data?.error || 'REQUEST_FAILED',
@@ -232,7 +239,8 @@ export function subscribeEvents(
   onEvent: (eventType: string, data: Record<string, unknown>) => void,
   onStatusChange?: (connected: boolean) => void
 ): () => void {
-  const source = new EventSource('/api/events');
+  const token = getStaffToken();
+  const source = new EventSource(token ? `/api/events?token=${encodeURIComponent(token)}` : '/api/events');
 
   const events = [
     'connected',
