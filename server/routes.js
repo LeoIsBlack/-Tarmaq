@@ -32,6 +32,7 @@ import {
   toNum
 } from './catalog.js';
 import { createInventoryRoutes } from './inventory.js';
+import { createBarcodeLookupRoutes } from './barcodeLookup.js';
 
 export { HttpError };
 
@@ -140,8 +141,13 @@ export function createApiRouter(port) {
     res.json({ ...matches[0], matches });
   });
 
+  // Новый код не должен совпасть ни с каталогом, ни с новыми товарами в непроведённых приёмках
+  const codeInOpenReceipts = db.prepare(`
+    SELECT 1 FROM receipt_items ri JOIN receipts r ON r.id = ri.receipt_id
+    WHERE ri.product_id IS NULL AND r.status IN ('open', 'review') AND (ri.barcode = ? OR ri.box_barcode = ?) LIMIT 1
+  `);
   router.post('/products/generate-barcode', (req, res) => {
-    const barcode = generateKazakhEan13((c) => codeInUse(c));
+    const barcode = generateKazakhEan13((c) => codeInUse(c) || Boolean(codeInOpenReceipts.get(c, c)));
     res.json({ barcode });
   });
 
@@ -232,6 +238,22 @@ export function createApiRouter(port) {
     const product = getProduct(productId);
     broadcast('products_updated', { productId });
     res.status(201).json({ product });
+  });
+
+  // Привязать ещё один штрихкод к товару (приёмка: «это он же, в новой упаковке»)
+  router.post('/products/:id/barcodes', (req, res) => {
+    const id = Number(req.params.id);
+    const p = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
+    if (!p) throw new HttpError(404, 'NOT_FOUND', 'Товар не найден');
+    const code = normalizeScan(req.body?.code);
+    const qty = Math.max(1, Math.min(MAX_PACK, toInt(req.body?.qty, 1)));
+    if (!code) throw new HttpError(400, 'VALIDATION', 'Пустой штрихкод');
+    const own = db.prepare('SELECT 1 FROM product_barcodes WHERE product_id = ? AND code = ?').get(id, code);
+    if (p.barcode === code || p.box_barcode === code || own) return res.json({ product: getProduct(id), already: true });
+    checkProductCodes({ barcode: null, boxBarcode: null, extras: [{ code, qty }], excludeId: id, allowShared: false, variant: p.variant });
+    db.prepare('INSERT OR IGNORE INTO product_barcodes (product_id, code, qty) VALUES (?, ?, ?)').run(id, code, qty);
+    broadcast('products_updated', { productId: id });
+    res.json({ product: getProduct(id) });
   });
 
   router.put('/products/:id', (req, res) => {
@@ -550,6 +572,7 @@ export function createApiRouter(port) {
   });
 
   createInventoryRoutes(router);
+  createBarcodeLookupRoutes(router);
 
   // ---------------- CLIENTS & DEBTS ----------------
   router.get('/clients', (req, res) => {
@@ -1355,12 +1378,17 @@ export function createApiRouter(port) {
   });
 
   // ---------------- REPORTS ----------------
-  router.get('/reports/summary', (req, res) => {
-    const period = cleanStr(req.query.period, 'month');
+  // Один разбор периода для сводки и полного отчёта: иначе KPI и таблицы считались бы за разное время
+  function reportRange(query) {
+    const period = cleanStr(query.period, 'month');
+    const fromQ = cleanStr(query.from);
+    const toQ = cleanStr(query.to);
     const now = Date.now();
     let cutoffIso = null;
-
-    if (period === 'day') {
+    let untilIso = null;
+    if (fromQ && /^\d{4}-\d{2}-\d{2}$/.test(fromQ)) {
+      cutoffIso = new Date(`${fromQ}T00:00:00`).toISOString();
+    } else if (period === 'day') {
       const d = new Date();
       d.setHours(0, 0, 0, 0);
       cutoffIso = d.toISOString();
@@ -1369,11 +1397,26 @@ export function createApiRouter(port) {
     } else if (period === 'month') {
       cutoffIso = new Date(now - 30 * 24 * 3600 * 1000).toISOString();
     }
+    if (toQ && /^\d{4}-\d{2}-\d{2}$/.test(toQ)) {
+      untilIso = new Date(`${toQ}T23:59:59.999`).toISOString();
+    }
+    const inRange = (iso) => {
+      if (!iso) return false;
+      if (cutoffIso && iso < cutoffIso) return false;
+      if (untilIso && iso > untilIso) return false;
+      return true;
+    };
+    // Для SQL: границы без NULL, чтобы условие было одним выражением
+    const sqlFrom = cutoffIso || '0000';
+    const sqlTo = untilIso || '9999';
+    return { period, cutoffIso, untilIso, inRange, sqlFrom, sqlTo };
+  }
+
+  router.get('/reports/summary', (req, res) => {
+    const { period, inRange } = reportRange(req.query);
 
     const allOrders = db.prepare("SELECT * FROM orders WHERE status != 'cancelled'").all();
-    const filteredOrders = cutoffIso
-      ? allOrders.filter((o) => o.created_at >= cutoffIso)
-      : allOrders;
+    const filteredOrders = allOrders.filter((o) => inRange(o.created_at));
 
     let totalRevenue = 0;
     let totalPaid = 0;
@@ -1465,34 +1508,7 @@ export function createApiRouter(port) {
 
   // Полный детальный отчёт для экрана аналитики и многостраничной выгрузки в Excel
   router.get('/reports/full', (req, res) => {
-    const period = cleanStr(req.query.period, 'month');
-    const fromQ = cleanStr(req.query.from);
-    const toQ = cleanStr(req.query.to);
-    const now = Date.now();
-    let cutoffIso = null;
-    let untilIso = null;
-
-    if (fromQ && /^\d{4}-\d{2}-\d{2}$/.test(fromQ)) {
-      cutoffIso = new Date(`${fromQ}T00:00:00`).toISOString();
-    } else if (period === 'day') {
-      const d = new Date();
-      d.setHours(0, 0, 0, 0);
-      cutoffIso = d.toISOString();
-    } else if (period === 'week') {
-      cutoffIso = new Date(now - 7 * 24 * 3600 * 1000).toISOString();
-    } else if (period === 'month') {
-      cutoffIso = new Date(now - 30 * 24 * 3600 * 1000).toISOString();
-    }
-    if (toQ && /^\d{4}-\d{2}-\d{2}$/.test(toQ)) {
-      untilIso = new Date(`${toQ}T23:59:59.999`).toISOString();
-    }
-
-    const inRange = (iso) => {
-      if (!iso) return false;
-      if (cutoffIso && iso < cutoffIso) return false;
-      if (untilIso && iso > untilIso) return false;
-      return true;
-    };
+    const { period, inRange, sqlFrom, sqlTo } = reportRange(req.query);
 
     const allOrders = db.prepare('SELECT * FROM orders ORDER BY id DESC').all();
     const periodOrders = allOrders.filter((o) => inRange(o.created_at));
@@ -1536,16 +1552,260 @@ export function createApiRouter(port) {
       .all()
       .filter((r) => inRange(r.posted_at || r.created_at));
 
+    // Журнал целиком за период: дата фильтруется в SQL, иначе старые операции терялись бы за лимитом
+    const MOVES_CAP = 50000;
+    const range = { $from: sqlFrom, $to: sqlTo };
     const allMoves = db
       .prepare(`
-        SELECT sm.*, COALESCE(p.name, 'Удалённый товар') AS product_name, COALESCE(p.sku, '') AS sku, COALESCE(p.unit, 'шт') AS unit
+        SELECT sm.*, COALESCE(p.name, 'Удалённый товар') AS product_name, COALESCE(p.variant, '') AS variant,
+          COALESCE(p.sku, '') AS sku, COALESCE(p.unit, 'шт') AS unit
         FROM stock_moves sm
         LEFT JOIN products p ON p.id = sm.product_id
+        WHERE sm.created_at >= $from AND sm.created_at <= $to
         ORDER BY sm.id DESC
-        LIMIT 1000
+        LIMIT ${MOVES_CAP + 1}
       `)
-      .all()
-      .filter((m) => inRange(m.created_at));
+      .all(range);
+    const movesTruncated = allMoves.length > MOVES_CAP;
+    if (movesTruncated) allMoves.length = MOVES_CAP;
+
+    // Оборотная ведомость: было на начало → пришло → ушло → осталось на конец.
+    // Остаток на конец = текущий остаток минус всё, что двигалось после периода; на начало = конец минус движение за период.
+    const turnover = db
+      .prepare(`
+        SELECT p.id AS product_id, p.name, p.variant, p.sku, p.category, p.unit, p.shelf, p.stock,
+          COALESCE(p.purchase_price, 0) AS purchase_price, COALESCE(p.wholesale_price, 0) AS wholesale_price,
+          COALESCE(SUM(CASE WHEN sm.created_at > $to THEN sm.qty END), 0) AS after_qty,
+          COALESCE(SUM(CASE WHEN sm.created_at >= $from AND sm.created_at <= $to THEN sm.qty END), 0) AS net_qty,
+          COALESCE(SUM(CASE WHEN sm.created_at >= $from AND sm.created_at <= $to
+            AND (sm.type = 'receipt' OR sm.ref_type = 'receipt_unpost') THEN sm.qty END), 0) AS received,
+          COALESCE(SUM(CASE WHEN sm.created_at >= $from AND sm.created_at <= $to AND sm.type = 'initial' THEN sm.qty END), 0) AS initial_qty,
+          COALESCE(SUM(CASE WHEN sm.created_at >= $from AND sm.created_at <= $to AND sm.type = 'issue' THEN -sm.qty END), 0) AS issued,
+          COALESCE(SUM(CASE WHEN sm.created_at >= $from AND sm.created_at <= $to AND sm.type = 'writeoff' THEN -sm.qty END), 0) AS written_off,
+          COALESCE(SUM(CASE WHEN sm.created_at >= $from AND sm.created_at <= $to AND sm.type = 'adjust'
+            AND sm.ref_type != 'receipt_unpost' THEN sm.qty END), 0) AS adjusted,
+          COUNT(CASE WHEN sm.created_at >= $from AND sm.created_at <= $to THEN 1 END) AS moves_count
+        FROM products p
+        LEFT JOIN stock_moves sm ON sm.product_id = p.id
+        GROUP BY p.id
+        ORDER BY p.category ASC, p.name ASC
+      `)
+      .all(range)
+      .map((r) => {
+        const closing = r.stock - r.after_qty;
+        const opening = closing - r.net_qty;
+        return {
+          product_id: r.product_id,
+          name: r.name,
+          variant: r.variant || '',
+          sku: r.sku || '',
+          category: r.category || '',
+          unit: r.unit || 'шт',
+          shelf: r.shelf || '',
+          purchase_price: r.purchase_price,
+          wholesale_price: r.wholesale_price,
+          opening,
+          received: r.received,
+          initial: r.initial_qty,
+          issued: r.issued,
+          written_off: r.written_off,
+          adjusted: r.adjusted,
+          closing,
+          closing_cost: Math.round(Math.max(0, closing) * r.purchase_price),
+          moves_count: r.moves_count
+        };
+      })
+      .filter((r) => r.moves_count > 0 || r.opening !== 0 || r.closing !== 0);
+
+    // Кому продали: покупатели за период
+    const clientRows = db
+      .prepare(`
+        SELECT o.client_id, o.client_name AS name,
+          COUNT(*) AS orders_count,
+          ROUND(SUM(o.total_amount), 2) AS revenue,
+          ROUND(SUM(o.paid_amount), 2) AS paid,
+          ROUND(SUM(o.debt_amount), 2) AS debt_added,
+          MAX(o.created_at) AS last_at,
+          (SELECT COALESCE(SUM(oi.qty), 0) FROM order_items oi JOIN orders o2 ON o2.id = oi.order_id
+            WHERE o2.status != 'cancelled' AND o2.created_at >= $from AND o2.created_at <= $to
+              AND COALESCE(CAST(o2.client_id AS TEXT), 'n:' || o2.client_name) = COALESCE(CAST(o.client_id AS TEXT), 'n:' || o.client_name)
+          ) AS units
+        FROM orders o
+        WHERE o.status != 'cancelled' AND o.created_at >= $from AND o.created_at <= $to
+        GROUP BY COALESCE(CAST(o.client_id AS TEXT), 'n:' || o.client_name)
+      `)
+      .all(range);
+    const repaidByClient = new Map(
+      db
+        .prepare(`
+          SELECT client_id, ROUND(SUM(amount), 2) AS repaid
+          FROM debt_transactions
+          WHERE type = 'repayment' AND created_at >= $from AND created_at <= $to
+          GROUP BY client_id
+        `)
+        .all(range)
+        .map((r) => [r.client_id, r.repaid])
+    );
+    const clientsById = new Map(db.prepare('SELECT id, name, phone, city, debt FROM clients').all().map((c) => [c.id, c]));
+    const clientSales = clientRows.map((r) => {
+      const c = r.client_id ? clientsById.get(r.client_id) : null;
+      return {
+        client_id: r.client_id,
+        name: c?.name || r.name || 'Без клиента',
+        phone: c?.phone || '',
+        city: c?.city || '',
+        orders_count: r.orders_count,
+        units: r.units,
+        revenue: r.revenue,
+        paid: r.paid,
+        debt_added: r.debt_added,
+        repaid: (r.client_id && repaidByClient.get(r.client_id)) || 0,
+        debt_now: c ? Math.round(c.debt) : 0,
+        last_at: r.last_at
+      };
+    });
+    // Клиенты, которые за период только гасили долг
+    for (const [clientId, repaid] of repaidByClient) {
+      if (clientSales.some((s) => s.client_id === clientId)) continue;
+      const c = clientsById.get(clientId);
+      clientSales.push({
+        client_id: clientId,
+        name: c?.name || 'Удалённый клиент',
+        phone: c?.phone || '',
+        city: c?.city || '',
+        orders_count: 0,
+        units: 0,
+        revenue: 0,
+        paid: 0,
+        debt_added: 0,
+        repaid,
+        debt_now: c ? Math.round(c.debt) : 0,
+        last_at: null
+      });
+    }
+    clientSales.sort((a, b) => b.revenue - a.revenue || b.repaid - a.repaid);
+
+    // От кого пришло: поставщики за период
+    const supplierRows = new Map();
+    for (const r of allReceipts) {
+      const key = r.supplier_id ? `s:${r.supplier_id}` : `n:${r.supplier_name || ''}`;
+      const row = supplierRows.get(key) || {
+        supplier_id: r.supplier_id,
+        name: r.supplier_name || 'Ввод остатков',
+        receipts_count: 0,
+        units: 0,
+        cost: 0,
+        paid_on_receipt: 0,
+        paid: 0,
+        last_at: null
+      };
+      row.receipts_count += 1;
+      row.units += r.total_qty || 0;
+      row.cost += r.total_cost || 0;
+      row.paid_on_receipt += r.paid_amount || 0;
+      const at = r.posted_at || r.created_at;
+      if (!row.last_at || at > row.last_at) row.last_at = at;
+      supplierRows.set(key, row);
+    }
+    // «Сторно долга при отмене приёмки» записано как payment без способа оплаты: это не деньги, пропускаем
+    const supplierPayments = db
+      .prepare(`
+        SELECT st.*, COALESCE(s.name, 'Удалённый поставщик') AS supplier_name
+        FROM supplier_transactions st
+        LEFT JOIN suppliers s ON s.id = st.supplier_id
+        WHERE st.type = 'payment' AND st.payment_method != '' AND st.created_at >= $from AND st.created_at <= $to
+        ORDER BY st.created_at DESC
+      `)
+      .all(range);
+    const suppliersById = new Map(db.prepare('SELECT id, name, phone, city, debt FROM suppliers').all().map((s) => [s.id, s]));
+    for (const p of supplierPayments) {
+      const key = `s:${p.supplier_id}`;
+      const row = supplierRows.get(key) || {
+        supplier_id: p.supplier_id,
+        name: p.supplier_name,
+        receipts_count: 0,
+        units: 0,
+        cost: 0,
+        paid_on_receipt: 0,
+        paid: 0,
+        last_at: null
+      };
+      row.paid += p.amount;
+      supplierRows.set(key, row);
+    }
+    const supplierSupplies = [...supplierRows.values()]
+      .map((r) => {
+        const s = r.supplier_id ? suppliersById.get(r.supplier_id) : null;
+        return {
+          ...r,
+          name: s?.name || r.name,
+          phone: s?.phone || '',
+          city: s?.city || '',
+          cost: Math.round(r.cost),
+          paid: Math.round(r.paid),
+          debt_now: s ? Math.round(s.debt) : 0
+        };
+      })
+      .sort((a, b) => b.cost - a.cost || b.paid - a.paid);
+
+    // Деньги: откуда пришли и куда ушли
+    const normMethod = (m) => (['cash', 'kaspi', 'card'].includes(m) ? m : m === 'mixed' ? 'mixed' : 'cash');
+    const moneyLog = [];
+    for (const o of activeOrders) {
+      if (o.paid_amount > 0) {
+        moneyLog.push({
+          at: o.created_at,
+          direction: 'in',
+          kind: 'sale',
+          method: normMethod(o.payment_method),
+          amount: o.paid_amount,
+          counterparty: o.client_name,
+          doc: o.order_number
+        });
+      }
+    }
+    const repayments = db
+      .prepare(`
+        SELECT dt.*, COALESCE(c.name, 'Удалённый клиент') AS client_name
+        FROM debt_transactions dt
+        LEFT JOIN clients c ON c.id = dt.client_id
+        WHERE dt.type = 'repayment' AND dt.created_at >= $from AND dt.created_at <= $to
+      `)
+      .all(range);
+    for (const r of repayments) {
+      moneyLog.push({
+        at: r.created_at,
+        direction: 'in',
+        kind: 'repayment',
+        method: normMethod(r.payment_method),
+        amount: r.amount,
+        counterparty: r.client_name,
+        doc: r.note || 'Погашение долга'
+      });
+    }
+    for (const p of supplierPayments) {
+      moneyLog.push({
+        at: p.created_at,
+        direction: 'out',
+        kind: 'supplier',
+        method: normMethod(p.payment_method),
+        amount: p.amount,
+        counterparty: p.supplier_name,
+        doc: p.note || 'Оплата поставщику'
+      });
+    }
+    moneyLog.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+    const money = { salesIn: 0, repaymentsIn: 0, supplierOut: 0, byMethod: { cash: 0, kaspi: 0, card: 0, mixed: 0 } };
+    for (const m of moneyLog) {
+      if (m.kind === 'sale') money.salesIn += m.amount;
+      else if (m.kind === 'repayment') money.repaymentsIn += m.amount;
+      else money.supplierOut += m.amount;
+      money.byMethod[m.method] = (money.byMethod[m.method] || 0) + (m.direction === 'in' ? m.amount : -m.amount);
+    }
+    money.salesIn = Math.round(money.salesIn);
+    money.repaymentsIn = Math.round(money.repaymentsIn);
+    money.supplierOut = Math.round(money.supplierOut);
+    for (const k of Object.keys(money.byMethod)) money.byMethod[k] = Math.round(money.byMethod[k]);
 
     const clientDebts = db
       .prepare(`
@@ -1588,6 +1848,12 @@ export function createApiRouter(port) {
       orders: periodOrders,
       receipts: allReceipts,
       stockMoves: allMoves,
+      movesTruncated,
+      turnover,
+      clientSales,
+      supplierSupplies,
+      money,
+      moneyLog,
       clientDebts,
       supplierDebts,
       warehouseTotals: {
@@ -1608,7 +1874,7 @@ export function createApiRouter(port) {
 
   router.put('/settings', (req, res) => {
     const body = req.body || {};
-    const allowed = ['company_name', 'bin', 'city', 'address', 'phone', 'invoice_note', 'receipt_template', 'store_logo'];
+    const allowed = ['company_name', 'bin', 'city', 'address', 'phone', 'invoice_note', 'receipt_template', 'label_template', 'store_logo'];
     const stmt = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
     for (const key of allowed) {
       if (body[key] !== undefined) {

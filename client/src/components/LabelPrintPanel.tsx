@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import JsBarcode from 'jsbarcode';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
-import { Switch } from '@astryxdesign/core/Switch';
-import { ArrowDown, ArrowUp, Check, Printer, Search, SlidersHorizontal } from 'lucide-react';
+import { Check, LayoutTemplate, Printer, Search } from 'lucide-react';
 import type { Product, Settings } from '../types';
-import { formatTenge } from '../lib/api';
+import { apiFetch } from '../lib/api';
 import { useHotkeys } from '../hooks/useHotkeys';
 import { useBarcodeWedge } from '../hooks/useBarcodeWedge';
 import { normalizeBarcode } from '../lib/limits';
 import { ScanButton } from './ScanButton';
+import { ThermalLabel, labelCode } from './ThermalLabel';
+import { LabelDesigner } from './LabelDesigner';
+import { LABEL_SIZE_PRESETS, parseLabelTemplate, type LabelTemplate } from '../lib/labelTemplate';
 
 interface LabelPrintPanelProps {
   products: Product[];
@@ -18,133 +19,8 @@ interface LabelPrintPanelProps {
   onNotify?: (type: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
 }
 
-type LabelSize = '58x40' | '40x30' | '30x20' | 'custom';
-type CodeType = 'unit' | 'box';
-type LabelPartId = 'logo' | 'title' | 'barcode' | 'footer';
-type LabelAlign = 'left' | 'center' | 'right';
-
 const PREVIEW_LIMIT = 8;
 const MAX_COPIES = 100;
-
-/** Код для этикетки. Без кода этикетка бесполезна: сканер её не узнает */
-function labelCode(p: Product, codeType: CodeType): string | null {
-  if (codeType === 'box') return p.box_barcode || null;
-  return p.barcode || p.sku || null;
-}
-
-function BarcodeSvg({ code, height = 38 }: { code: string; height?: number }) {
-  const svgRef = useRef<SVGSVGElement | null>(null);
-
-  useEffect(() => {
-    if (!svgRef.current || !code) return;
-    const base = { height, displayValue: true, fontSize: 11, margin: 2, background: '#ffffff', lineColor: '#000000' };
-    try {
-      JsBarcode(svgRef.current, code, { ...base, format: /^\d{13}$/.test(code) ? 'EAN13' : 'CODE128', width: 1.5 });
-    } catch {
-      try {
-        JsBarcode(svgRef.current, code, { ...base, format: 'CODE128', width: 1.4 });
-      } catch {
-        // код не печатается ни одним форматом — этикетка останется без штрихкода
-      }
-    }
-  }, [code, height]);
-
-  return <svg ref={svgRef} className="max-w-full h-auto mx-auto" />;
-}
-
-function ThermalLabel({
-  product,
-  code,
-  codeType,
-  widthMm,
-  heightMm,
-  showPrice,
-  showSku,
-  showLogo,
-  storeLogo,
-  companyName,
-  align,
-  order
-}: {
-  product: Product;
-  code: string;
-  codeType: CodeType;
-  widthMm: number;
-  heightMm: number;
-  showPrice: boolean;
-  showSku: boolean;
-  showLogo: boolean;
-  storeLogo?: string;
-  companyName?: string;
-  align: LabelAlign;
-  order: LabelPartId[];
-}) {
-  const isLarge = widthMm >= 50 && heightMm >= 35;
-  const isTiny = heightMm <= 24;
-  const footLeft = showSku ? product.sku || product.shelf : product.shelf;
-  const alignCls = align === 'center' ? 'text-center items-center' : align === 'right' ? 'text-right items-end' : 'text-left items-start';
-  const barcodeHeight = isTiny ? 16 : isLarge ? 32 : 22;
-
-  return (
-    <div
-      style={{ width: `${widthMm}mm`, height: `${heightMm}mm` }}
-      className="thermal-label bg-white text-black border border-line-strong print:border-0 p-1.5 flex flex-col justify-between overflow-hidden"
-    >
-      {order.map((part) => {
-        if (part === 'logo') {
-          if (!showLogo) return null;
-          return (
-            <div key="logo" className={`flex flex-col ${alignCls} shrink-0`}>
-              {storeLogo ? (
-                <img src={storeLogo} alt="" className={`${isTiny ? 'h-2.5' : 'h-3.5'} w-auto object-contain`} />
-              ) : (
-                <span className="text-[7px] font-bold uppercase tracking-wider truncate max-w-full">
-                  {companyName || 'Tarmaq'}
-                </span>
-              )}
-            </div>
-          );
-        }
-        if (part === 'title') {
-          return (
-            <div key="title" className={`flex flex-col ${alignCls} shrink-0`}>
-              <div className={`font-bold leading-tight line-clamp-2 ${isLarge ? 'text-[10px]' : 'text-[8px]'}`}>
-                {product.name}
-                {product.variant ? ` (${product.variant})` : ''}
-              </div>
-              {codeType === 'box' && (
-                <div className={`font-semibold ${isLarge ? 'text-[9px]' : 'text-[7px]'}`}>
-                  Коробка · {product.pack_size} {product.unit}
-                </div>
-              )}
-            </div>
-          );
-        }
-        if (part === 'barcode') {
-          return (
-            <div key="barcode" className="my-auto">
-              <BarcodeSvg code={code} height={barcodeHeight} />
-            </div>
-          );
-        }
-        if (part === 'footer') {
-          if (!footLeft && !showPrice) return null;
-          return (
-            <div key="footer" className="flex items-center justify-between gap-1 border-t border-black/15 pt-0.5 shrink-0">
-              <span className="text-[8px] truncate">{footLeft}</span>
-              {showPrice && (
-                <span className={`font-bold tabular-nums ${isLarge ? 'text-[11px]' : 'text-[9px]'}`}>
-                  {formatTenge(codeType === 'box' ? product.wholesale_price * product.pack_size : product.wholesale_price)}
-                </span>
-              )}
-            </div>
-          );
-        }
-        return null;
-      })}
-    </div>
-  );
-}
 
 /** Число копий: поле можно очистить и набрать заново, товар при этом не снимается с печати */
 function CopiesInput({ value, label, onCommit }: { value: number; label: string; onCommit: (n: number) => void }) {
@@ -186,20 +62,62 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
     }
     setSelected(next);
   }, [preselect]);
-  const [labelSize, setLabelSize] = useState<LabelSize>('58x40');
-  const [customW, setCustomW] = useState(58);
-  const [customH, setCustomH] = useState(40);
-  const [codeType, setCodeType] = useState<CodeType>('unit');
-  const [showPrice, setShowPrice] = useState(true);
-  const [showSku, setShowSku] = useState(true);
-  const [showLogo, setShowLogo] = useState(false);
-  const [labelAlign, setLabelAlign] = useState<LabelAlign>('left');
-  const [partOrder, setPartOrder] = useState<LabelPartId[]>(['logo', 'title', 'barcode', 'footer']);
+  // Макет этикетки хранится на сервере (настройки) — одинаково печатается с любого устройства
+  const [template, setTemplate] = useState<LabelTemplate>(() => parseLabelTemplate(settings?.label_template));
   const [designOpen, setDesignOpen] = useState(false);
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [query, setQuery] = useState('');
+  const lastSyncedRaw = useRef(settings?.label_template || '');
+  const saveTimer = useRef<number | null>(null);
 
-  const effW = labelSize === '58x40' ? 58 : labelSize === '40x30' ? 40 : labelSize === '30x20' ? 30 : customW;
-  const effH = labelSize === '58x40' ? 40 : labelSize === '40x30' ? 30 : labelSize === '30x20' ? 20 : customH;
+  // Макет поменяли на другом устройстве — подхватываем, если здесь нет несохранённых правок
+  useEffect(() => {
+    const raw = settings?.label_template || '';
+    if (raw === lastSyncedRaw.current || saveTimer.current !== null) return;
+    lastSyncedRaw.current = raw;
+    setTemplate(parseLabelTemplate(raw));
+  }, [settings?.label_template]);
+
+  const pendingTpl = useRef<LabelTemplate | null>(null);
+  const mounted = useRef(true);
+  const flushSave = useCallback(async () => {
+    if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
+    saveTimer.current = null;
+    const next = pendingTpl.current;
+    pendingTpl.current = null;
+    if (!next) return;
+    const raw = JSON.stringify(next);
+    try {
+      await apiFetch('/api/settings', { method: 'PUT', body: JSON.stringify({ label_template: raw }) });
+      lastSyncedRaw.current = raw;
+      if (mounted.current) setSaveState('saved');
+    } catch {
+      if (mounted.current) setSaveState('error');
+    }
+  }, []);
+  // Сохраняем через полсекунды после последней правки, чтобы не дёргать сервер на каждое нажатие
+  const updateTemplate = useCallback(
+    (next: LabelTemplate) => {
+      setTemplate(next);
+      setSaveState('saving');
+      pendingTpl.current = next;
+      if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
+      saveTimer.current = window.setTimeout(() => void flushSave(), 500);
+    },
+    [flushSave]
+  );
+  // Ушли с экрана сразу после правки — не теряем её
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      void flushSave();
+    };
+  }, [flushSave]);
+
+  const codeType = template.codeType;
+  const effW = template.widthMm;
+  const effH = template.heightMm;
 
   useEffect(() => {
     const onAfterPrint = () => {
@@ -267,7 +185,7 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
     onNotify?.('success', p.name, `Этикеток: ${Math.min(MAX_COPIES, (selected[p.id] || 0) + 1)}`);
   };
 
-  useBarcodeWedge(addByBarcode, true);
+  useBarcodeWedge(addByBarcode, !designOpen);
 
   const toggleAll = () => {
     setSelected((prev) => {
@@ -331,46 +249,37 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
             <SegmentedControl
               label="Размер этикетки"
               size="md"
-              value={labelSize}
-              onChange={(v) => setLabelSize(v as LabelSize)}
+              value={template.sizePreset}
+              onChange={(v) => {
+                const p = LABEL_SIZE_PRESETS.find((x) => x.id === v);
+                if (p) updateTemplate({ ...template, sizePreset: p.id, widthMm: p.w, heightMm: p.h });
+                else setDesignOpen(true);
+              }}
             >
-              <SegmentedControlItem value="58x40" label="58×40" />
-              <SegmentedControlItem value="40x30" label="40×30" />
-              <SegmentedControlItem value="30x20" label="30×20" />
-              <SegmentedControlItem value="custom" label="Свой" />
+              {LABEL_SIZE_PRESETS.map((p) => (
+                <SegmentedControlItem key={p.id} value={p.id} label={p.label} />
+              ))}
+              <SegmentedControlItem
+                value="custom"
+                label={template.sizePreset === 'custom' ? `${template.widthMm}×${template.heightMm}` : 'Свой'}
+              />
             </SegmentedControl>
 
             <SegmentedControl
               label="Какой штрихкод"
               size="md"
               value={codeType}
-              onChange={(v) => setCodeType(v as CodeType)}
+              onChange={(v) => updateTemplate({ ...template, codeType: v as LabelTemplate['codeType'] })}
             >
               <SegmentedControlItem value="unit" label="На штуку" />
               <SegmentedControlItem value="box" label="На коробку" />
             </SegmentedControl>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <Switch
-              size="sm"
-              label="Цена"
-              value={showPrice}
-              onChange={(checked) => setShowPrice(checked)}
-            />
-            <Switch
-              size="sm"
-              label="Артикул"
-              value={showSku}
-              onChange={(checked) => setShowSku(checked)}
-            />
-            <button
-              type="button"
-              onClick={() => setDesignOpen((v) => !v)}
-              className={designOpen ? 't-btn-dark' : 't-btn-secondary'}
-            >
-              <SlidersHorizontal className="h-4 w-4" />
-              <span className="hidden sm:inline">Макет</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => setDesignOpen(true)} className="t-btn-secondary">
+              <LayoutTemplate className="h-4 w-4" />
+              <span>Макет этикетки</span>
             </button>
             <button type="button" disabled={labelsQueue.length === 0} onClick={handlePrint} className="t-btn-primary">
               <Printer className="h-4 w-4" />
@@ -379,95 +288,20 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
           </div>
         </div>
 
-        {(designOpen || labelSize === 'custom') && (
-          <div className="t-panel p-3.5 flex flex-wrap items-center justify-between gap-3 text-[13px]">
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="flex items-center gap-1.5">
-                <span className="text-muted">Размер, мм:</span>
-                <input
-                  type="number"
-                  min={20}
-                  max={150}
-                  value={effW}
-                  onChange={(e) => {
-                    setLabelSize('custom');
-                    setCustomW(Math.max(20, Math.min(150, Number(e.target.value) || 58)));
-                  }}
-                  aria-label="Ширина этикетки мм"
-                  className="t-input !h-8 w-16 text-center tabular-nums"
-                />
-                <span>×</span>
-                <input
-                  type="number"
-                  min={15}
-                  max={150}
-                  value={effH}
-                  onChange={(e) => {
-                    setLabelSize('custom');
-                    setCustomH(Math.max(15, Math.min(150, Number(e.target.value) || 40)));
-                  }}
-                  aria-label="Высота этикетки мм"
-                  className="t-input !h-8 w-16 text-center tabular-nums"
-                />
-              </div>
-              <Switch size="sm" label="Лого магазина" value={showLogo} onChange={setShowLogo} />
-              <SegmentedControl
-                label="Выравнивание текста этикетки"
-                size="sm"
-                value={labelAlign}
-                onChange={(v) => setLabelAlign(v as LabelAlign)}
-              >
-                <SegmentedControlItem value="left" label="Слева" />
-                <SegmentedControlItem value="center" label="Центр" />
-                <SegmentedControlItem value="right" label="Справа" />
-              </SegmentedControl>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[12px] text-muted mr-1">Порядок:</span>
-              {partOrder.map((pid, idx) => {
-                const titles: Record<LabelPartId, string> = {
-                  logo: 'Лого',
-                  title: 'Название',
-                  barcode: 'Штрихкод',
-                  footer: 'Цена'
-                };
-                return (
-                  <div key={pid} className="inline-flex items-center gap-0.5 rounded-[8px] bg-fill px-2 py-1 text-[12px] font-medium">
-                    <span>{titles[pid]}</span>
-                    <button
-                      type="button"
-                      disabled={idx === 0}
-                      onClick={() =>
-                        setPartOrder((arr) => {
-                          const n = [...arr];
-                          [n[idx - 1], n[idx]] = [n[idx], n[idx - 1]];
-                          return n;
-                        })
-                      }
-                      className="h-5 w-5 rounded hover:bg-white flex items-center justify-center disabled:opacity-30 cursor-pointer"
-                    >
-                      <ArrowUp className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={idx === partOrder.length - 1}
-                      onClick={() =>
-                        setPartOrder((arr) => {
-                          const n = [...arr];
-                          [n[idx + 1], n[idx]] = [n[idx], n[idx + 1]];
-                          return n;
-                        })
-                      }
-                      className="h-5 w-5 rounded hover:bg-white flex items-center justify-center disabled:opacity-30 cursor-pointer"
-                    >
-                      <ArrowDown className="h-3 w-3" />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
+        <LabelDesigner
+          open={designOpen}
+          template={template}
+          onChange={updateTemplate}
+          onClose={() => {
+            setDesignOpen(false);
+            void flushSave();
+          }}
+          products={products}
+          preferredIds={Object.keys(selected).map(Number)}
+          storeLogo={settings?.store_logo}
+          companyName={settings?.company_name}
+          saveState={saveState}
+        />
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
           <section className="lg:col-span-7 t-panel overflow-hidden" data-tour="labels-list">
@@ -573,7 +407,16 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
           >
             <div className="h-12 px-4 border-b border-line flex items-center justify-between">
               <h2 className="section-title">Так будет на этикетке</h2>
-              <span className="text-[13px] text-muted tabular-nums">{effW}×{effH} мм</span>
+              <span className="flex items-center gap-3">
+                <span className="text-[13px] text-muted tabular-nums">{effW}×{effH} мм</span>
+                <button
+                  type="button"
+                  onClick={() => setDesignOpen(true)}
+                  className="text-[14px] font-medium text-accent cursor-pointer"
+                >
+                  Изменить макет
+                </button>
+              </span>
             </div>
 
             <div className="p-4 bg-fill min-h-[280px]">
@@ -586,16 +429,9 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
                       key={item.key}
                       product={item.product}
                       code={item.code}
-                      codeType={codeType}
-                      widthMm={effW}
-                      heightMm={effH}
-                      showPrice={showPrice}
-                      showSku={showSku}
-                      showLogo={showLogo}
+                      template={template}
                       storeLogo={settings?.store_logo}
                       companyName={settings?.company_name}
-                      align={labelAlign}
-                      order={partOrder}
                     />
                   ))}
                   {hiddenInPreview > 0 && (
@@ -629,16 +465,9 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
               key={item.key}
               product={item.product}
               code={item.code}
-              codeType={codeType}
-              widthMm={effW}
-              heightMm={effH}
-              showPrice={showPrice}
-              showSku={showSku}
-              showLogo={showLogo}
+              template={template}
               storeLogo={settings?.store_logo}
               companyName={settings?.company_name}
-              align={labelAlign}
-              order={partOrder}
             />
           ))}
         </div>,

@@ -4,7 +4,8 @@ export type ReceiptBlockId =
   | 'logo'
   | 'company'
   | 'title'
-  | 'meta'
+  | 'buyer'
+  | 'pay'
   | 'items'
   | 'totals'
   | 'qr'
@@ -44,7 +45,8 @@ export const BLOCK_LABELS: Record<ReceiptBlockId, string> = {
   logo: 'Логотип магазина',
   company: 'Название и реквизиты',
   title: 'Заголовок и номер чека',
-  meta: 'Покупатель и оплата (значки)',
+  buyer: 'Покупатель и продавец',
+  pay: 'Оплата и значок оплаты',
   items: 'Список товаров',
   totals: 'Итого и сумма долга',
   qr: 'QR-код для склада',
@@ -64,7 +66,8 @@ export const DEFAULT_BLOCKS: ReceiptBlockConfig[] = [
   { id: 'logo', visible: true, align: 'left' },
   { id: 'company', visible: true, align: 'left' },
   { id: 'title', visible: true, align: 'left' },
-  { id: 'meta', visible: true, align: 'left' },
+  { id: 'buyer', visible: true, align: 'left' },
+  { id: 'pay', visible: true, align: 'left' },
   { id: 'items', visible: true, align: 'left' },
   { id: 'totals', visible: true, align: 'right' },
   { id: 'qr', visible: true, align: 'center' },
@@ -106,9 +109,13 @@ export function parseReceiptTemplate(raw?: string | null, hasStoreLogo = false):
     const parsed = JSON.parse(raw) as Partial<ReceiptTemplate>;
     const map = new Map<ReceiptBlockId, ReceiptBlockConfig>();
     for (const b of Array.isArray(parsed.blocks) ? parsed.blocks : []) {
-      if (b && b.id in BLOCK_LABELS) {
-        map.set(b.id, {
-          id: b.id,
+      if (!b) continue;
+      // Старый блок «meta» (покупатель + оплата со значком) теперь два отдельных блока на его месте
+      const ids: string[] = b.id === ('meta' as string) ? ['buyer', 'pay'] : [b.id];
+      for (const id of ids) {
+        if (!(id in BLOCK_LABELS)) continue;
+        map.set(id as ReceiptBlockId, {
+          id: id as ReceiptBlockId,
           visible: Boolean(b.visible),
           align: b.align === 'center' || b.align === 'right' ? b.align : 'left'
         });
@@ -121,7 +128,9 @@ export function parseReceiptTemplate(raw?: string | null, hasStoreLogo = false):
       ...DEFAULT_RECEIPT_TEMPLATE,
       ...parsed,
       widthMm: Math.max(42, Math.min(297, Number(parsed.widthMm) || 210)),
-      marginMm: Math.max(0, Math.min(25, Number(parsed.marginMm) ?? 12)),
+      marginMm: Number.isFinite(Number(parsed.marginMm)) && parsed.marginMm !== null && parsed.marginMm !== undefined
+        ? Math.max(0, Math.min(25, Number(parsed.marginMm)))
+        : 12,
       fontSizePx: Math.max(9, Math.min(18, Number(parsed.fontSizePx) || 12)),
       logoHeightPx: Math.max(18, Math.min(120, Number(parsed.logoHeightPx) || 36)),
       qrSizePx: Math.max(56, Math.min(180, Number(parsed.qrSizePx) || 104)),

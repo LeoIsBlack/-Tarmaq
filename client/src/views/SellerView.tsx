@@ -29,7 +29,7 @@ import { useBarcodeWedge } from '../hooks/useBarcodeWedge';
 import { MAX_LINE_QTY, MAX_ORDER_TOTAL, cleanPhoneInput, normalizeBarcode, phoneError } from '../lib/limits';
 import { useHotkeys } from '../hooks/useHotkeys';
 import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
-import { PayIcon } from '../components/PayIcon';
+import { PayIcon, payIconModeOfOrder } from '../components/PayIcon';
 import { InvoiceA4Modal } from '../components/InvoiceA4Modal';
 import { TarmaqModal } from '../components/ui';
 import { Segmented, Select } from '../components/Select';
@@ -242,10 +242,19 @@ export function SellerView({
     }
   }, [activeRowIdx, filteredProducts]);
 
+  // Порядок строк = порядок добавления. Object.entries сортирует числовые ключи по возрастанию,
+  // из-за чего новая позиция с меньшим id «впрыгивала» наверх и сдвигала остальные строки.
+  const cartOrderRef = useRef<number[]>([]);
   const cartLines: CartLine[] = useMemo(() => {
+    const present = new Set(Object.keys(cart).map(Number));
+    const order = cartOrderRef.current.filter((id) => present.has(id));
+    for (const id of present) if (!order.includes(id)) order.push(id);
+    cartOrderRef.current = order;
     const lines: CartLine[] = [];
-    for (const [idStr, qty] of Object.entries(cart)) {
-      if (qty <= 0) continue;
+    for (const id of order) {
+      const qty = cart[id];
+      if (!qty || qty <= 0) continue;
+      const idStr = String(id);
       const product = products.find((p) => p.id === Number(idStr));
       if (!product) continue;
       const { price, source } = getEffectivePrice(product, selectedClient, clientPrices);
@@ -429,7 +438,7 @@ export function SellerView({
     }
     if (target <= 0) {
       if (have <= 0) return;
-      // Плавная анимация удаления строки (175 мс), чтобы удаление ощущалось физически
+      // Строка успевает плавно сложиться (200 мс, см. .cart-item-exit), и только потом уходит из состояния
       setRemovingIds((prev) => ({ ...prev, [product.id]: true }));
       window.setTimeout(() => {
         delete cartRef.current[product.id];
@@ -443,7 +452,7 @@ export function SellerView({
           delete next[product.id];
           return next;
         });
-      }, 175);
+      }, 200);
       return;
     }
     if (target > have) {
@@ -788,11 +797,15 @@ export function SellerView({
               <div className="text-[17px] font-bold tracking-tight">
                 Накладная {lastOrderData.order.order_number} на складе
               </div>
-              <div className="text-[14px] text-muted truncate">
-                <span className="font-semibold text-ink tabular-nums">
+              <div className="text-[14px] text-muted flex items-center gap-1.5 min-w-0">
+                <span className="font-semibold text-ink tabular-nums shrink-0">
                   {formatTenge(lastOrderData.order.total_amount)}
-                </span>{' '}
-                · {lastOrderData.order.payment_status === 'unpaid' ? 'Ждёт оплаты' : paymentMeta(lastOrderData.order).label}
+                </span>
+                <span aria-hidden>·</span>
+                <PayIcon mode={payIconModeOfOrder(lastOrderData.order)} className="h-4 w-4" />
+                <span className="truncate">
+                  {lastOrderData.order.payment_status === 'unpaid' ? 'Ждёт оплаты' : paymentMeta(lastOrderData.order).label}
+                </span>
               </div>
             </div>
             <div className="flex gap-2 w-full sm:w-auto">
@@ -950,8 +963,12 @@ export function SellerView({
                                 Кор. ×{p.pack_size}
                               </button>
                             )}
-                            {inCart > 0 && (
-                              <span className="lg:hidden inline-flex items-center rounded-full bg-accent-soft text-accent">
+                            {/* Место под счётчик зарезервировано всегда (invisible), чтобы при первом «+» строка не расширялась и список не прыгал */}
+                            {(
+                              <span
+                                aria-hidden={inCart > 0 ? undefined : true}
+                                className={`lg:hidden inline-flex items-center rounded-full bg-accent-soft text-accent ${inCart > 0 ? '' : 'invisible'}`}
+                              >
                                 <button
                                   type="button"
                                   aria-label={inCart === 1 ? `Убрать: ${p.name}` : `Меньше на 1: ${p.name}`}

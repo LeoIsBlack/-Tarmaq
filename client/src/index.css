@@ -348,8 +348,25 @@
   .sheet-in {
     animation: sheet-in 0.22s ease-out;
   }
+  /* Клик мимо окна с введёнными данными: окно не закрывается, а коротко покачивается («данные на месте») */
+  @keyframes modal-nudge-a {
+    0%, 100% { transform: none; }
+    25% { transform: translateX(-6px); }
+    50% { transform: translateX(5px); }
+    75% { transform: translateX(-2px); }
+  }
+  @keyframes modal-nudge-b {
+    0%, 100% { transform: none; }
+    25% { transform: translateX(-6px); }
+    50% { transform: translateX(5px); }
+    75% { transform: translateX(-2px); }
+  }
+  .modal-nudge-a { animation: modal-nudge-a 0.28s ease-out; }
+  .modal-nudge-b { animation: modal-nudge-b 0.28s ease-out; }
   @media (prefers-reduced-motion: reduce) {
-    .sheet-in { animation: none; }
+    .sheet-in,
+    .modal-nudge-a,
+    .modal-nudge-b { animation: none; }
   }
   /* Лента, которую листают пальцем: полоса прокрутки не нужна */
   .no-scrollbar {
@@ -714,31 +731,28 @@
   }
 
   /* Тактильные анимации добавления, изменения количества и удаления позиции */
+  /* Без пружин и перелётов: строка плавно появляется, уходит вниз-вверх без рывка */
   @keyframes cart-item-enter {
     0% {
       opacity: 0;
-      transform: translateX(-10px) scale(0.985);
-      background-color: var(--color-accent-soft);
+      transform: translateY(-4px);
     }
     100% {
       opacity: 1;
       transform: none;
-      background-color: transparent;
     }
   }
   .cart-item-enter {
-    animation: cart-item-enter 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.05);
+    animation: cart-item-enter 0.18s ease-out;
   }
 
   @keyframes cart-item-exit {
     0% {
       opacity: 1;
-      transform: translateX(0) scale(1);
-      max-height: 110px;
+      max-height: 120px;
     }
     100% {
       opacity: 0;
-      transform: translateX(18px) scale(0.96);
       max-height: 0;
       padding-top: 0;
       padding-bottom: 0;
@@ -748,27 +762,118 @@
   .cart-item-exit {
     overflow: hidden;
     pointer-events: none;
-    animation: cart-item-exit 0.18s ease-in forwards;
+    animation: cart-item-exit 0.2s ease-in forwards;
   }
 
+  /* Количество меняется мягко: едва заметный пульс без перелёта */
   @keyframes qty-bump {
     0% { transform: scale(1); }
-    45% { transform: scale(1.24); }
+    50% { transform: scale(1.05); }
     100% { transform: scale(1); }
   }
   .qty-bump {
-    animation: qty-bump 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+    animation: qty-bump 0.2s ease-out;
   }
 
   @keyframes delta-float {
-    0% { opacity: 0; transform: translateY(5px) scale(0.85); }
-    20% { opacity: 1; transform: translateY(-1px) scale(1); }
-    75% { opacity: 1; transform: translateY(-4px) scale(1); }
-    100% { opacity: 0; transform: translateY(-10px) scale(0.95); }
+    0% { opacity: 0; transform: translateY(2px); }
+    15% { opacity: 1; transform: none; }
+    70% { opacity: 1; transform: translateY(-2px); }
+    100% { opacity: 0; transform: translateY(-6px); }
   }
   .delta-chip {
-    animation: delta-float 0.85s ease-out forwards;
+    animation: delta-float 0.7s ease-out forwards;
     pointer-events: none;
+  }
+
+  /* Приёмка: строки таблицы (<tr>) анимируем только прозрачностью и фоном — transform и высота на строках работают ненадёжно.
+     Две одинаковые анимации с разными именами нужны, чтобы повторный скан той же строки снова её подсветил без пересоздания строки. */
+  @keyframes receipt-row-flash-a {
+    0%, 25% { background-color: var(--color-accent-soft-2); }
+    100% { background-color: transparent; }
+  }
+  @keyframes receipt-row-flash-b {
+    0%, 25% { background-color: var(--color-accent-soft-2); }
+    100% { background-color: transparent; }
+  }
+  .t-table tbody tr.receipt-row-flash-a {
+    animation: receipt-row-flash-a 0.9s ease-out;
+  }
+  .t-table tbody tr.receipt-row-flash-b {
+    animation: receipt-row-flash-b 0.9s ease-out;
+  }
+  @keyframes receipt-row-enter {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  .t-table tbody tr.receipt-row-enter {
+    animation: receipt-row-enter 0.22s ease-out;
+  }
+  .t-table tbody tr.receipt-row-enter.receipt-row-flash-a {
+    animation: receipt-row-enter 0.22s ease-out, receipt-row-flash-a 0.9s ease-out;
+  }
+  .t-table tbody tr.receipt-row-enter.receipt-row-flash-b {
+    animation: receipt-row-enter 0.22s ease-out, receipt-row-flash-b 0.9s ease-out;
+  }
+  .t-table tbody tr.receipt-row-exit {
+    opacity: 0;
+    transition: opacity 0.18s ease-in;
+    pointer-events: none;
+  }
+  /* То же для карточек приёмки на телефоне/ТСД: вспышка гаснет в белый фон карточки */
+  @keyframes receipt-card-flash-a {
+    0%, 25% { background-color: var(--color-accent-soft-2); }
+    100% { background-color: #FFFFFF; }
+  }
+  @keyframes receipt-card-flash-b {
+    0%, 25% { background-color: var(--color-accent-soft-2); }
+    100% { background-color: #FFFFFF; }
+  }
+  .receipt-card.receipt-row-flash-a { animation: receipt-card-flash-a 0.9s ease-out; }
+  .receipt-card.receipt-row-flash-b { animation: receipt-card-flash-b 0.9s ease-out; }
+  .receipt-card.receipt-row-enter { animation: receipt-row-enter 0.22s ease-out; }
+  .receipt-card.receipt-row-enter.receipt-row-flash-a {
+    animation: receipt-row-enter 0.22s ease-out, receipt-card-flash-a 0.9s ease-out;
+  }
+  .receipt-card.receipt-row-enter.receipt-row-flash-b {
+    animation: receipt-row-enter 0.22s ease-out, receipt-card-flash-b 0.9s ease-out;
+  }
+  .receipt-card.receipt-row-exit {
+    opacity: 0;
+    transition: opacity 0.18s ease-in;
+    pointer-events: none;
+  }
+  @keyframes receipt-total-tick {
+    from { color: var(--color-accent); }
+    to { color: inherit; }
+  }
+  .receipt-total-tick {
+    animation: receipt-total-tick 0.6s ease-out;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .t-table tbody tr.receipt-row-flash-a,
+    .t-table tbody tr.receipt-row-flash-b,
+    .t-table tbody tr.receipt-row-enter,
+    .receipt-card.receipt-row-flash-a,
+    .receipt-card.receipt-row-flash-b,
+    .receipt-card.receipt-row-enter,
+    .receipt-total-tick {
+      animation: none;
+    }
+    .receipt-card.receipt-row-exit,
+    .t-table tbody tr.receipt-row-exit {
+      transition: none;
+    }
+    .cart-item-enter,
+    .cart-item-exit,
+    .qty-bump,
+    .delta-chip,
+    .line-added,
+    .t-table tbody tr.line-added {
+      animation: none;
+    }
+    .cart-item-exit { display: none; }
   }
   /* Живой список: новая накладная или смена статуса пришли с другого устройства */
   @keyframes row-fresh {

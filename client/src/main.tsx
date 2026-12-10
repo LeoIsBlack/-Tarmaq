@@ -3,6 +3,8 @@ import './index.css'; // Must come first to declare CSS cascade layer order for 
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Theme } from '@astryxdesign/core/theme';
+import { InternationalizationProvider } from '@astryxdesign/core/i18n';
+import ruRU from '@astryxdesign/core/locales/ru-RU.generated.js';
 import { tarmaqTheme } from '../themes/tarmaq.js';
 import App from './App';
 
@@ -14,8 +16,11 @@ if ('serviceWorker' in navigator) {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <Theme theme={tarmaqTheme} mode="light">
-      <App />
-    </Theme>
+    {/* Все надписи компонентов Astryx (календарь, месяцы, кнопки) — на русском */}
+    <InternationalizationProvider locale="ru-RU" messages={{ 'ru-RU': ruRU }}>
+      <Theme theme={tarmaqTheme} mode="light">
+        <App />
+      </Theme>
+    </InternationalizationProvider>
   </StrictMode>
 );

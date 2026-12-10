@@ -1,4 +1,17 @@
-import { db, getAllSettings, recordStockMove, runInTransaction } from './db.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { db, getAllSettings, photosDir, recordStockMove, runInTransaction } from './db.js';
+
+/** Удалить файл фото из data/photos (только простое имя файла — без выхода из папки) */
+function removePhotoFile(photo) {
+  const name = String(photo || '').replace(/^\/photos\//, '');
+  if (!name || name.includes('/') || name.includes('\\') || name.includes('..')) return;
+  try {
+    fs.unlinkSync(path.join(photosDir, name));
+  } catch {
+    // файла уже нет
+  }
+}
 import { broadcast } from './sse.js';
 import { generateKazakhEan13 } from './ean13.js';
 import {
@@ -49,7 +62,7 @@ function getReceipt(id) {
         p.bulk_price AS current_bulk,
         p.purchase_price AS current_purchase,
         p.track_expiry AS track_expiry,
-        p.photo AS photo,
+        COALESCE(NULLIF(p.photo, ''), ri.new_photo, '') AS photo,
         p.min_stock AS min_stock
       FROM receipt_items ri
       LEFT JOIN products p ON p.id = ri.product_id
@@ -415,6 +428,26 @@ export function createInventoryRoutes(router) {
     res.status(201).json({ ...getReceipt(id), scanned_item_id: itemId });
   });
 
+  // Несколько товаров из каталога за раз (окно «Из каталога»): одна транзакция, один ответ
+  router.post('/receipts/:id/items/batch', (req, res) => {
+    const id = Number(req.params.id);
+    const lines = Array.isArray(req.body?.lines) ? req.body.lines.slice(0, 500) : [];
+    if (lines.length === 0) throw new HttpError(400, 'VALIDATION', 'Не выбрано ни одного товара');
+    const itemIds = runInTransaction(() => {
+      loadEditable(id);
+      const getP = db.prepare('SELECT * FROM products WHERE id = ?');
+      return lines.map((l) => {
+        const qty = qtyOf(l?.qty, 1);
+        if (qty < 1) throw new HttpError(400, 'VALIDATION', 'Количество должно быть больше нуля');
+        const p = getP.get(Number(l?.product_id));
+        if (!p) throw new HttpError(404, 'NOT_FOUND', 'Один из товаров уже удалён из каталога — обновите список');
+        return addProductQty(id, p, qty);
+      });
+    });
+    touch(id);
+    res.status(201).json({ ...getReceipt(id), item_ids: itemIds });
+  });
+
   router.put('/receipts/:id/items/:itemId', (req, res) => {
     const id = Number(req.params.id);
     const itemId = Number(req.params.itemId);
@@ -458,6 +491,41 @@ export function createInventoryRoutes(router) {
         nowIso(), itemId
       );
     });
+    touch(id);
+    res.json(getReceipt(id));
+  });
+
+  // Фото нового товара прямо в приёмке (у товара из каталога фото меняется в его карточке: /products/:id/photo)
+  router.post('/receipts/:id/items/:itemId/photo', (req, res) => {
+    const id = Number(req.params.id);
+    const itemId = Number(req.params.itemId);
+    loadEditable(id);
+    const it = db.prepare('SELECT * FROM receipt_items WHERE id = ? AND receipt_id = ?').get(itemId, id);
+    if (!it) throw new HttpError(404, 'NOT_FOUND', 'Строка не найдена');
+    if (it.product_id) throw new HttpError(400, 'IN_CATALOG', 'Этот товар уже в каталоге — фото меняется в его карточке');
+    const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(req.body?.data || ''));
+    if (!m) throw new HttpError(400, 'VALIDATION', 'Нужна картинка JPEG, PNG или WebP');
+    const buf = Buffer.from(m[2], 'base64');
+    if (buf.length > 3 * 1024 * 1024) throw new HttpError(400, 'VALIDATION', 'Фото больше 3 МБ — выберите поменьше');
+    const ext = m[1] === 'jpeg' ? 'jpg' : m[1];
+    const file = `r${itemId}-${Date.now().toString(36)}.${ext}`;
+    fs.writeFileSync(path.join(photosDir, file), buf);
+    removePhotoFile(it.new_photo);
+    db.prepare('UPDATE receipt_items SET new_photo = ?, updated_at = ? WHERE id = ?').run(`/photos/${file}`, nowIso(), itemId);
+    touch(id);
+    res.json(getReceipt(id));
+  });
+
+  router.delete('/receipts/:id/items/:itemId/photo', (req, res) => {
+    const id = Number(req.params.id);
+    const itemId = Number(req.params.itemId);
+    loadEditable(id);
+    const it = db.prepare('SELECT * FROM receipt_items WHERE id = ? AND receipt_id = ?').get(itemId, id);
+    if (!it) throw new HttpError(404, 'NOT_FOUND', 'Строка не найдена');
+    if (!it.product_id) {
+      removePhotoFile(it.new_photo);
+      db.prepare("UPDATE receipt_items SET new_photo = '', updated_at = ? WHERE id = ?").run(nowIso(), itemId);
+    }
     touch(id);
     res.json(getReceipt(id));
   });
@@ -564,8 +632,8 @@ export function createInventoryRoutes(router) {
           const info = db
             .prepare(`
               INSERT INTO products (name, sku, barcode, box_barcode, pack_size, unit, category, shelf, wholesale_price, bulk_price, stock,
-                purchase_price, brand, variant)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+                purchase_price, brand, variant, photo)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
             `)
             .run(
               it.product_name,
@@ -580,7 +648,8 @@ export function createInventoryRoutes(router) {
               bulk,
               it.cost_price,
               it.brand,
-              it.variant
+              it.variant,
+              it.new_photo || ''
             );
           productId = Number(info.lastInsertRowid);
           db.prepare('UPDATE receipt_items SET product_id = ?, barcode = ? WHERE id = ?').run(productId, barcode, it.id);

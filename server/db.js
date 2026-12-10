@@ -278,6 +278,11 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_product_batches_product ON product_batches(product_id);
 `);
 
+// Фото нового товара, который ещё не в каталоге: хранится у строки приёмки и переходит в карточку при проведении
+if (!tableColumns('receipt_items').includes('new_photo')) {
+  db.exec("ALTER TABLE receipt_items ADD COLUMN new_photo TEXT NOT NULL DEFAULT ''");
+}
+
 /**
  * Запись в историю движения. Вызывать после того, как остаток товара уже изменён.
  */

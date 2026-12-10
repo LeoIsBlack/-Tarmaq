@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { useFreshKeys } from '../hooks/useFreshKeys';
-import { OrderPayBadge, PayIcon } from '../components/PayIcon';
+import { OrderPayBadge, PayIcon, payIconModeOfMethod } from '../components/PayIcon';
 import { FileText, History, Printer, QrCode, Search, SlidersHorizontal, UserPlus, Users, Wallet } from 'lucide-react';
 import type { Client, ClientPrice, DebtTransaction, Order, OrderItem, PriceTier, Product, Settings } from '../types';
 import {
@@ -1147,9 +1147,14 @@ export function OfficeView({
                     <li key={tx.id} className="flex items-center justify-between gap-3 py-2.5">
                       <div className="min-w-0">
                         <div className="text-[14px] text-ink truncate">{tx.note || LEDGER_LABELS[tx.type]}</div>
-                        <div className="text-[12px] text-muted tabular-nums">
-                          {formatDateTime(tx.created_at)}
-                          {tx.type === 'repayment' && tx.payment_method && ` · ${paymentMethodLabel(tx.payment_method)}`}
+                        <div className="text-[12px] text-muted tabular-nums flex items-center gap-1.5">
+                          {tx.type === 'repayment' && tx.payment_method && (
+                            <PayIcon mode={payIconModeOfMethod(tx.payment_method)} className="h-3.5 w-3.5" />
+                          )}
+                          <span className="truncate">
+                            {formatDateTime(tx.created_at)}
+                            {tx.type === 'repayment' && tx.payment_method && ` · ${paymentMethodLabel(tx.payment_method)}`}
+                          </span>
                         </div>
                       </div>
                       <span

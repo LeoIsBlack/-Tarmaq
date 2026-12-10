@@ -258,14 +258,9 @@ export function ReceiptDocumentSheet({
               </div>
             );
 
-          case 'meta':
+          case 'buyer':
             return (
-              <div
-                key={block.id}
-                className={`flex flex-col ${alignCls(block.align)} gap-1 ${
-                  isThermal ? 'border-b border-dashed border-ink/40 pb-2' : ''
-                }`}
-              >
+              <div key={block.id} className={`flex flex-col ${alignCls(block.align)} gap-1`}>
                 <div>
                   <span className="text-muted">Покупатель: </span>
                   <span className="font-bold">{order.client_name}</span>
@@ -277,17 +272,26 @@ export function ReceiptDocumentSheet({
                   <span className="text-muted">Продавец: </span>
                   <span>{order.seller_name}</span>
                 </div>
-                <div className={`inline-flex items-center gap-1.5 ${flexJustify(block.align)}`}>
-                  <span className="text-muted">Оплата: </span>
-                  {template.showPayIcon && <PayIcon mode={payMode} className="h-3.5 w-3.5 inline-block" />}
-                  <span className="font-semibold">{paymentLine(order)}</span>
-                </div>
                 {order.comment && (
                   <div>
                     <span className="text-muted">Комментарий: </span>
                     {order.comment}
                   </div>
                 )}
+              </div>
+            );
+
+          case 'pay':
+            return (
+              <div
+                key={block.id}
+                className={`flex ${flexJustify(block.align)} ${isThermal ? 'border-b border-dashed border-ink/40 pb-2' : ''}`}
+              >
+                <div className="inline-flex items-center gap-1.5">
+                  <span className="text-muted">Оплата: </span>
+                  {template.showPayIcon && <PayIcon mode={payMode} className="h-3.5 w-3.5 inline-block" />}
+                  <span className="font-semibold">{paymentLine(order)}</span>
+                </div>
               </div>
             );
 

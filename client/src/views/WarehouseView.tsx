@@ -5,7 +5,7 @@ import { useFreshKeys } from '../hooks/useFreshKeys';
 import { ArrowLeft, Camera, CheckCircle2, Minus, PackageCheck, Printer, QrCode, ScanLine, XCircle } from 'lucide-react';
 import { Banner } from '../components/ui21st/Banner';
 import { CircleProgress } from '../components/ui21st/CircleProgress';
-import { OrderPayBadge } from '../components/PayIcon';
+import { OrderPayBadge, PayIcon, payIconModeOfOrder } from '../components/PayIcon';
 import type { Client, Order, OrderItem, Product, Settings } from '../types';
 import {
   apiFetch,
@@ -16,7 +16,8 @@ import {
   hasPhysicalKeyboard,
   isToday,
   orderStatusMeta,
-  orderVersion
+  orderVersion,
+  paymentMeta
 } from '../lib/api';
 import { useBarcodeWedge } from '../hooks/useBarcodeWedge';
 import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
@@ -728,6 +729,7 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
                         <div className="max-sm:hidden xl:hidden text-[12px] text-muted tabular-nums">{o.total_qty || 0} шт</div>
                         <div className="sm:hidden mt-1 flex items-center gap-2 text-[13px] text-muted tabular-nums">
                           <span className={`t-badge ${st.badgeClass}`}>{st.label}</span>
+                          <PayIcon mode={payIconModeOfOrder(o)} className="h-4 w-4" />
                           {o.total_qty || 0} шт
                         </div>
                       </td>
@@ -741,7 +743,10 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
                         <span className={`t-badge ${st.badgeClass} whitespace-nowrap`}>{st.label}</span>
                       </td>
                       <td data-l="Сумма" className="text-right font-semibold tabular-nums text-ink whitespace-nowrap max-sm:hidden">
-                        {formatTenge(o.total_amount)}
+                        <span className="inline-flex items-center justify-end gap-1.5" title={paymentMeta(o).label}>
+                          <PayIcon mode={payIconModeOfOrder(o)} className="h-4 w-4" />
+                          {formatTenge(o.total_amount)}
+                        </span>
                       </td>
                       <td className="text-right whitespace-nowrap">
                         <button

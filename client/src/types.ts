@@ -16,6 +16,7 @@ export interface Settings {
   next_order_num?: string;
   store_logo?: string;
   receipt_template?: string;
+  label_template?: string;
 }
 
 export interface Product {

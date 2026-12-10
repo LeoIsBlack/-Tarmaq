@@ -21,6 +21,10 @@ import { Select } from './Select';
 import { ScanButton } from './ScanButton';
 import { confirmDialog } from './ConfirmDialog';
 import { Banner } from './ui21st/Banner';
+import { UnitPicker } from './UnitPicker';
+import { VariantPicker } from './VariantPicker';
+import { compressImageFile } from '../lib/photo';
+import { suggestUnit } from '../lib/units';
 
 type CardTab = 'main' | 'codes' | 'prices' | 'stock' | 'history';
 
@@ -120,46 +124,7 @@ const WRITEOFF_REASONS = [
   { value: 'other', label: 'Другое' }
 ];
 
-const VARIANT_PRESETS = ['Оригинал', 'Копия', 'Люкс', 'Эконом'];
 
-/** Сжать выбранное фото до 800px JPEG Data URL прямо в браузере */
-async function compressImageFile(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    const url = URL.createObjectURL(file);
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      const maxDim = 800;
-      let { width, height } = img;
-      if (width > maxDim || height > maxDim) {
-        if (width >= height) {
-          height = Math.round((height * maxDim) / width);
-          width = maxDim;
-        } else {
-          width = Math.round((width * maxDim) / height);
-          height = maxDim;
-        }
-      }
-      const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        reject(new Error('Не удалось обработать фото'));
-        return;
-      }
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, width, height);
-      ctx.drawImage(img, 0, 0, width, height);
-      resolve(canvas.toDataURL('image/jpeg', 0.84));
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error('Файл не похож на изображение'));
-    };
-    img.src = url;
-  });
-}
 
 function expiryTone(isoDate: string): 'expired' | 'soon' | 'ok' | null {
   if (!isoDate) return null;
@@ -195,6 +160,19 @@ export function ProductCardModal({
   const [pendingPhotoDataUrl, setPendingPhotoDataUrl] = useState<string | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Единица: у нового товара подставляем по явным словам в названии («развес», «метраж»), пока её не выбрали вручную
+  // Если карточку открыли уже с единицей (импорт, копия товара) — её не трогаем
+  const [unitTouched, setUnitTouched] = useState(Boolean(initialDraft?.unit && initialDraft.unit !== 'шт'));
+  const draftName = draft?.name ?? '';
+  const draftCategory = draft?.category ?? '';
+  const draftIsNew = Boolean(draft) && !draft?.id;
+  useEffect(() => {
+    if (!draftIsNew || unitTouched) return;
+    const s = suggestUnit(draftName, draftCategory, []);
+    const next = s?.strong ? s.unit : 'шт';
+    setDraft((d) => (d && d.unit !== next ? { ...d, unit: next } : d));
+  }, [draftName, draftCategory, draftIsNew, unitTouched]);
 
   // Доп. штрихкод
   const [extraCode, setExtraCode] = useState('');
@@ -648,29 +626,11 @@ export function ProductCardModal({
                       <label htmlFor="pc-variant" className="t-label">
                         Вариант (если код общий)
                       </label>
-                      <input
+                      <VariantPicker
                         id="pc-variant"
                         value={draft.variant}
-                        onChange={setField('variant')}
-                        placeholder="Оригинал, Копия…"
-                        className="t-input w-full"
+                        onChange={(v) => setDraft((d) => (d ? { ...d, variant: v } : d))}
                       />
-                      <div className="flex flex-wrap gap-1 mt-1.5">
-                        {VARIANT_PRESETS.map((v) => (
-                          <button
-                            key={v}
-                            type="button"
-                            onClick={() => setDraft((d) => (d ? { ...d, variant: d.variant === v ? '' : v } : d))}
-                            className={`px-2 py-0.5 rounded-[6px] text-[11px] font-medium cursor-pointer transition-colors ${
-                              draft.variant === v
-                                ? 'bg-navy text-white'
-                                : 'bg-fill text-muted hover:text-ink'
-                            }`}
-                          >
-                            {v}
-                          </button>
-                        ))}
-                      </div>
                     </div>
                   </div>
                 </div>
@@ -743,12 +703,16 @@ export function ProductCardModal({
                   <label htmlFor="pc-unit" className="t-label">
                     Единица
                   </label>
-                  <input
+                  <UnitPicker
                     id="pc-unit"
                     value={draft.unit}
-                    onChange={setField('unit')}
-                    placeholder="шт, уп, кг"
-                    className="t-input w-full"
+                    // У существующего товара с остатком подсказку не показываем: смена единицы поменяет смысл остатка
+                    suggestion={isEdit ? null : suggestUnit(draft.name, draft.category, [])}
+                    autoApplied={!isEdit && !unitTouched}
+                    onChange={(u) => {
+                      setUnitTouched(true);
+                      setDraft((d) => (d ? { ...d, unit: u } : d));
+                    }}
                   />
                 </div>
               </div>

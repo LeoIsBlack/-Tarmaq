@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { CircleProgress } from './ui21st/CircleProgress';
 
@@ -11,6 +11,10 @@ interface ModalProps {
   onClose: () => void;
   footer?: ReactNode;
   children: ReactNode;
+  /** В окне выбрано то, что не видно как ввод (кнопками, подставлено само) — клик мимо его не закрывает */
+  dirty?: boolean;
+  /** Esc: вернуть true, если окно само обработало (например, очистило поиск) и закрываться не надо */
+  onEscape?: () => boolean;
 }
 
 /**
@@ -25,11 +29,15 @@ export function TarmaqModal({
   maxWidthClass = 'max-w-lg',
   onClose,
   footer,
-  children
+  children,
+  dirty = false,
+  onEscape
 }: ModalProps) {
   // Esc закрывает только это окно: перехватываем раньше обработчиков экрана под ним
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const onEscapeRef = useRef(onEscape);
+  onEscapeRef.current = onEscape;
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -37,10 +45,20 @@ export function TarmaqModal({
       // Сначала закрывается то, что открыто поверх: диалог подтверждения или раскрытый список
       if (document.querySelector('[role="alertdialog"], [role="listbox"]')) return;
       e.stopImmediatePropagation();
+      if (onEscapeRef.current?.()) return;
       onCloseRef.current();
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
+  }, [open]);
+
+  // Защита от случайного закрытия: если в окне уже что-то ввели, клик мимо не теряет данные —
+  // окно только покачивается. Закрыть можно крестиком, «Отменой» или Esc.
+  const dirtyRef = useRef(false);
+  const pressedOnBackdrop = useRef(false);
+  const [nudge, setNudge] = useState(0);
+  useEffect(() => {
+    if (open) dirtyRef.current = false;
   }, [open]);
 
   if (!open) return null;
@@ -48,15 +66,26 @@ export function TarmaqModal({
   return (
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/35 backdrop-blur-[2px] sm:p-4"
-      onClick={onClose}
+      onPointerDown={(e) => {
+        // Выделяли текст в поле и отпустили мышь снаружи — это не клик мимо окна
+        pressedOnBackdrop.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (e.target !== e.currentTarget || !pressedOnBackdrop.current) return;
+        if (dirtyRef.current || dirty) setNudge((n) => n + 1);
+        else onClose();
+      }}
       role="presentation"
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`sheet-in w-full ${maxWidthClass} max-h-[92vh] flex flex-col rounded-t-[22px] sm:rounded-[22px] bg-white overflow-hidden shadow-[0_20px_60px_rgba(0,0,0,0.18)] safe-bottom`}
+        className={`${nudge === 0 ? 'sheet-in' : nudge % 2 ? 'modal-nudge-a' : 'modal-nudge-b'} w-full ${maxWidthClass} max-h-[92vh] flex flex-col rounded-t-[22px] sm:rounded-[22px] bg-white overflow-hidden shadow-[0_20px_60px_rgba(0,0,0,0.18)] safe-bottom`}
         onClick={(e) => e.stopPropagation()}
+        onInput={() => {
+          dirtyRef.current = true;
+        }}
       >
         {/* «ручка» шторки на телефоне */}
         <div className="sm:hidden mx-auto mt-2 h-1.5 w-10 rounded-full bg-line-strong" />
