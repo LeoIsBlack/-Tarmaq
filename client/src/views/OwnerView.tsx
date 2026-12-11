@@ -27,6 +27,7 @@ import { PayIcon, type PayIconMode } from '../components/PayIcon';
 import { ExcelIcon } from '../components/ExcelIcon';
 import { InvoiceA4Modal } from '../components/InvoiceA4Modal';
 import { StaffAccessPanel } from '../components/StaffAccessPanel';
+import { useAccess } from '../lib/auth';
 
 interface OwnerViewProps {
   products: Product[];
@@ -236,7 +237,11 @@ function SectionExcelButton({ onClick, label = 'Excel' }: { onClick: () => void;
 }
 
 export function OwnerView({ products, orders, settings, networkUrls, onRefreshAll, onNotify }: OwnerViewProps) {
-  const [tab, setTab] = useState<'reports' | 'settings'>('reports');
+  const acc = useAccess();
+  const canReports = acc.can('reports');
+  const canSettings = acc.can('settings');
+  const canStaff = acc.can('staff');
+  const [tab, setTab] = useState<'reports' | 'settings'>(() => (canReports ? 'reports' : 'settings'));
   const [reportTab, setReportTab] = useState<ReportTab>('overview');
   const [period, setPeriod] = useState<Period>('month');
   const [dateFrom, setDateFrom] = useState('');
@@ -718,8 +723,13 @@ export function OwnerView({ products, orders, settings, networkUrls, onRefreshAl
               value={tab}
               onChange={(v) => setTab(v as 'reports' | 'settings')}
             >
-              <SegmentedControlItem value="reports" label="Отчёты и аналитика" />
-              <SegmentedControlItem value="settings" label="Настройки и сотрудники" />
+              {canReports && <SegmentedControlItem value="reports" label="Отчёты и аналитика" />}
+              {(canSettings || canStaff) && (
+              <SegmentedControlItem
+                value="settings"
+                label={canSettings && canStaff ? 'Настройки и сотрудники' : canSettings ? 'Настройки' : 'Сотрудники'}
+              />
+              )}
             </SegmentedControl>
           </div>
         </div>
@@ -1631,6 +1641,7 @@ export function OwnerView({ products, orders, settings, networkUrls, onRefreshAl
       {/* ==================== РЕКВИЗИТЫ, ЧЕК И ПОДКЛЮЧЕНИЕ ==================== */}
       {tab === 'settings' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+          {canSettings && (
           <form onSubmit={saveSettings} className="lg:col-span-7 t-panel p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -1717,6 +1728,7 @@ export function OwnerView({ products, orders, settings, networkUrls, onRefreshAl
               {savingSettings ? 'Сохраняем…' : 'Сохранить реквизиты'}
             </button>
           </form>
+          )}
 
           <section className="lg:col-span-5 t-panel p-4 sm:p-5 space-y-3">
             <div>
@@ -1749,7 +1761,7 @@ export function OwnerView({ products, orders, settings, networkUrls, onRefreshAl
             </div>
           </section>
 
-          <StaffAccessPanel onNotify={onNotify} />
+          {canStaff && <StaffAccessPanel onNotify={onNotify} />}
         </div>
       )}
 

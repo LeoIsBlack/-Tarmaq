@@ -1,14 +1,31 @@
 import { createContext, useContext } from 'react';
 import type { Role } from '../types';
 
-/** Уровень доступа сотрудника. Не путать с Role — это раздел приложения. */
-export type AccessLevel = 'owner' | 'office' | 'warehouse';
+/** Роль сотрудника. Не путать с Role — это раздел приложения. */
+export type AccessLevel = 'owner' | 'admin' | 'office' | 'warehouse';
+
+/** Отдельный доступ. Сервер проверяет каждый сам — здесь только чтобы прятать лишнее */
+export type Perm =
+  | 'sales'
+  | 'warehouse'
+  | 'receiving'
+  | 'catalog'
+  | 'labels'
+  | 'costs'
+  | 'prices'
+  | 'reports'
+  | 'settings'
+  | 'staff';
 
 export interface StaffMember {
   id: number;
   name: string;
   access: AccessLevel;
   access_label: string;
+  phone?: string | null;
+  perms?: Perm[];
+  /** Вошёл по старому PIN: сначала задать номер и пароль */
+  needs_password?: boolean;
 }
 
 const TOKEN_KEY = 'tarmaq.staffToken';
@@ -51,7 +68,7 @@ export function clearStaffSession() {
 
 const ENABLED_KEY = 'tarmaq.accessEnabled';
 
-/** Сервер сказал, что вход по PIN включён: запоминаем, чтобы без сети не открыть всё */
+/** Сервер сказал, что вход сотрудников включён: запоминаем, чтобы без сети не открыть всё */
 export function rememberAccessEnabled(enabled: boolean) {
   try {
     if (enabled) localStorage.setItem(ENABLED_KEY, '1');
@@ -71,47 +88,102 @@ export function wasAccessEnabled(): boolean {
 
 export const AUTH_REQUIRED_EVENT = 'tarmaq:auth-required';
 
-/** Какие разделы видит каждый уровень доступа */
-export const SECTIONS_BY_ACCESS: Record<AccessLevel, Role[]> = {
-  owner: ['invoice', 'products', 'office', 'warehouse', 'receiving', 'labels', 'owner'],
-  office: ['invoice', 'products', 'office', 'warehouse', 'receiving', 'labels'],
-  warehouse: ['warehouse', 'receiving', 'labels', 'products']
+export const ALL_PERMS: Perm[] = ['sales', 'warehouse', 'receiving', 'catalog', 'labels', 'costs', 'prices', 'reports', 'settings', 'staff'];
+
+export const PERM_INFO: Record<Perm, { label: string; hint: string }> = {
+  sales: { label: 'Продажа и заказы', hint: 'Новая продажа, заказы, покупатели и их долги' },
+  warehouse: { label: 'Выдача со склада', hint: 'Сборка и выдача заказов по QR' },
+  receiving: { label: 'Приёмка', hint: 'Принимать товар от поставщиков' },
+  catalog: { label: 'Товары и остатки', hint: 'Менять карточки, фото, штрихкоды и остатки' },
+  labels: { label: 'Печать этикеток', hint: 'Ценники и этикетки со штрихкодом' },
+  costs: { label: 'Закуп и прибыль', hint: 'Видеть закупочные цены, себестоимость, прибыль, долги поставщикам' },
+  prices: { label: 'Цены и проведение приёмки', hint: 'Менять цены, проводить приёмку, заводить и удалять товары. Включает «Закуп»' },
+  reports: { label: 'Отчёты', hint: 'Все отчёты и аналитика' },
+  settings: { label: 'Настройки магазина', hint: 'Реквизиты, чек, логотип' },
+  staff: { label: 'Сотрудники и доступы', hint: 'Добавлять сотрудников и выдавать им доступы — не больше своих' }
 };
+
+export const ROLE_PRESETS: Record<AccessLevel, Perm[]> = {
+  owner: [...ALL_PERMS],
+  admin: ['sales', 'warehouse', 'receiving', 'catalog', 'labels', 'costs', 'prices', 'settings', 'staff'],
+  office: ['sales', 'warehouse', 'receiving', 'catalog', 'labels', 'costs', 'prices'],
+  warehouse: ['warehouse', 'receiving', 'catalog', 'labels']
+};
+
+/** Какой доступ открывает раздел. «Товары» видят все — менять можно по доступам */
+export function sectionsFor(can: (p: Perm) => boolean): Role[] {
+  const out: Role[] = [];
+  if (can('sales')) out.push('invoice');
+  out.push('products');
+  if (can('sales')) out.push('office');
+  if (can('warehouse')) out.push('warehouse');
+  if (can('receiving')) out.push('receiving');
+  if (can('labels')) out.push('labels');
+  if (can('reports') || can('settings') || can('staff')) out.push('owner');
+  return out;
+}
 
 export const ACCESS_LABELS: Record<AccessLevel, string> = {
   owner: 'Владелец',
+  admin: 'Администратор',
   office: 'Офис и продажи',
   warehouse: 'Склад'
 };
 
 export const ACCESS_HINTS: Record<AccessLevel, string> = {
-  owner: 'Всё: отчёты, прибыль, настройки и сотрудники',
-  office: 'Продажи, заказы, долги, приёмка с ценами. Без отчётов и настроек',
-  warehouse: 'Выдача, приёмка, этикетки, остатки. Без закупа, прибыли, долгов и отчётов'
+  owner: 'Всё без ограничений. Только владелец назначает владельцев и администраторов',
+  admin: 'Добавляет сотрудников офиса и склада и выдаёт им доступы — не больше своих',
+  office: 'Продажи, заказы, долги, приёмка с ценами',
+  warehouse: 'Выдача, приёмка, этикетки, остатки. Без закупа и прибыли'
 };
 
+/** +7 707 123 45 67 */
+export function formatPhone(d: string | null | undefined): string {
+  if (!d) return '';
+  const x = d.replace(/\D/g, '');
+  if (x.length !== 11) return d;
+  return `+7 ${x.slice(1, 4)} ${x.slice(4, 7)} ${x.slice(7, 9)} ${x.slice(9)}`;
+}
+
+/** Набор номера: всегда «+7», дальше 10 цифр. «8 707…» и «+7 707…» из буфера тоже понимаем */
+export function phoneDigits(input: string): string {
+  let d = input.replace(/\D/g, '');
+  if (d.length === 11 && (d[0] === '8' || d[0] === '7')) d = d.slice(1);
+  else if (d.length > 10 && d[0] === '7') d = d.slice(1);
+  return d.slice(0, 10);
+}
+
+/** Маска поля ввода: «707 123 45 67» (без +7 — он стоит отдельной приставкой) */
+export function maskPhone10(d: string): string {
+  const parts = [d.slice(0, 3), d.slice(3, 6), d.slice(6, 8), d.slice(8, 10)].filter(Boolean);
+  return parts.join(' ');
+}
+
 export interface AccessInfo {
-  /** true — вход по PIN включён владельцем */
+  /** true — вход сотрудников включён владельцем */
   enabled: boolean;
   staff: StaffMember | null;
   access: AccessLevel;
-  /** Видит закупочные цены, себестоимость и долги */
+  perms: Perm[];
+  can: (p: Perm) => boolean;
+  /** Видит закупочные цены, себестоимость и прибыль */
   seesCosts: boolean;
-  /** Может проводить приёмку и менять цены */
+  /** Может менять цены и проводить приёмку */
   canPrice: boolean;
 }
 
-export const OPEN_ACCESS: AccessInfo = {
-  enabled: false,
-  staff: null,
-  access: 'owner',
-  seesCosts: true,
-  canPrice: true
-};
+function makeInfo(enabled: boolean, staff: StaffMember | null, access: AccessLevel, perms: Perm[]): AccessInfo {
+  const set = new Set(perms);
+  const can = (p: Perm) => set.has(p);
+  return { enabled, staff, access, perms, can, seesCosts: can('costs'), canPrice: can('prices') };
+}
+
+export const OPEN_ACCESS: AccessInfo = makeInfo(false, null, 'owner', ALL_PERMS);
 
 export function accessInfo(enabled: boolean, staff: StaffMember | null): AccessInfo {
-  const access: AccessLevel = enabled && staff ? staff.access : 'owner';
-  return { enabled, staff, access, seesCosts: access !== 'warehouse', canPrice: access !== 'warehouse' };
+  if (!enabled || !staff) return OPEN_ACCESS;
+  const perms = staff.access === 'owner' ? ALL_PERMS : staff.perms ?? ROLE_PRESETS[staff.access] ?? [];
+  return makeInfo(enabled, staff, staff.access, perms);
 }
 
 export const AccessContext = createContext<AccessInfo>(OPEN_ACCESS);
@@ -122,7 +194,7 @@ export interface AuthActions {
   login: (token: string, staff: StaffMember) => void;
   /** Выйти на этом устройстве: экран входа для следующего сотрудника */
   logout: () => void;
-  /** Перечитать, включён ли вход по PIN (после изменения списка сотрудников) */
+  /** Перечитать, включён ли вход сотрудников (после изменения списка сотрудников) */
   recheck: () => void;
 }
 

@@ -10,6 +10,7 @@ import {
   FilePlus2,
   GraduationCap,
   Info,
+  KeyRound,
   LogOut,
   Package,
   PackageCheck,
@@ -54,12 +55,14 @@ import { LabelPrintPanel } from './components/LabelPrintPanel';
 import { FULL_PROCESS_TOUR, TOURS, Tour } from './components/Tour';
 import { CommandPalette } from './components/ui21st/CommandPalette';
 import { LoginScreen } from './components/LoginScreen';
+import { CredentialsScreen, PasswordModal } from './components/CredentialsForm';
+import { formatPhone } from './lib/auth';
 import {
   ACCESS_LABELS,
   AUTH_REQUIRED_EVENT,
   AccessContext,
   AuthActionsContext,
-  SECTIONS_BY_ACCESS,
+  sectionsFor,
   accessInfo,
   clearStaffSession,
   getCachedStaff,
@@ -168,6 +171,10 @@ function AuthGate() {
   if (auth.enabled && !auth.staff) {
     return <LoginScreen onLoggedIn={actions.login} offlineHint={!auth.checked} />;
   }
+  // Вошёл по старому PIN — сначала свой номер и пароль, потом работа
+  if (auth.enabled && auth.staff?.needs_password) {
+    return <CredentialsScreen staff={auth.staff} onDone={actions.login} onCancel={actions.logout} />;
+  }
   return (
     <AuthActionsContext.Provider value={actions}>
       <AccessContext.Provider value={access}>
@@ -181,7 +188,7 @@ function AuthGate() {
 function MainApp() {
   const acc = useAccess();
   const authActions = useAuthActions();
-  const allowedSections = SECTIONS_BY_ACCESS[acc.access];
+  const allowedSections = useMemo(() => sectionsFor(acc.can), [acc]);
   const canOpen = useCallback((r: Role) => allowedSections.includes(r), [allowedSections]);
   const [role, setRoleRaw] = useState<Role>(() => (allowedSections.includes('invoice') ? 'invoice' : allowedSections[0]));
   // Все переходы идут через проверку: склад не откроет отчёты ни из меню, ни по Alt+7, ни из поиска
@@ -192,6 +199,7 @@ function MainApp() {
     [allowedSections]
   );
   const [staffMenuOpen, setStaffMenuOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const [online, setOnline] = useState<boolean>(navigator.onLine);
   const [sseConnected, setSseConnected] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
@@ -637,7 +645,7 @@ function MainApp() {
                   <>
                     <div className="fixed inset-0 z-30" onClick={() => setTourMenuOpen(false)} />
                     <div className="select-pop absolute right-0 top-10 z-40 w-72 rounded-[14px] bg-white border border-line shadow-[0_12px_36px_rgba(0,0,0,0.14)] p-1.5 space-y-1">
-                      {acc.access !== 'warehouse' && (
+                      {acc.can('sales') && (
                       <button
                         type="button"
                         onClick={() => {
@@ -689,8 +697,22 @@ function MainApp() {
                       <div className="select-pop absolute right-0 top-10 z-40 w-64 rounded-[14px] bg-white border border-line shadow-[0_12px_36px_rgba(0,0,0,0.14)] p-1.5">
                         <div className="px-3 py-2">
                           <div className="text-[14px] font-semibold text-ink truncate">{acc.staff.name}</div>
-                          <div className="text-[12px] text-muted">{ACCESS_LABELS[acc.access]}</div>
+                          <div className="text-[12px] text-muted">
+                            {ACCESS_LABELS[acc.access]}
+                            {acc.staff.phone ? ` · ${formatPhone(acc.staff.phone)}` : ''}
+                          </div>
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStaffMenuOpen(false);
+                            setPasswordOpen(true);
+                          }}
+                          className="w-full text-left rounded-[10px] px-3 py-2.5 hover:bg-fill cursor-pointer flex items-center gap-2.5 text-[14px] font-medium text-ink"
+                        >
+                          <KeyRound className="h-4 w-4 text-muted" />
+                          Сменить пароль
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -727,7 +749,7 @@ function MainApp() {
         </header>
 
         <main className="flex-1 px-3 sm:px-6 pt-4 pb-40 lg:pb-8 max-w-[1600px] w-full mx-auto">
-          {welcomeOfferOpen && !loading && acc.access !== 'warehouse' && (
+          {welcomeOfferOpen && !loading && acc.can('sales') && (
             <div className="mb-3 rounded-[14px] border border-accent/25 bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <span className="h-9 w-9 rounded-full bg-accent-soft text-accent flex items-center justify-center shrink-0">
@@ -871,6 +893,19 @@ function MainApp() {
       </nav>
 
       {/* 21st.dev Global Command Palette (Ctrl+K) */}
+      {acc.staff && (
+        <PasswordModal
+          open={passwordOpen}
+          staff={acc.staff}
+          onClose={() => setPasswordOpen(false)}
+          onDone={(token, staff) => {
+            setPasswordOpen(false);
+            authActions.login(token, staff);
+            notify('success', 'Пароль изменён', 'На других устройствах нужно войти заново');
+          }}
+        />
+      )}
+
       <CommandPalette
         open={commandOpen}
         onOpenChange={setCommandOpen}

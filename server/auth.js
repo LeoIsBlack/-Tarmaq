@@ -1,10 +1,10 @@
-// Сотрудники, вход по PIN и права доступа.
-// Пока нет ни одного владельца с PIN — приложение открыто всем, как раньше.
-// Как только владелец задал PIN — каждое устройство входит под сотрудником, и сервер проверяет права сам,
-// а не только прячет кнопки: склад не получит отчёты и закупочные цены даже прямым запросом.
+// Сотрудники: вход по номеру телефона и паролю, доступы и журнал «кто кому что выдал».
+// Пока нет ни одного владельца — приложение открыто всем, как раньше.
+// Как только владелец задал свой номер и пароль — каждое устройство входит под сотрудником, и сервер проверяет
+// доступы сам, а не только прячет кнопки: без «Закуп и прибыль» закупочные цены не придут даже прямым запросом.
 import crypto from 'node:crypto';
 import express from 'express';
-import { db, getAllSettings } from './db.js';
+import { db, getAllSettings, runInTransaction } from './db.js';
 import { HttpError, cleanStr } from './catalog.js';
 
 db.exec(`
@@ -12,8 +12,8 @@ db.exec(`
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     access TEXT NOT NULL DEFAULT 'warehouse',
-    pin_hash TEXT NOT NULL,
-    pin_salt TEXT NOT NULL,
+    pin_hash TEXT NOT NULL DEFAULT '',
+    pin_salt TEXT NOT NULL DEFAULT '',
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     last_login_at TEXT
@@ -24,31 +24,202 @@ db.exec(`
     created_at TEXT NOT NULL,
     last_seen_at TEXT NOT NULL
   );
+  -- Журнал доступа. Имена и номера — снимком на момент события: запись не «поплывёт», если сотрудника переименуют
+  CREATE TABLE IF NOT EXISTS staff_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    action TEXT NOT NULL,
+    actor_id INTEGER,
+    actor_name TEXT,
+    actor_role TEXT,
+    target_id INTEGER,
+    target_name TEXT,
+    target_phone TEXT,
+    before_json TEXT,
+    after_json TEXT,
+    note TEXT,
+    ip TEXT,
+    device TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_staff_audit_target ON staff_audit(target_id, id);
+  -- Записи журнала нельзя ни исправить, ни удалить — даже владельцу и даже прямым запросом к базе через приложение
+  CREATE TRIGGER IF NOT EXISTS staff_audit_no_update BEFORE UPDATE ON staff_audit
+    BEGIN SELECT RAISE(ABORT, 'Журнал доступа нельзя изменять'); END;
+  CREATE TRIGGER IF NOT EXISTS staff_audit_no_delete BEFORE DELETE ON staff_audit
+    BEGIN SELECT RAISE(ABORT, 'Журнал доступа нельзя удалять'); END;
 `);
 
-export const ACCESS_LEVELS = ['owner', 'office', 'warehouse'];
-const ACCESS_LABEL = { owner: 'Владелец', office: 'Офис и продажи', warehouse: 'Склад' };
+// Новые колонки для баз, созданных до входа по телефону
+{
+  const cols = new Set(db.prepare('PRAGMA table_info(staff)').all().map((c) => c.name));
+  const add = (name, sql) => {
+    if (!cols.has(name)) db.exec(`ALTER TABLE staff ADD COLUMN ${name} ${sql}`);
+  };
+  add('phone', 'TEXT');
+  add('password_hash', 'TEXT');
+  add('password_salt', 'TEXT');
+  add('perms', 'TEXT');
+  add('created_by', 'INTEGER');
+  add('updated_at', 'TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_staff_phone_active ON staff(phone) WHERE active = 1 AND phone IS NOT NULL');
+}
+
+// ---- Роли и доступы ----
+export const ROLES = ['owner', 'admin', 'office', 'warehouse'];
+const ROLE_LABEL = { owner: 'Владелец', admin: 'Администратор', office: 'Офис и продажи', warehouse: 'Склад' };
+
+/** Отдельные доступы. Каждый закрывает свою группу адресов API на сервере (см. RULES) */
+export const PERMISSIONS = [
+  'sales',
+  'warehouse',
+  'receiving',
+  'catalog',
+  'labels',
+  'costs',
+  'prices',
+  'reports',
+  'settings',
+  'staff'
+];
+const PERM_LABEL = {
+  sales: 'Продажа и заказы',
+  warehouse: 'Выдача со склада',
+  receiving: 'Приёмка',
+  catalog: 'Товары и остатки',
+  labels: 'Печать этикеток',
+  costs: 'Закуп и прибыль',
+  prices: 'Цены и проведение приёмки',
+  reports: 'Отчёты',
+  settings: 'Настройки магазина',
+  staff: 'Сотрудники и доступы'
+};
+
+/** С чего начинается новый сотрудник этой роли; владелец/админ потом включает и выключает доступы поштучно */
+export const ROLE_PRESETS = {
+  owner: [...PERMISSIONS],
+  admin: ['sales', 'warehouse', 'receiving', 'catalog', 'labels', 'costs', 'prices', 'settings', 'staff'],
+  office: ['sales', 'warehouse', 'receiving', 'catalog', 'labels', 'costs', 'prices'],
+  warehouse: ['warehouse', 'receiving', 'catalog', 'labels']
+};
+
+/** Привести набор доступов к правилам: известные ключи, «Цены» без «Закупа» не бывает, «Сотрудники» — только у админа */
+function normalizePerms(role, list) {
+  if (role === 'owner') return [...PERMISSIONS];
+  const set = new Set((Array.isArray(list) ? list : []).filter((p) => PERMISSIONS.includes(p)));
+  if (set.has('prices')) set.add('costs');
+  if (role !== 'admin') set.delete('staff');
+  return PERMISSIONS.filter((p) => set.has(p));
+}
+
+function permsOf(s) {
+  if (!s) return [];
+  if (s.access === 'owner') return [...PERMISSIONS];
+  let list = null;
+  try {
+    list = s.perms ? JSON.parse(s.perms) : null;
+  } catch {
+    list = null;
+  }
+  return normalizePerms(s.access, list ?? ROLE_PRESETS[s.access] ?? []);
+}
 
 const nowIso = () => new Date().toISOString();
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
-const hashPin = (pin, salt) => crypto.scryptSync(String(pin), salt, 32).toString('hex');
+const hashSecret = (secret, salt) => crypto.scryptSync(String(secret), salt, 32).toString('hex');
+const sameHash = (a, b) => {
+  const x = Buffer.from(String(a || ''), 'hex');
+  const y = Buffer.from(String(b || ''), 'hex');
+  return x.length === 32 && x.length === y.length && crypto.timingSafeEqual(x, y);
+};
+
+// ---- Телефон: храним 11 цифр «77071234567», показываем «+7 707 123 45 67» ----
+export function normalizePhone(raw) {
+  let d = String(raw ?? '').replace(/\D/g, '');
+  if (d.length === 11 && d[0] === '8') d = `7${d.slice(1)}`;
+  if (d.length === 10) d = `7${d}`;
+  if (!/^7[1-9]\d{9}$/.test(d)) return null;
+  return d;
+}
+export const formatPhone = (d) =>
+  d && d.length === 11 ? `+7 ${d.slice(1, 4)} ${d.slice(4, 7)} ${d.slice(7, 9)} ${d.slice(9)}` : d || '';
+
+const SIMPLE_PASSWORDS = new Set([
+  '123456', '1234567', '12345678', '123456789', '1234567890', '654321', '987654321', '000000', '111111',
+  'qwerty', 'qwerty123', 'password', 'password1', 'йцукен', 'пароль', 'admin', 'admin123', 'tarmaq', '123123'
+]);
+
+function passwordError(pw, phone) {
+  if (typeof pw !== 'string') return 'Введите пароль';
+  const chars = [...pw];
+  if (chars.length < 6) return 'Пароль — минимум 6 символов';
+  if (chars.length > 64) return 'Пароль — не длиннее 64 символов';
+  if (!pw.trim()) return 'Пароль не может состоять из пробелов';
+  if (/[\u0000-\u001f\u007f]/.test(pw)) return 'В пароле есть недопустимые символы';
+  const low = pw.toLowerCase();
+  if (SIMPLE_PASSWORDS.has(low) || /^(.)\1+$/u.test(pw) || '01234567890'.includes(pw) || '09876543210'.includes(pw)) {
+    return 'Слишком простой пароль: его подберут за минуту';
+  }
+  const digits = pw.replace(/\D/g, '');
+  if (phone && digits.length >= 6 && digits === pw && phone.endsWith(digits)) {
+    return 'Пароль не должен совпадать с номером телефона';
+  }
+  return null;
+}
 
 export function isAccessEnabled() {
   return Boolean(db.prepare("SELECT 1 FROM staff WHERE active = 1 AND access = 'owner' LIMIT 1").get());
 }
 
-const publicStaff = (s) => ({ id: s.id, name: s.name, access: s.access, access_label: ACCESS_LABEL[s.access] || s.access });
+/** Старый вход по PIN: у сотрудника ещё нет пароля — после входа он обязан задать номер и пароль */
+const needsPassword = (s) => !s.password_hash;
 
-function pinError(pin) {
-  const p = String(pin ?? '');
-  if (!/^\d{4,8}$/.test(p)) return 'PIN — от 4 до 8 цифр';
-  if (/^(\d)\1+$/.test(p) || '0123456789'.includes(p) || '9876543210'.includes(p)) {
-    return 'Слишком простой PIN: не используйте 1111 или 1234';
-  }
-  return null;
+const publicStaff = (s) => ({
+  id: s.id,
+  name: s.name,
+  access: s.access,
+  access_label: ROLE_LABEL[s.access] || s.access,
+  phone: s.phone || null,
+  perms: permsOf(s),
+  needs_password: needsPassword(s)
+});
+
+// ---- Журнал ----
+const deviceOf = (req) => String(req?.get?.('user-agent') || '').slice(0, 200) || null;
+const snapshot = (s) =>
+  s && {
+    name: s.name,
+    phone: s.phone || null,
+    role: s.access,
+    perms: permsOf(s),
+    active: s.active ? 1 : 0
+  };
+
+/**
+ * Одна запись журнала. actor — кто сделал (строка staff или null для «первой настройки»/сброса с компьютера).
+ * Пароли и их хэши сюда не попадают никогда.
+ */
+export function audit({ req = null, action, actor = null, actorName = null, target = null, targetName = null, targetPhone = null, before = null, after = null, note = null }) {
+  db.prepare(`
+    INSERT INTO staff_audit (at, action, actor_id, actor_name, actor_role, target_id, target_name, target_phone, before_json, after_json, note, ip, device)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    nowIso(),
+    action,
+    actor?.id ?? null,
+    actor?.name ?? actorName,
+    actor?.access ?? null,
+    target?.id ?? null,
+    target?.name ?? targetName,
+    target?.phone ?? targetPhone,
+    before ? JSON.stringify(before) : null,
+    after ? JSON.stringify(after) : null,
+    note,
+    req ? String(req.ip || '').slice(0, 60) : null,
+    deviceOf(req)
+  );
 }
 
-// ---- Защита от подбора PIN: 5 ошибок по сотруднику или 15 с одного устройства — пауза 5 минут ----
+// ---- Защита от подбора: 5 ошибок по номеру или 15 с одного устройства — пауза 5 минут ----
 const failures = new Map();
 const LOCK_AFTER = 5;
 const LOCK_MS = 5 * 60 * 1000;
@@ -70,6 +241,13 @@ function noteFailure(key, limit = LOCK_AFTER) {
     f.count = 0;
   }
   failures.set(key, f);
+  if (failures.size > 5000) failures.clear();
+}
+function checkLock(keys) {
+  const wait = Math.max(...keys.map(lockedFor));
+  if (wait > 0) {
+    throw new HttpError(429, 'LOCKED', `Слишком много неверных попыток. Подождите ${Math.ceil(wait / 60000)} мин.`);
+  }
 }
 
 function sessionFromToken(token) {
@@ -88,79 +266,84 @@ function sessionFromToken(token) {
 
 const tokenOf = (req) => req.get('x-tarmaq-token') || (typeof req.query.token === 'string' ? req.query.token : '');
 
-// ---- Права. Склад: только разрешённое; всё остальное закрыто ----
-const WAREHOUSE_ALLOW = [
-  ['GET', /^\/bootstrap$/],
-  ['GET', /^\/events$/],
-  ['GET', /^\/settings$/],
-  ['GET', /^\/products$/],
-  ['GET', /^\/products\/lookup$/],
-  ['GET', /^\/products\/\d+\/history$/],
-  ['PUT', /^\/products\/\d+$/],
-  ['POST', /^\/products\/generate-barcode$/],
-  ['POST', /^\/products\/\d+\/barcodes$/],
-  ['POST', /^\/products\/\d+\/stock$/],
-  ['POST', /^\/products\/\d+\/photo$/],
-  ['DELETE', /^\/products\/\d+\/photo$/],
-  ['GET', /^\/suppliers$/],
-  ['POST', /^\/suppliers$/],
-  ['GET', /^\/receipts$/],
-  ['GET', /^\/receipts\/\d+$/],
-  ['POST', /^\/receipts$/],
-  ['PUT', /^\/receipts\/\d+$/],
-  ['POST', /^\/receipts\/\d+\/(scan|items|items\/batch|submit|reopen|cancel)$/],
-  ['PUT', /^\/receipts\/\d+\/items\/\d+$/],
-  ['POST', /^\/receipts\/\d+\/items\/\d+\/photo$/],
-  ['DELETE', /^\/receipts\/\d+\/items\/\d+\/photo$/],
-  ['DELETE', /^\/receipts\/\d+\/items\/\d+$/],
-  ['GET', /^\/orders$/],
-  ['GET', /^\/orders\/by-qr$/],
-  ['GET', /^\/orders\/\d+$/],
-  ['POST', /^\/orders\/\d+\/(pick|scan|issue)$/],
-  ['GET', /^\/barcode-lookup\/\d+(\/image)?$/]
+// ---- Какой доступ нужен для какого адреса. null — любой вошедший. Не нашли правило — только владелец ----
+const RULES = [
+  ['GET', /^\/bootstrap$/, null],
+  ['GET', /^\/events$/, null],
+  ['GET', /^\/settings$/, null],
+  ['PUT', /^\/settings$/, 'settings'],
+  ['*', /^\/settings\/logo$/, 'settings'],
+
+  ['GET', /^\/products$/, null],
+  ['GET', /^\/products\/lookup$/, null],
+  ['GET', /^\/products\/\d+\/history$/, null],
+  ['GET', /^\/barcode-lookup\/[^/]+(\/image)?$/, null],
+  ['POST', /^\/products\/generate-barcode$/, ['catalog', 'receiving', 'prices']],
+  ['PUT', /^\/products\/\d+$/, 'catalog'],
+  ['POST', /^\/products\/\d+\/(barcodes|stock|photo)$/, 'catalog'],
+  ['DELETE', /^\/products\/\d+\/photo$/, 'catalog'],
+  ['POST', /^\/products$/, 'prices'],
+  ['POST', /^\/products\/import$/, 'prices'],
+  ['DELETE', /^\/products\/\d+$/, 'prices'],
+
+  ['GET', /^\/clients$/, 'sales'],
+  ['POST', /^\/clients$/, 'sales'],
+  ['PUT', /^\/clients\/\d+$/, 'sales'],
+  ['GET', /^\/clients\/\d+\/(prices|ledger)$/, 'sales'],
+  ['PUT', /^\/clients\/\d+\/prices$/, 'prices'],
+  ['POST', /^\/clients\/\d+\/repay$/, 'sales'],
+
+  ['GET', /^\/orders$/, null],
+  ['GET', /^\/orders\/by-qr$/, ['sales', 'warehouse']],
+  ['GET', /^\/orders\/\d+$/, null],
+  ['POST', /^\/orders$/, 'sales'],
+  ['POST', /^\/orders\/\d+\/(payment|cancel)$/, 'sales'],
+  ['POST', /^\/orders\/\d+\/(pick|scan|issue)$/, 'warehouse'],
+
+  ['GET', /^\/suppliers$/, null],
+  ['POST', /^\/suppliers$/, ['receiving', 'prices']],
+  ['PUT', /^\/suppliers\/\d+$/, 'prices'],
+  ['GET', /^\/suppliers\/\d+\/ledger$/, 'costs'],
+  ['POST', /^\/suppliers\/\d+\/pay$/, 'costs'],
+
+  ['GET', /^\/receipts$/, null],
+  ['GET', /^\/receipts\/\d+$/, null],
+  ['POST', /^\/receipts$/, 'receiving'],
+  ['PUT', /^\/receipts\/\d+$/, 'receiving'],
+  ['POST', /^\/receipts\/\d+\/(scan|items|items\/batch|submit|reopen|cancel)$/, 'receiving'],
+  ['PUT', /^\/receipts\/\d+\/items\/\d+$/, 'receiving'],
+  ['POST', /^\/receipts\/\d+\/items\/\d+\/photo$/, 'receiving'],
+  ['DELETE', /^\/receipts\/\d+\/items\/\d+(\/photo)?$/, 'receiving'],
+  ['POST', /^\/receipts\/\d+\/(post|unpost)$/, 'prices'],
+
+  ['*', /^\/reports\//, 'reports']
 ];
 
-// Офис: всё, кроме отчётов, настроек магазина и сотрудников
-const OFFICE_DENY = [
-  ['*', /^\/reports\//],
-  ['PUT', /^\/settings$/],
-  ['*', /^\/settings\/logo$/],
-  ['*', /^\/staff(\/|$)/]
-];
-
-const matches = (rules, method, p) => rules.some(([m, re]) => (m === '*' || m === method) && re.test(p));
-
-export function isAllowed(access, method, p) {
-  if (access === 'owner') return true;
-  if (access === 'office') return !matches(OFFICE_DENY, method, p);
-  if (access === 'warehouse') return matches(WAREHOUSE_ALLOW, method, p);
-  return false;
+/** Можно ли сотруднику с этими доступами этот запрос. Возвращает нужный доступ, если нельзя */
+export function missingPerm(role, perms, method, p) {
+  if (role === 'owner') return null;
+  const rule = RULES.find(([m, re]) => (m === '*' || m === method) && re.test(p));
+  if (!rule) return 'owner';
+  const need = rule[2];
+  if (need === null) return null;
+  const anyOf = Array.isArray(need) ? need : [need];
+  return anyOf.some((x) => perms.includes(x)) ? null : anyOf[0];
 }
 
-// Что складу не показываем: закуп, себестоимость, прибыль, долги
-const HIDDEN_FOR_WAREHOUSE = new Set([
-  'purchase_price',
-  'cost_price',
-  'total_cost',
-  'unit_cost',
-  'cost',
-  'profit',
-  'current_purchase',
-  'debt'
-]);
-// А это склад не может менять, даже если пришлёт: цены ставит офис
-const LOCKED_FOR_WAREHOUSE = new Set([
+// Без «Закуп и прибыль» не показываем закуп, себестоимость, прибыль
+const HIDDEN_WITHOUT_COSTS = ['purchase_price', 'cost_price', 'total_cost', 'unit_cost', 'cost', 'profit', 'current_purchase'];
+// Без «Цен» эти поля нельзя поменять, даже если прислать
+const LOCKED_WITHOUT_PRICES = [
   'purchase_price',
   'cost_price',
   'wholesale_price',
   'bulk_price',
   'new_wholesale_price',
   'new_bulk_price',
-  'debt',
-  'paid_amount',
-  'payment_method',
   'allow_zero_cost'
-]);
+];
+// Долги и оплата — дело продаж
+const LOCKED_WITHOUT_SALES = ['debt', 'paid_amount', 'payment_method'];
 
 function stripDeep(value, keys, depth = 0) {
   if (depth > 8 || value === null || typeof value !== 'object') return value;
@@ -175,45 +358,100 @@ function stripDeep(value, keys, depth = 0) {
   return value;
 }
 
-/** Проверка входа и прав для всех /api, кроме входа и публичного пропуска */
+/** Проверка входа и доступов для всех /api, кроме входа и публичного пропуска */
 export function authMiddleware(req, res, next) {
   const p = req.path;
   if (p.startsWith('/auth/') || p.startsWith('/public/')) return next();
   if (!isAccessEnabled()) {
     req.staff = null;
     req.access = 'owner';
+    req.perms = [...PERMISSIONS];
     return next();
   }
   const staff = sessionFromToken(tokenOf(req));
   if (!staff) {
-    return res.status(401).json({ error: 'AUTH_REQUIRED', message: 'Войдите под своим именем и PIN' });
+    return res.status(401).json({ error: 'AUTH_REQUIRED', message: 'Войдите по номеру телефона и паролю' });
   }
+  if (needsPassword(staff)) {
+    return res.status(403).json({ error: 'SET_PASSWORD', message: 'Сначала задайте свой номер телефона и пароль' });
+  }
+  const perms = permsOf(staff);
   req.staff = staff;
   req.access = staff.access;
-  if (!isAllowed(staff.access, req.method, p)) {
+  req.perms = perms;
+  const missing = missingPerm(staff.access, perms, req.method, p);
+  if (missing) {
+    const what = missing === 'owner' ? 'только у владельца' : `нужен доступ «${PERM_LABEL[missing]}»`;
     return res.status(403).json({
       error: 'FORBIDDEN',
-      message: `Нет доступа для роли «${ACCESS_LABEL[staff.access] || staff.access}». Обратитесь к владельцу.`
+      message: `Нет доступа: ${what}. Обратитесь к владельцу или администратору.`
     });
   }
-  if (staff.access === 'warehouse') {
-    if (req.body && typeof req.body === 'object') stripDeep(req.body, LOCKED_FOR_WAREHOUSE);
+  const locked = new Set([
+    ...(perms.includes('prices') ? [] : LOCKED_WITHOUT_PRICES),
+    ...(perms.includes('sales') ? [] : LOCKED_WITHOUT_SALES)
+  ]);
+  if (locked.size && req.body && typeof req.body === 'object') stripDeep(req.body, locked);
+  const hidden = new Set([
+    ...(perms.includes('costs') ? [] : HIDDEN_WITHOUT_COSTS),
+    ...(perms.includes('sales') || perms.includes('costs') ? [] : ['debt'])
+  ]);
+  if (hidden.size) {
     const json = res.json.bind(res);
     // Копия, чтобы не испортить объекты, которые обработчик мог где-то держать в памяти
-    res.json = (body) => json(body && typeof body === 'object' ? stripDeep(JSON.parse(JSON.stringify(body)), HIDDEN_FOR_WAREHOUSE) : body);
+    res.json = (body) => json(body && typeof body === 'object' ? stripDeep(JSON.parse(JSON.stringify(body)), hidden) : body);
   }
   next();
 }
 
-function requireOwnerOrSetup(req) {
-  if (!isAccessEnabled()) return;
+// ---- Кто кем управляет ----
+// Владелец — всеми. Администратор с доступом «Сотрудники» — только офисом и складом,
+// и выдаёт только те доступы, которые есть у него самого. Себя никто не правит через этот список.
+function managerOf(req) {
+  if (!isAccessEnabled()) return { setup: true, staff: null, perms: [...PERMISSIONS] };
   const staff = sessionFromToken(tokenOf(req));
-  if (!staff) throw new HttpError(401, 'AUTH_REQUIRED', 'Войдите под своим именем и PIN');
-  if (staff.access !== 'owner') throw new HttpError(403, 'FORBIDDEN', 'Сотрудниками управляет только владелец');
+  if (!staff) throw new HttpError(401, 'AUTH_REQUIRED', 'Войдите по номеру телефона и паролю');
+  if (needsPassword(staff)) throw new HttpError(403, 'SET_PASSWORD', 'Сначала задайте свой номер телефона и пароль');
+  const perms = permsOf(staff);
+  if (staff.access !== 'owner' && !perms.includes('staff')) {
+    throw new HttpError(403, 'FORBIDDEN', 'Сотрудниками управляют владелец и администратор с доступом «Сотрудники и доступы»');
+  }
+  return { setup: false, staff, perms };
+}
+
+const isOwnerMgr = (mgr) => mgr.setup || mgr.staff?.access === 'owner';
+
+/** Роли, которые этот управляющий может назначать */
+const grantableRoles = (mgr) => (isOwnerMgr(mgr) ? ROLES : ['office', 'warehouse']);
+
+/** Почему управляющий не может менять этого сотрудника, или null */
+function cannotManage(mgr, target) {
+  if (isOwnerMgr(mgr)) return null;
+  if (target.id === mgr.staff.id) return 'Свои доступы может поменять только владелец';
+  if (target.access === 'owner' || target.access === 'admin') return 'Владельцев и администраторов меняет только владелец';
+  const extra = permsOf(target).filter((p) => !mgr.perms.includes(p));
+  if (extra.length) return `У сотрудника есть доступы, которых нет у вас: ${extra.map((p) => PERM_LABEL[p]).join(', ')}`;
+  return null;
+}
+
+/** Проверить, что выдаваемые доступы не больше своих */
+function checkGrant(mgr, role, perms) {
+  if (!grantableRoles(mgr).includes(role)) {
+    throw new HttpError(403, 'FORBIDDEN', `Роль «${ROLE_LABEL[role]}» может назначить только владелец`);
+  }
+  if (isOwnerMgr(mgr)) return;
+  const extra = perms.filter((p) => !mgr.perms.includes(p));
+  if (extra.length) {
+    throw new HttpError(403, 'FORBIDDEN', `Нельзя выдать доступ, которого нет у вас: ${extra.map((p) => PERM_LABEL[p]).join(', ')}`);
+  }
 }
 
 const activeOwnersCount = () => db.prepare("SELECT COUNT(*) AS n FROM staff WHERE active = 1 AND access = 'owner'").get().n;
 const activeStaffCount = () => db.prepare('SELECT COUNT(*) AS n FROM staff WHERE active = 1').get().n;
+
+function phoneTaken(phone, exceptId = 0) {
+  return db.prepare('SELECT id, name FROM staff WHERE active = 1 AND phone = ? AND id <> ?').get(phone, exceptId);
+}
 
 function newSession(staffId) {
   const token = crypto.randomBytes(32).toString('base64url');
@@ -228,6 +466,25 @@ function newSession(staffId) {
   return token;
 }
 
+const getStaff = (id) => db.prepare('SELECT * FROM staff WHERE id = ?').get(id);
+
+function readName(v) {
+  const name = cleanStr(v).replace(/\s+/g, ' ').slice(0, 60);
+  if (!name) throw new HttpError(400, 'VALIDATION', 'Введите имя сотрудника');
+  return name;
+}
+function readPhone(v) {
+  const phone = normalizePhone(v);
+  if (!phone) throw new HttpError(400, 'VALIDATION', 'Номер телефона: +7 и 10 цифр, например +7 707 123 45 67');
+  return phone;
+}
+function readPassword(v, phone) {
+  const err = passwordError(v, phone);
+  if (err) throw new HttpError(400, 'VALIDATION', err);
+  const salt = crypto.randomBytes(16).toString('hex');
+  return { hash: hashSecret(v, salt), salt };
+}
+
 export function createAuthRoutes() {
   const router = express.Router();
 
@@ -237,31 +494,109 @@ export function createAuthRoutes() {
     res.json({ enabled, staff: staff ? publicStaff(staff) : null });
   });
 
-  // Плитки на экране входа: только имена и роли
+  // Экран входа: название компании и, на время перехода, кто ещё входит по старому PIN.
+  // Список всех сотрудников наружу больше не отдаём.
   router.get('/auth/staff', (req, res) => {
-    const rows = db.prepare('SELECT * FROM staff WHERE active = 1 ORDER BY access = \'owner\' DESC, name ASC').all();
-    res.json({ enabled: isAccessEnabled(), staff: rows.map(publicStaff), company_name: getAllSettings().company_name || '' });
+    const legacy = db
+      .prepare("SELECT * FROM staff WHERE active = 1 AND password_hash IS NULL AND pin_hash <> '' ORDER BY access = 'owner' DESC, name ASC")
+      .all()
+      .map((s) => ({ id: s.id, name: s.name, access: s.access, access_label: ROLE_LABEL[s.access] || s.access }));
+    res.json({ enabled: isAccessEnabled(), legacy, company_name: getAllSettings().company_name || '' });
   });
 
   router.post('/auth/login', (req, res) => {
+    const phone = normalizePhone(req.body?.phone);
+    const password = typeof req.body?.password === 'string' ? req.body.password.slice(0, 200) : '';
+    const ipKey = `ip:${req.ip}`;
+    const phoneKey = `phone:${phone || String(req.body?.phone ?? '').slice(0, 30)}`;
+    checkLock([ipKey, phoneKey]);
+    const s = phone ? db.prepare('SELECT * FROM staff WHERE active = 1 AND phone = ?').get(phone) : null;
+    // Хэш считаем и для несуществующего номера — по времени ответа не понять, есть ли такой сотрудник
+    const ok = sameHash(hashSecret(password, s?.password_salt || 'tarmaq-no-user'), s?.password_hash || '');
+    if (!ok) {
+      noteFailure(ipKey, 15);
+      noteFailure(phoneKey);
+      audit({
+        req,
+        action: 'login_failed',
+        target: s || null,
+        targetPhone: phone,
+        note: s ? 'Неверный пароль' : 'Номер не найден'
+      });
+      throw new HttpError(401, 'BAD_LOGIN', 'Неверный номер или пароль');
+    }
+    failures.delete(ipKey);
+    failures.delete(phoneKey);
+    const token = newSession(s.id);
+    audit({ req, action: 'login', actor: s, target: s });
+    res.json({ token, staff: publicStaff(getStaff(s.id)) });
+  });
+
+  // Старый вход по PIN — только для тех, кому ещё не задали пароль. Сразу после входа — задать номер и пароль.
+  router.post('/auth/login-pin', (req, res) => {
     const staffId = Number(req.body?.staff_id);
-    const pin = String(req.body?.pin ?? '');
+    const pin = String(req.body?.pin ?? '').slice(0, 20);
     const ipKey = `ip:${req.ip}`;
     const staffKey = `staff:${staffId}`;
-    const wait = Math.max(lockedFor(ipKey), lockedFor(staffKey));
-    if (wait > 0) {
-      throw new HttpError(429, 'LOCKED', `Слишком много неверных PIN. Подождите ${Math.ceil(wait / 60000)} мин.`);
-    }
-    const s = db.prepare('SELECT * FROM staff WHERE id = ? AND active = 1').get(staffId);
-    const ok = s && crypto.timingSafeEqual(Buffer.from(hashPin(pin, s.pin_salt), 'hex'), Buffer.from(s.pin_hash, 'hex'));
+    checkLock([ipKey, staffKey]);
+    const s = db.prepare("SELECT * FROM staff WHERE id = ? AND active = 1 AND password_hash IS NULL AND pin_hash <> ''").get(staffId);
+    const ok = s && sameHash(hashSecret(pin, s.pin_salt), s.pin_hash);
     if (!ok) {
       noteFailure(ipKey, 15);
       noteFailure(staffKey);
+      if (s) audit({ req, action: 'login_failed', target: s, note: 'Неверный PIN (старый вход)' });
       throw new HttpError(401, 'BAD_PIN', 'Неверный PIN');
     }
     failures.delete(ipKey);
     failures.delete(staffKey);
-    res.json({ token: newSession(s.id), staff: publicStaff(s) });
+    const token = newSession(s.id);
+    audit({ req, action: 'login', actor: s, target: s, note: 'Старый вход по PIN' });
+    res.json({ token, staff: publicStaff(s) });
+  });
+
+  // Свой номер и пароль: первый раз после старого PIN — без текущего пароля, потом — только с ним
+  router.post('/auth/credentials', (req, res) => {
+    const me = sessionFromToken(tokenOf(req));
+    if (!me) throw new HttpError(401, 'AUTH_REQUIRED', 'Войдите по номеру телефона и паролю');
+    const first = needsPassword(me);
+    if (!first) {
+      const current = typeof req.body?.current_password === 'string' ? req.body.current_password.slice(0, 200) : '';
+      const key = `self:${me.id}`;
+      checkLock([key]);
+      if (!sameHash(hashSecret(current, me.password_salt), me.password_hash)) {
+        noteFailure(key);
+        throw new HttpError(400, 'BAD_PASSWORD', 'Текущий пароль введён неверно');
+      }
+      failures.delete(key);
+    }
+    const phone = req.body?.phone !== undefined ? readPhone(req.body.phone) : me.phone;
+    if (!phone) throw new HttpError(400, 'VALIDATION', 'Введите номер телефона');
+    const taken = phoneTaken(phone, me.id);
+    if (taken) throw new HttpError(409, 'DUPLICATE', 'Этот номер уже занят другим сотрудником');
+    const pw = readPassword(req.body?.password, phone);
+    const token = runInTransaction(() => {
+      const before = snapshot(me);
+      db.prepare("UPDATE staff SET phone = ?, password_hash = ?, password_salt = ?, pin_hash = '', pin_salt = '', updated_at = ? WHERE id = ?").run(
+        phone,
+        pw.hash,
+        pw.salt,
+        nowIso(),
+        me.id
+      );
+      const after = getStaff(me.id);
+      audit({
+        req,
+        action: first ? 'credentials_set' : 'password_changed_self',
+        actor: me,
+        target: after,
+        before: first || before.phone !== after.phone ? { phone: before.phone } : null,
+        after: first || before.phone !== after.phone ? { phone: after.phone } : null
+      });
+      // Все прочие входы закрываем, этому устройству выдаём новый
+      db.prepare('DELETE FROM staff_sessions WHERE staff_id = ?').run(me.id);
+      return newSession(me.id);
+    });
+    res.json({ token, staff: publicStaff(getStaff(me.id)) });
   });
 
   router.post('/auth/logout', (req, res) => {
@@ -270,90 +605,241 @@ export function createAuthRoutes() {
     res.json({ ok: true });
   });
 
-  // ---- Управление сотрудниками: владелец (или кто угодно, пока доступ не включён — первая настройка) ----
+  // ---- Управление сотрудниками ----
+  const listRow = (mgr) => (r) => {
+    const reason = cannotManage(mgr, r);
+    return {
+      id: r.id,
+      name: r.name,
+      phone: r.phone || null,
+      access: r.access,
+      access_label: ROLE_LABEL[r.access],
+      perms: permsOf(r),
+      active: r.active,
+      needs_password: needsPassword(r),
+      created_at: r.created_at,
+      created_by_name: r.created_by_name || null,
+      last_login_at: r.last_login_at,
+      can_manage: !reason,
+      cannot_manage_reason: reason
+    };
+  };
+
   router.get('/staff', (req, res) => {
-    requireOwnerOrSetup(req);
+    const mgr = managerOf(req);
     const rows = db
-      .prepare('SELECT id, name, access, active, created_at, last_login_at FROM staff ORDER BY active DESC, access = \'owner\' DESC, name ASC')
+      .prepare(`
+        SELECT s.*, c.name AS created_by_name FROM staff s LEFT JOIN staff c ON c.id = s.created_by
+        ORDER BY s.active DESC, s.access = 'owner' DESC, s.access = 'admin' DESC, s.name ASC
+      `)
       .all();
-    res.json({ enabled: isAccessEnabled(), staff: rows.map((r) => ({ ...r, access_label: ACCESS_LABEL[r.access] })) });
+    res.json({
+      enabled: isAccessEnabled(),
+      staff: rows.map(listRow(mgr)),
+      me: { id: mgr.staff?.id ?? null, perms: mgr.perms, roles: grantableRoles(mgr) },
+      presets: ROLE_PRESETS
+    });
   });
 
   router.post('/staff', (req, res) => {
-    requireOwnerOrSetup(req);
-    const name = cleanStr(req.body?.name).slice(0, 60);
-    const access = ACCESS_LEVELS.includes(req.body?.access) ? req.body.access : 'warehouse';
-    const pin = String(req.body?.pin ?? '');
-    if (!name) throw new HttpError(400, 'VALIDATION', 'Введите имя сотрудника');
-    const pErr = pinError(pin);
-    if (pErr) throw new HttpError(400, 'VALIDATION', pErr);
-    if (!isAccessEnabled() && access !== 'owner') {
-      throw new HttpError(400, 'OWNER_FIRST', 'Сначала задайте PIN владельца — иначе склад сможет открыть всё');
+    const mgr = managerOf(req);
+    const body = req.body || {};
+    const name = readName(body.name);
+    const phone = readPhone(body.phone);
+    const role = ROLES.includes(body.access) ? body.access : 'warehouse';
+    if (mgr.setup && role !== 'owner') {
+      throw new HttpError(400, 'OWNER_FIRST', 'Сначала задайте вход владельца — иначе склад сможет открыть всё');
     }
-    if (db.prepare('SELECT 1 FROM staff WHERE active = 1 AND LOWER(name) = LOWER(?)').get(name)) {
-      throw new HttpError(409, 'DUPLICATE', `Сотрудник «${name}» уже есть`);
-    }
-    const salt = crypto.randomBytes(16).toString('hex');
-    const wasEnabled = isAccessEnabled();
-    const info = db
-      .prepare('INSERT INTO staff (name, access, pin_hash, pin_salt, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(name, access, hashPin(pin, salt), salt, nowIso());
-    const id = Number(info.lastInsertRowid);
-    const staff = db.prepare('SELECT * FROM staff WHERE id = ?').get(id);
-    // Первый владелец сразу входит на этом устройстве, иначе он сам себе закроет доступ
-    const token = !wasEnabled ? newSession(id) : undefined;
-    res.status(201).json({ staff: publicStaff(staff), token });
+    const perms = normalizePerms(role, Array.isArray(body.perms) ? body.perms : ROLE_PRESETS[role]);
+    checkGrant(mgr, role, perms);
+    const pw = readPassword(body.password, phone);
+    const taken = phoneTaken(phone);
+    if (taken) throw new HttpError(409, 'DUPLICATE', `Номер ${formatPhone(phone)} уже у сотрудника «${taken.name}»`);
+
+    const result = runInTransaction(() => {
+      const t = nowIso();
+      const info = db
+        .prepare(`
+          INSERT INTO staff (name, access, pin_hash, pin_salt, phone, password_hash, password_salt, perms, created_by, created_at, updated_at)
+          VALUES (?, ?, '', '', ?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(name, role, phone, pw.hash, pw.salt, JSON.stringify(perms), mgr.staff?.id ?? null, t, t);
+      const staff = getStaff(Number(info.lastInsertRowid));
+      audit({
+        req,
+        action: mgr.setup ? 'setup_owner' : 'created',
+        actor: mgr.staff || staff,
+        target: staff,
+        after: snapshot(staff),
+        note: mgr.setup ? 'Первая настройка: вход по телефону включён' : null
+      });
+      // Первый владелец сразу входит на этом устройстве, иначе он сам себе закроет доступ
+      return { staff, token: mgr.setup ? newSession(staff.id) : undefined };
+    });
+    res.status(201).json({ staff: publicStaff(result.staff), token: result.token });
   });
 
   router.put('/staff/:id', (req, res) => {
-    requireOwnerOrSetup(req);
+    const mgr = managerOf(req);
     const id = Number(req.params.id);
-    const s = db.prepare('SELECT * FROM staff WHERE id = ?').get(id);
+    const s = getStaff(id);
     if (!s) throw new HttpError(404, 'NOT_FOUND', 'Сотрудник не найден');
+    const reason = cannotManage(mgr, s);
+    if (reason) throw new HttpError(403, 'FORBIDDEN', reason);
     const body = req.body || {};
-    const name = body.name !== undefined ? cleanStr(body.name).slice(0, 60) : s.name;
-    if (!name) throw new HttpError(400, 'VALIDATION', 'Введите имя сотрудника');
-    const access = ACCESS_LEVELS.includes(body.access) ? body.access : s.access;
+
+    const name = body.name !== undefined ? readName(body.name) : s.name;
+    const phone = body.phone !== undefined ? readPhone(body.phone) : s.phone;
+    const role = body.access !== undefined ? (ROLES.includes(body.access) ? body.access : s.access) : s.access;
+    // Сменили роль без списка доступов — берём набор этой роли
+    const permsInput = Array.isArray(body.perms) ? body.perms : role !== s.access ? ROLE_PRESETS[role] : permsOf(s);
+    const perms = normalizePerms(role, permsInput);
     const active = body.active !== undefined ? (body.active ? 1 : 0) : s.active;
-    const losesOwner = s.access === 'owner' && s.active === 1 && (access !== 'owner' || active === 0);
-    if (losesOwner && activeOwnersCount() <= 1 && activeStaffCount() > 1) {
+    if (role !== s.access || JSON.stringify(perms) !== JSON.stringify(permsOf(s))) checkGrant(mgr, role, perms);
+    if (mgr.staff && id === mgr.staff.id && (role !== 'owner' || !active)) {
+      throw new HttpError(400, 'SELF', 'Нельзя снять с себя роль владельца или отключить себя. Это может сделать другой владелец.');
+    }
+    const losesOwner = s.access === 'owner' && s.active === 1 && (role !== 'owner' || active === 0);
+    if (losesOwner && activeOwnersCount() <= 1) {
       throw new HttpError(400, 'LAST_OWNER', 'Это единственный владелец. Сначала назначьте владельцем кого-то ещё.');
     }
-    let pinHash = s.pin_hash;
-    let salt = s.pin_salt;
-    if (body.pin !== undefined && body.pin !== '') {
-      const pErr = pinError(body.pin);
-      if (pErr) throw new HttpError(400, 'VALIDATION', pErr);
-      salt = crypto.randomBytes(16).toString('hex');
-      pinHash = hashPin(body.pin, salt);
+    if (active && phone) {
+      const taken = phoneTaken(phone, id);
+      if (taken) throw new HttpError(409, 'DUPLICATE', `Номер ${formatPhone(phone)} уже у сотрудника «${taken.name}»`);
     }
-    db.prepare('UPDATE staff SET name = ?, access = ?, active = ?, pin_hash = ?, pin_salt = ? WHERE id = ?').run(
-      name,
-      access,
-      active,
-      pinHash,
-      salt,
-      id
-    );
-    // Сменили PIN, роль или отключили — старые входы этого сотрудника больше не действуют
-    if (pinHash !== s.pin_hash || access !== s.access || active === 0) {
-      db.prepare('DELETE FROM staff_sessions WHERE staff_id = ?').run(id);
+    if (active && !s.active && !phone) {
+      throw new HttpError(400, 'VALIDATION', 'Чтобы включить сотрудника, укажите его номер телефона');
     }
-    res.json({ staff: publicStaff(db.prepare('SELECT * FROM staff WHERE id = ?').get(id)) });
+    const newPassword = body.password !== undefined && body.password !== '' ? readPassword(body.password, phone) : null;
+
+    runInTransaction(() => {
+      const before = snapshot(s);
+      db.prepare('UPDATE staff SET name = ?, phone = ?, access = ?, perms = ?, active = ?, updated_at = ? WHERE id = ?').run(
+        name,
+        phone,
+        role,
+        JSON.stringify(perms),
+        active,
+        nowIso(),
+        id
+      );
+      if (newPassword) {
+        db.prepare("UPDATE staff SET password_hash = ?, password_salt = ?, pin_hash = '', pin_salt = '' WHERE id = ?").run(
+          newPassword.hash,
+          newPassword.salt,
+          id
+        );
+      }
+      const after = snapshot(getStaff(id));
+      const actor = mgr.staff;
+      const target = getStaff(id);
+      // Одна запись на каждое осмысленное изменение — так журнал читается без расшифровки
+      if (before.active !== after.active) {
+        audit({ req, action: after.active ? 'activated' : 'deactivated', actor, target });
+      }
+      if (before.role !== after.role || JSON.stringify(before.perms) !== JSON.stringify(after.perms)) {
+        audit({
+          req,
+          action: 'access_changed',
+          actor,
+          target,
+          before: { role: before.role, perms: before.perms },
+          after: { role: after.role, perms: after.perms }
+        });
+      }
+      if (before.name !== after.name || before.phone !== after.phone) {
+        audit({
+          req,
+          action: 'profile_changed',
+          actor,
+          target,
+          before: { name: before.name, phone: before.phone },
+          after: { name: after.name, phone: after.phone }
+        });
+      }
+      if (newPassword) audit({ req, action: 'password_reset', actor, target });
+      // Сменили пароль, номер, доступы или отключили — старые входы этого сотрудника больше не действуют
+      // Себя (владелец правит свою карточку) не выкидываем с этого устройства — только с остальных
+      if (newPassword || before.phone !== after.phone || before.role !== after.role || JSON.stringify(before.perms) !== JSON.stringify(after.perms) || !after.active) {
+        db.prepare('DELETE FROM staff_sessions WHERE staff_id = ? AND token_hash <> ?').run(
+          id,
+          mgr.staff && id === mgr.staff.id ? sha256(tokenOf(req)) : ''
+        );
+      }
+    });
+    res.json({ staff: publicStaff(getStaff(id)) });
   });
 
+  // Удаления нет: сотрудник отключается, а его история в журнале остаётся с именем и номером
   router.delete('/staff/:id', (req, res) => {
-    requireOwnerOrSetup(req);
+    const mgr = managerOf(req);
     const id = Number(req.params.id);
-    const s = db.prepare('SELECT * FROM staff WHERE id = ?').get(id);
+    const s = getStaff(id);
     if (!s) throw new HttpError(404, 'NOT_FOUND', 'Сотрудник не найден');
-    if (s.access === 'owner' && s.active === 1 && activeOwnersCount() <= 1 && activeStaffCount() > 1) {
+    const reason = cannotManage(mgr, s);
+    if (reason) throw new HttpError(403, 'FORBIDDEN', reason);
+    if (!s.active) return res.json({ ok: true, enabled: isAccessEnabled() });
+    if (mgr.staff && id === mgr.staff.id && activeStaffCount() > 1) {
+      throw new HttpError(400, 'SELF', 'Нельзя отключить себя. Это может сделать другой владелец.');
+    }
+    if (s.access === 'owner' && activeOwnersCount() <= 1 && activeStaffCount() > 1) {
       throw new HttpError(400, 'LAST_OWNER', 'Это единственный владелец. Сначала назначьте владельцем кого-то ещё.');
     }
-    db.prepare('DELETE FROM staff_sessions WHERE staff_id = ?').run(id);
-    db.prepare('DELETE FROM staff WHERE id = ?').run(id);
+    runInTransaction(() => {
+      db.prepare('UPDATE staff SET active = 0, updated_at = ? WHERE id = ?').run(nowIso(), id);
+      db.prepare('DELETE FROM staff_sessions WHERE staff_id = ?').run(id);
+      audit({
+        req,
+        action: 'deactivated',
+        actor: mgr.staff,
+        target: getStaff(id),
+        note: isAccessEnabled() ? null : 'Последний владелец отключён: приложение снова открыто без входа'
+      });
+    });
     res.json({ ok: true, enabled: isAccessEnabled() });
+  });
+
+  // Журнал: читать могут владелец и админ, менять — никто
+  router.get('/staff/audit', (req, res) => {
+    managerOf(req);
+    const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
+    const before = Number(req.query.before) || 0;
+    const target = Number(req.query.target_id) || 0;
+    const withLogins = req.query.logins === '1';
+    const where = [];
+    const args = [];
+    if (before > 0) {
+      where.push('id < ?');
+      args.push(before);
+    }
+    if (target > 0) {
+      where.push('(target_id = ? OR actor_id = ?)');
+      args.push(target, target);
+    }
+    if (!withLogins) where.push("action NOT IN ('login', 'login_failed')");
+    const rows = db
+      .prepare(`SELECT * FROM staff_audit ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY id DESC LIMIT ?`)
+      .all(...args, limit + 1);
+    const parse = (j) => {
+      try {
+        return j ? JSON.parse(j) : null;
+      } catch {
+        return null;
+      }
+    };
+    res.json({
+      entries: rows.slice(0, limit).map((r) => ({
+        ...r,
+        before: parse(r.before_json),
+        after: parse(r.after_json),
+        before_json: undefined,
+        after_json: undefined
+      })),
+      has_more: rows.length > limit
+    });
   });
 
   return router;
 }
+
+export { ROLE_LABEL, PERM_LABEL };

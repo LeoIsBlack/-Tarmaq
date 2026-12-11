@@ -156,6 +156,8 @@ export function ProductCardModal({
 }: ProductCardModalProps) {
   const [draft, setDraft] = useState<ProductCardDraft | null>(initialDraft);
   const acc = useAccess();
+  // Менять карточку — доступ «Товары и остатки»; заводить новый товар — «Цены»
+  const canEdit = draft?.id ? acc.can('catalog') : acc.canPrice;
   const [tab, setTab] = useState<CardTab>('main');
   const [saving, setSaving] = useState(false);
   const [newCategory, setNewCategory] = useState(false);
@@ -514,7 +516,10 @@ export function ProductCardModal({
           <button type="button" onClick={onClose} className="t-btn-secondary">
             {tab === 'history' ? 'Закрыть' : 'Отмена'}
           </button>
-          {tab !== 'history' && (
+          {tab !== 'history' && !canEdit && (
+            <span className="text-[13px] text-muted">Только просмотр: нет доступа «Товары и остатки»</span>
+          )}
+          {tab !== 'history' && canEdit && (
             <button
               type="submit"
               form="product-card-form"
@@ -570,7 +575,7 @@ export function ProductCardModal({
                       <button
                         type="button"
                         onClick={handlePhotoRemove}
-                        disabled={uploadingPhoto}
+                        disabled={uploadingPhoto || !canEdit}
                         aria-label="Удалить фото"
                         className="absolute top-1 right-1 h-6 w-6 rounded-full bg-black/60 text-white flex items-center justify-center hover:bg-black/80 cursor-pointer"
                       >
@@ -587,7 +592,7 @@ export function ProductCardModal({
                   />
                   <button
                     type="button"
-                    disabled={uploadingPhoto}
+                    disabled={uploadingPhoto || !canEdit}
                     onClick={() => photoInputRef.current?.click()}
                     className="t-btn-secondary t-btn-sm"
                   >
@@ -1117,7 +1122,7 @@ export function ProductCardModal({
                       <div className="flex justify-end">
                         <button
                           type="button"
-                          disabled={savingAdjust}
+                          disabled={savingAdjust || !canEdit}
                           onClick={handleAdjustStock}
                           className={adjustMode === 'writeoff' ? 't-btn-danger' : 't-btn-primary'}
                         >

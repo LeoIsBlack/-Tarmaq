@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, Delete, Lock, RefreshCw } from 'lucide-react';
+import { ChevronLeft, Lock, LogIn, RefreshCw } from 'lucide-react';
 import { ApiError, apiFetch } from '../lib/api';
 import { ACCESS_LABELS, type StaffMember } from '../lib/auth';
 import { TarmaqLogo } from './TarmaqLogo';
+import { PasswordInput, PhoneInput } from './CredentialsForm';
 
 interface LoginScreenProps {
   onLoggedIn: (token: string, staff: StaffMember) => void;
@@ -10,29 +11,42 @@ interface LoginScreenProps {
   offlineHint?: boolean;
 }
 
-const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
+const PHONE_KEY = 'tarmaq.lastPhone';
 
-/** Вход сотрудника: выбрать себя и набрать PIN. Крупные кнопки — под палец на ТСД и телефоне. */
+const readLastPhone = () => {
+  try {
+    return localStorage.getItem(PHONE_KEY) || '';
+  } catch {
+    return '';
+  }
+};
+
+/**
+ * Вход сотрудника: номер телефона и пароль. Номер запоминается на устройстве — на своём ТСД остаётся только пароль.
+ * Пока кому-то не задали пароль, внизу есть старый вход по PIN — сразу после него сотрудник задаст номер и пароль.
+ */
 export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
   const [companyName, setCompanyName] = useState('');
-  const [staff, setStaff] = useState<StaffMember[] | null>(null);
+  const [legacy, setLegacy] = useState<StaffMember[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
-  const [picked, setPicked] = useState<StaffMember | null>(null);
-  const [pin, setPin] = useState('');
+  const [phone, setPhone] = useState(readLastPhone);
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [shake, setShake] = useState(0);
-  const pinRef = useRef(pin);
-  pinRef.current = pin;
+  const [mode, setMode] = useState<'phone' | 'pin'>('phone');
+  const [pinStaff, setPinStaff] = useState<StaffMember | null>(null);
+  const [pin, setPin] = useState('');
+  const passwordRef = useRef<HTMLInputElement | null>(null);
 
   const load = useCallback(() => {
     setLoadError(false);
-    apiFetch<{ staff: StaffMember[]; company_name?: string }>('/api/auth/staff')
+    apiFetch<{ legacy: StaffMember[]; company_name?: string }>('/api/auth/staff')
       .then((r) => {
-        setStaff(r.staff);
+        setLegacy(r.legacy || []);
         setCompanyName(r.company_name || '');
-        // Один сотрудник — сразу к PIN
-        if (r.staff.length === 1) setPicked(r.staff[0]);
+        setLoaded(true);
       })
       .catch(() => setLoadError(true));
   }, []);
@@ -41,81 +55,86 @@ export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
     load();
   }, [load]);
 
-  const submit = useCallback(
-    async (value: string) => {
-      if (!picked || busy) return;
-      if (value.length < 4) {
-        setError('PIN — минимум 4 цифры');
-        return;
-      }
-      setBusy(true);
-      setError('');
-      try {
-        const res = await apiFetch<{ token: string; staff: StaffMember }>('/api/auth/login', {
-          method: 'POST',
-          body: JSON.stringify({ staff_id: picked.id, pin: value })
-        });
-        onLoggedIn(res.token, res.staff);
-      } catch (err) {
-        setPin('');
-        setShake((n) => n + 1);
-        setError(err instanceof ApiError ? err.message : 'Нет связи с сервером');
-      } finally {
-        setBusy(false);
-      }
-    },
-    [picked, busy, onLoggedIn]
-  );
-
-  const press = useCallback(
-    (d: string) => {
-      setError('');
-      setPin((p) => (p.length >= 8 ? p : p + d));
-    },
-    []
-  );
-
-  // Физическая клавиатура ТСД и ПК: цифры, Backspace, Enter.
-  // Сканер «печатает» штрихкод очередью быстрее 35 мс на цифру — такой ввод не считаем попыткой PIN,
-  // иначе случайные сканы за 5 раз заблокировали бы сотрудника.
-  const lastKeyAt = useRef(0);
-  const burst = useRef(false);
   useEffect(() => {
-    if (!picked) return;
-    const onKey = (e: KeyboardEvent) => {
-      const now = performance.now();
-      const fast = now - lastKeyAt.current < 35;
-      lastKeyAt.current = now;
-      if (/^\d$/.test(e.key)) {
-        e.preventDefault();
-        // Пауза после скана — дальше снова ручной ввод
-        burst.current = fast;
-        if (burst.current) {
-          setPin('');
-          return;
-        }
-        press(e.key);
-      } else if (e.key === 'Backspace') {
-        e.preventDefault();
-        setPin((p) => p.slice(0, -1));
-      } else if (e.key === 'Enter') {
-        e.preventDefault();
-        if (burst.current) {
-          burst.current = false;
-          setPin('');
-          setError('Это скан штрихкода. Введите PIN на кнопках');
-          return;
-        }
-        void submit(pinRef.current);
-      } else if (e.key === 'Escape' && staff && staff.length > 1) {
-        setPicked(null);
-        setPin('');
-        setError('');
+    if (loaded && phone.length === 10) passwordRef.current?.focus();
+    // Только при первой загрузке: номер запомнен — сразу к паролю
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded]);
+
+  const fail = (err: unknown) => {
+    setShake((n) => n + 1);
+    setError(err instanceof ApiError ? err.message : 'Нет связи с сервером');
+  };
+
+  const submit = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (busy) return;
+    if (phone.length !== 10) return setError('Введите номер телефона: 10 цифр после +7');
+    if (!password) {
+      passwordRef.current?.focus();
+      return setError('Введите пароль');
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const res = await apiFetch<{ token: string; staff: StaffMember }>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ phone: `7${phone}`, password })
+      });
+      try {
+        localStorage.setItem(PHONE_KEY, phone);
+      } catch {
+        /* ignore */
       }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [picked, press, submit, staff]);
+      onLoggedIn(res.token, res.staff);
+    } catch (err) {
+      setPassword('');
+      passwordRef.current?.focus();
+      fail(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pinStaff || busy) return;
+    if (pin.length < 4) return setError('PIN — минимум 4 цифры');
+    setBusy(true);
+    setError('');
+    try {
+      const res = await apiFetch<{ token: string; staff: StaffMember }>('/api/auth/login-pin', {
+        method: 'POST',
+        body: JSON.stringify({ staff_id: pinStaff.id, pin })
+      });
+      onLoggedIn(res.token, res.staff);
+    } catch (err) {
+      setPin('');
+      fail(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Сканер ТСД «печатает» штрихкод очередью быстрее 35 мс на символ и жмёт Enter.
+  // Такой ввод в поле пароля — не попытка входа: иначе случайные сканы заблокировали бы номер.
+  const lastKeyAt = useRef(0);
+  const burst = useRef(0);
+  const onPasswordKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    const now = performance.now();
+    const fast = now - lastKeyAt.current < 35;
+    lastKeyAt.current = now;
+    if (e.key === 'Enter') {
+      if (burst.current >= 4) {
+        e.preventDefault();
+        burst.current = 0;
+        setPassword('');
+        setError('Это скан штрихкода, а не пароль. Введите пароль вручную');
+      }
+      return;
+    }
+    if (e.key.length === 1) burst.current = fast ? burst.current + 1 : 0;
+  };
 
   return (
     <div className="min-h-screen bg-fill flex flex-col items-center justify-center px-4 py-8 safe-top safe-bottom">
@@ -126,7 +145,7 @@ export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
         </div>
 
         <div className="t-panel p-4 sm:p-5">
-          {!staff && !loadError && <div className="py-10 text-center text-[15px] text-muted">Загрузка…</div>}
+          {!loaded && !loadError && <div className="py-10 text-center text-[15px] text-muted">Загрузка…</div>}
 
           {loadError && (
             <div className="py-6 text-center space-y-3">
@@ -139,120 +158,141 @@ export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
             </div>
           )}
 
-          {staff && !picked && (
-            <>
-              <h1 className="text-[20px] font-bold text-ink">Кто работает?</h1>
-              <div className="text-[13px] text-muted mb-3">Выберите себя и введите PIN</div>
-              <ul className="space-y-1.5">
-                {staff.map((s) => (
-                  <li key={s.id}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPicked(s);
-                        setPin('');
-                        setError('');
-                      }}
-                      className="w-full min-h-14 rounded-[12px] bg-fill hover:bg-fill-2 px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer transition-colors"
-                    >
-                      <span className="h-10 w-10 rounded-full bg-accent-soft text-accent font-bold text-[16px] flex items-center justify-center shrink-0">
-                        {s.name.trim().charAt(0).toUpperCase()}
-                      </span>
-                      <span className="min-w-0">
-                        <span className="block text-[16px] font-semibold text-ink truncate">{s.name}</span>
-                        <span className="block text-[13px] text-muted">{ACCESS_LABELS[s.access] || s.access_label}</span>
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </>
+          {loaded && mode === 'phone' && (
+            <form onSubmit={submit} className="space-y-3" noValidate>
+              <div>
+                <h1 className="text-[20px] font-bold text-ink">Вход</h1>
+                <div className="text-[13px] text-muted">Ваш номер телефона и пароль</div>
+              </div>
+              <label className="block">
+                <span className="t-label">Номер телефона</span>
+                <PhoneInput
+                  value={phone}
+                  onChange={(v) => {
+                    setPhone(v);
+                    setError('');
+                  }}
+                  autoFocus={phone.length !== 10}
+                  onEnter={() => passwordRef.current?.focus()}
+                />
+              </label>
+              <label className="block pt-1">
+                <span className="t-label">Пароль</span>
+                <PasswordInput
+                  inputRef={passwordRef}
+                  value={password}
+                  onChange={(v) => {
+                    setPassword(v);
+                    setError('');
+                  }}
+                  onKeyDown={onPasswordKey}
+                  placeholder="Пароль"
+                />
+              </label>
+              <div key={shake} className={`min-h-5 text-[13px] font-medium text-danger ${shake ? 'pin-shake' : ''}`} role="alert">
+                {error}
+              </div>
+              <button type="submit" disabled={busy} className="t-btn-primary w-full !h-12 !text-[16px]">
+                <LogIn className="h-4 w-4" />
+                {busy ? 'Входим…' : 'Войти'}
+              </button>
+              {legacy.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('pin');
+                    setError('');
+                    setPinStaff(legacy.length === 1 ? legacy[0] : null);
+                  }}
+                  className="w-full text-center text-[13px] font-medium text-accent hover:underline cursor-pointer py-1"
+                >
+                  Мне ещё не выдали пароль — войти по старому PIN
+                </button>
+              )}
+            </form>
           )}
 
-          {picked && (
-            <>
-              <div className="flex items-center gap-2 mb-4">
-                {staff && staff.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPicked(null);
-                      setPin('');
-                      setError('');
-                    }}
-                    className="h-10 w-10 -ml-1 rounded-full hover:bg-fill flex items-center justify-center cursor-pointer"
-                    aria-label="Выбрать другого сотрудника"
-                  >
-                    <ChevronLeft className="h-5 w-5 text-ink" />
-                  </button>
-                )}
+          {loaded && mode === 'pin' && (
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (pinStaff && legacy.length > 1) setPinStaff(null);
+                    else setMode('phone');
+                    setPin('');
+                    setError('');
+                  }}
+                  className="h-10 w-10 -ml-1 rounded-full hover:bg-fill flex items-center justify-center cursor-pointer"
+                  aria-label="Назад"
+                >
+                  <ChevronLeft className="h-5 w-5 text-ink" />
+                </button>
                 <div className="min-w-0">
-                  <div className="text-[18px] font-bold text-ink truncate">{picked.name}</div>
-                  <div className="text-[13px] text-muted">{ACCESS_LABELS[picked.access] || picked.access_label}</div>
+                  <div className="text-[18px] font-bold text-ink truncate">{pinStaff ? pinStaff.name : 'Старый вход по PIN'}</div>
+                  <div className="text-[13px] text-muted">
+                    {pinStaff ? ACCESS_LABELS[pinStaff.access] : 'Один раз — потом зададите номер и пароль'}
+                  </div>
                 </div>
               </div>
 
-              <div
-                key={shake}
-                className={`flex justify-center gap-3 h-6 items-center ${shake ? 'pin-shake' : ''}`}
-                aria-label={`Введено цифр: ${pin.length}`}
-              >
-                {Array.from({ length: Math.max(4, pin.length) }).map((_, i) => (
-                  <span
-                    key={i}
-                    className={`h-3.5 w-3.5 rounded-full transition-colors ${i < pin.length ? 'bg-ink' : 'bg-line'}`}
-                  />
-                ))}
-              </div>
-              <div className="h-6 mt-1 text-center text-[13px] font-medium text-danger" role="alert">
-                {error}
-              </div>
+              {!pinStaff && (
+                <ul className="space-y-1.5">
+                  {legacy.map((s) => (
+                    <li key={s.id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPinStaff(s);
+                          setPin('');
+                          setError('');
+                        }}
+                        className="w-full min-h-14 rounded-[12px] bg-fill hover:bg-fill-2 px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer transition-colors"
+                      >
+                        <span className="h-10 w-10 rounded-full bg-accent-soft text-accent font-bold text-[16px] flex items-center justify-center shrink-0">
+                          {s.name.trim().charAt(0).toUpperCase()}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-[16px] font-semibold text-ink truncate">{s.name}</span>
+                          <span className="block text-[13px] text-muted">{ACCESS_LABELS[s.access] || s.access_label}</span>
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
 
-              <div className="grid grid-cols-3 gap-2 mt-1">
-                {KEYS.map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    disabled={busy}
-                    onClick={() => press(k)}
-                    className="h-14 rounded-[12px] bg-fill hover:bg-fill-2 active:scale-[0.97] text-[22px] font-semibold text-ink tabular-nums cursor-pointer transition"
-                  >
-                    {k}
+              {pinStaff && (
+                <form onSubmit={submitPin} className="space-y-3">
+                  <input
+                    autoFocus
+                    value={pin}
+                    onChange={(e) => {
+                      setPin(e.target.value.replace(/\D/g, '').slice(0, 8));
+                      setError('');
+                    }}
+                    inputMode="numeric"
+                    type="password"
+                    autoComplete="off"
+                    placeholder="PIN"
+                    aria-label="PIN"
+                    className="t-input w-full text-center text-[22px] tabular-nums tracking-[0.4em]"
+                  />
+                  <div key={shake} className={`min-h-5 text-center text-[13px] font-medium text-danger ${shake ? 'pin-shake' : ''}`} role="alert">
+                    {error}
+                  </div>
+                  <button type="submit" disabled={busy || pin.length < 4} className="t-btn-primary w-full !h-12">
+                    {busy ? 'Входим…' : 'Войти по PIN'}
                   </button>
-                ))}
-                <button
-                  type="button"
-                  disabled={busy || pin.length === 0}
-                  onClick={() => setPin((p) => p.slice(0, -1))}
-                  className="h-14 rounded-[12px] hover:bg-fill flex items-center justify-center text-muted cursor-pointer disabled:opacity-40"
-                  aria-label="Стереть цифру"
-                >
-                  <Delete className="h-6 w-6" />
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => press('0')}
-                  className="h-14 rounded-[12px] bg-fill hover:bg-fill-2 active:scale-[0.97] text-[22px] font-semibold text-ink tabular-nums cursor-pointer transition"
-                >
-                  0
-                </button>
-                <button
-                  type="button"
-                  disabled={busy || pin.length < 4}
-                  onClick={() => void submit(pin)}
-                  className="h-14 rounded-[12px] bg-accent text-white text-[16px] font-semibold cursor-pointer disabled:opacity-40 active:scale-[0.97] transition"
-                >
-                  {busy ? '…' : 'Войти'}
-                </button>
-              </div>
-            </>
+                </form>
+              )}
+            </div>
           )}
         </div>
 
         <div className="mt-4 flex items-center justify-center gap-1.5 text-[12px] text-muted text-center">
           <Lock className="h-3.5 w-3.5 shrink-0" />
-          Забыли PIN — попросите владельца сменить его в «Сотрудники и доступ»
+          Забыли пароль — владелец или администратор задаст новый в «Сотрудники и доступ»
         </div>
       </div>
     </div>
