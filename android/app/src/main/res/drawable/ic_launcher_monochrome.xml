@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Одноцветный знак для тематических значков Android 13+ -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.2"
+        android:scaleY="0.2"
+        android:translateX="28.4"
+        android:translateY="28.4">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M64,28 H192 A36,36 0 0 1 228,64 V88 H154 V228 H102 V88 H28 V64 A36,36 0 0 1 64,28 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M28,156 H86 V228 H52 A24,24 0 0 1 28,204 Z M228,156 H170 V228 H204 A24,24 0 0 0 228,204 Z" />
+    </group>
+</vector>

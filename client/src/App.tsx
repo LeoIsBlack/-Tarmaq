@@ -6,7 +6,9 @@ import {
   AlertTriangle,
   BarChart3,
   CheckCircle2,
+  ChevronRight,
   ClipboardList,
+  Ellipsis,
   FilePlus2,
   GraduationCap,
   Info,
@@ -16,12 +18,14 @@ import {
   PackageCheck,
   RefreshCw,
   Search,
+  Smartphone,
   Tag,
   Truck,
   WifiOff,
   X
 } from 'lucide-react';
 import type {
+  AndroidAppInfo,
   BootstrapPayload,
   Client,
   ClientPrice,
@@ -57,6 +61,8 @@ import { CommandPalette } from './components/ui21st/CommandPalette';
 import { LoginScreen } from './components/LoginScreen';
 import { CredentialsScreen, PasswordModal } from './components/CredentialsForm';
 import { formatPhone } from './lib/auth';
+import { isNativeApp, openAppSettings } from './lib/native';
+import { TarmaqModal } from './components/ui';
 import {
   ACCESS_LABELS,
   AUTH_REQUIRED_EVENT,
@@ -78,14 +84,20 @@ import {
 
 const WELCOME_OFFER_KEY = 'tarmaq.welcomeOfferSeen';
 
-// Нижнее меню телефона: столько колонок, сколько разделов доступно сотруднику
+// Нижнее меню телефона: столько колонок, сколько в нём кнопок (не больше пяти, как в iOS)
+const MAX_TABS = 5;
 const TAB_COLS: Record<number, string> = {
+  1: 'grid-cols-1',
+  2: 'grid-cols-2',
   3: 'grid-cols-3',
   4: 'grid-cols-4',
   5: 'grid-cols-5',
   6: 'grid-cols-6',
   7: 'grid-cols-7'
 };
+// Подложка выбранной кнопки: ширина одной кнопки и сдвиг на её номер (полные имена классов — их ищет Tailwind)
+const PILL_WIDTH: Record<number, string> = { 1: 'w-full', 2: 'w-1/2', 3: 'w-1/3', 4: 'w-1/4', 5: 'w-1/5' };
+const PILL_SHIFT = ['translate-x-0', 'translate-x-full', 'translate-x-[200%]', 'translate-x-[300%]', 'translate-x-[400%]'];
 
 const DEFAULT_SETTINGS: Settings = {
   company_name: 'ТОО «Tarmaq ОптБаза»',
@@ -199,6 +211,7 @@ function MainApp() {
     [allowedSections]
   );
   const [staffMenuOpen, setStaffMenuOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [online, setOnline] = useState<boolean>(navigator.onLine);
   const [sseConnected, setSseConnected] = useState<boolean>(false);
@@ -241,18 +254,23 @@ function MainApp() {
   const [receipts, setReceipts] = useState<Receipt[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [networkUrls, setNetworkUrls] = useState<NetworkUrl[]>([]);
+  const [androidApp, setAndroidApp] = useState<AndroidAppInfo | null>(null);
   const [offlineCount, setOfflineCount] = useState<number>(0);
-  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [toasts, setToasts] = useState<(ToastMessage & { leaving?: boolean })[]>([]);
+
+  // Уведомление уходит вверх, как баннер iOS, и только потом исчезает из списка
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.map((t) => (t.id === id ? { ...t, leaving: true } : t)));
+    setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 240);
+  }, []);
 
   const notify = useCallback(
     (type: ToastMessage['type'], title: string, detail?: string) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       setToasts((prev) => [...prev.slice(-3), { id, type, title, detail }]);
-      setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 3800);
+      setTimeout(() => dismissToast(id), 3800);
     },
-    []
+    [dismissToast]
   );
 
   const loadBootstrap = useCallback(async () => {
@@ -268,6 +286,7 @@ function MainApp() {
       setClients(boot.clients);
       setClientPrices(boot.clientPrices);
       setNetworkUrls(boot.networkUrls);
+      setAndroidApp(boot.androidApp ?? null);
       setLanOrigin(boot.networkUrls[0]?.url);
       setOrders(ordRes.orders);
       setReceipts(recRes.receipts);
@@ -508,6 +527,15 @@ function MainApp() {
 
   const activeNav = navItems.find((n) => n.key === role) || navItems[0];
 
+  // Телефон и ТСД: как в iOS, внизу не больше пяти кнопок — иначе подписи мельчают и обрезаются.
+  // Разделов больше пяти — первые четыре (порядок как в боковом меню) и «Ещё» с остальными.
+  const tabItems = navItems.length > MAX_TABS ? navItems.slice(0, MAX_TABS - 1) : navItems;
+  const moreItems = navItems.length > MAX_TABS ? navItems.slice(MAX_TABS - 1) : [];
+  const activeInMore = moreItems.some((n) => n.key === role);
+  const moreBadge = moreItems.reduce((sum, n) => sum + (n.badge || 0), 0);
+  const tabCount = tabItems.length + (moreItems.length > 0 ? 1 : 0);
+  const activeTab = activeInMore ? tabItems.length : Math.max(0, tabItems.findIndex((n) => n.key === role));
+
   const statusText = !online ? 'Нет сети' : sseConnected ? 'На связи' : 'Подключение…';
   const statusVariant: 'error' | 'success' | 'warning' = !online
     ? 'error'
@@ -519,6 +547,18 @@ function MainApp() {
     setRole('invoice');
     setQuickAddSignal({ product, nonce: Date.now() });
   }, []);
+
+  // В приложении для Android и ТСД значок связи открывает настройки приложения: сервер, сканер
+  const inApp = isNativeApp();
+  const statusPillClass =
+    'lg:hidden inline-flex items-center gap-1.5 rounded-full bg-white/70 px-2.5 py-1 text-[13px] font-medium text-ink';
+  const statusPillContent = (
+    <>
+      <StatusDot variant={statusVariant} label={statusText} isPulsing={online && sseConnected} />
+      <span className="hidden sm:inline">{statusText}</span>
+      {!online && <WifiOff className="h-3.5 w-3.5 sm:hidden" />}
+    </>
+  );
 
   return (
     <div id="app-shell" className="min-h-screen flex flex-col lg:flex-row bg-fill">
@@ -592,6 +632,16 @@ function MainApp() {
                 : 'Накладные сохраняются и отправятся сами'}
             </div>
           </div>
+          {inApp && (
+            <button
+              type="button"
+              onClick={openAppSettings}
+              className="w-full h-10 rounded-[10px] px-3 flex items-center gap-3 text-[15px] font-medium cursor-pointer transition-colors text-white/75 hover:bg-white/[0.06] hover:text-white"
+            >
+              <Smartphone className="h-[18px] w-[18px] shrink-0 text-white/55" strokeWidth={2} />
+              <span className="truncate">Настройки приложения</span>
+            </button>
+          )}
           {offlineCount > 0 && (
             <button type="button" onClick={syncOfflineOrders} className="w-full t-btn-primary">
               <RefreshCw className="h-4 w-4" />
@@ -713,6 +763,19 @@ function MainApp() {
                           <KeyRound className="h-4 w-4 text-muted" />
                           Сменить пароль
                         </button>
+                        {inApp && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setStaffMenuOpen(false);
+                              openAppSettings();
+                            }}
+                            className="w-full text-left rounded-[10px] px-3 py-2.5 hover:bg-fill cursor-pointer flex items-center gap-2.5 text-[14px] font-medium text-ink"
+                          >
+                            <Smartphone className="h-4 w-4 text-muted" />
+                            Настройки приложения
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
@@ -735,15 +798,18 @@ function MainApp() {
                   Не отправлено: {offlineCount}
                 </button>
               )}
-              <span className="lg:hidden inline-flex items-center gap-1.5 rounded-full bg-white/70 px-2.5 py-1 text-[13px] font-medium text-ink">
-                <StatusDot
-                  variant={statusVariant}
-                  label={statusText}
-                  isPulsing={online && sseConnected}
-                />
-                <span className="hidden sm:inline">{statusText}</span>
-                {!online && <WifiOff className="h-3.5 w-3.5 sm:hidden" />}
-              </span>
+              {inApp ? (
+                <button
+                  type="button"
+                  onClick={openAppSettings}
+                  aria-label={`${statusText}. Настройки приложения`}
+                  className={`${statusPillClass} cursor-pointer`}
+                >
+                  {statusPillContent}
+                </button>
+              ) : (
+                <span className={statusPillClass}>{statusPillContent}</span>
+              )}
             </div>
           </div>
         </header>
@@ -782,7 +848,8 @@ function MainApp() {
           {loading && products.length === 0 ? (
             <div className="t-panel py-20 text-center text-[15px] text-muted">Загрузка…</div>
           ) : (
-            <>
+            // Раздел сменился — новый экран мягко проявляется (ключ пересоздаёт обёртку)
+            <div key={role} className="ios-section">
               {role === 'invoice' && (
                 <SellerView
                   products={products}
@@ -848,49 +915,82 @@ function MainApp() {
                   orders={orders}
                   settings={settings}
                   networkUrls={networkUrls}
+                  androidApp={androidApp}
                   onRefreshAll={loadBootstrap}
                   onNotify={notify}
                 />
               )}
-            </>
+            </div>
           )}
         </main>
       </div>
 
-      {/* Таб-бар как в iOS */}
+      {/* Таб-бар как в iOS: подложка выбранного раздела переезжает с пружинкой */}
       <nav
         aria-label="Разделы"
-        className={`glass safe-bottom lg:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-line grid ${TAB_COLS[navItems.length] || 'grid-cols-7'}`}
+        className={`glass safe-bottom lg:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-line grid ${TAB_COLS[tabCount] || 'grid-cols-5'}`}
       >
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          const active = role === item.key;
-          return (
-            <button
-              key={item.key}
-              type="button"
-              aria-current={active ? 'page' : undefined}
-              onClick={() => setRole(item.key)}
-              className={`relative h-14 flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer ${
-                active ? 'text-accent' : 'text-muted'
-              }`}
-            >
-              <span className="relative">
-                <Icon className="h-5 w-5" strokeWidth={active ? 2.2 : 1.8} />
+        <span aria-hidden="true" className={`tabbar-pill ${PILL_WIDTH[tabCount] || 'w-1/5'} ${PILL_SHIFT[activeTab] || 'translate-x-0'}`}>
+          <span className="absolute inset-y-0 inset-x-1.5 rounded-[14px] bg-accent-soft" />
+        </span>
+        {tabItems.map((item) => (
+          <TabButton
+            key={item.key}
+            icon={item.icon}
+            label={item.shortLabel}
+            badge={item.badge}
+            active={role === item.key}
+            onClick={() => setRole(item.key)}
+          />
+        ))}
+        {moreItems.length > 0 && (
+          <TabButton
+            icon={Ellipsis}
+            label="Ещё"
+            badge={moreBadge || undefined}
+            active={activeInMore}
+            expanded={moreOpen}
+            onClick={() => setMoreOpen(true)}
+          />
+        )}
+      </nav>
+
+      {/* «Ещё»: остальные разделы списком, как в iOS */}
+      <TarmaqModal open={moreOpen} title="Ещё" onClose={() => setMoreOpen(false)}>
+        <div className="space-y-1">
+          {moreItems.map((item) => {
+            const Icon = item.icon;
+            const active = role === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                aria-current={active ? 'page' : undefined}
+                onClick={() => {
+                  setMoreOpen(false);
+                  setRole(item.key);
+                }}
+                className="ios-row w-full h-14 rounded-[12px] px-2.5 flex items-center gap-3 text-left cursor-pointer hover:bg-fill"
+              >
+                <span
+                  className={`h-9 w-9 shrink-0 rounded-[10px] flex items-center justify-center ${
+                    active ? 'bg-accent text-white' : 'bg-accent-soft text-accent'
+                  }`}
+                >
+                  <Icon className="h-5 w-5" strokeWidth={2} />
+                </span>
+                <span className="flex-1 min-w-0 truncate text-[16px] font-semibold text-ink">{item.label}</span>
                 {item.badge !== undefined && (
-                  <span
-                    key={item.badge}
-                    className="badge-pop absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-danger text-white text-[11px] font-semibold tabular-nums flex items-center justify-center"
-                  >
+                  <span className="min-w-[22px] h-[22px] px-1.5 rounded-full bg-danger text-white text-[12px] font-semibold tabular-nums flex items-center justify-center">
                     {item.badge}
                   </span>
                 )}
-              </span>
-              <span className="truncate max-w-full px-0.5">{item.shortLabel}</span>
-            </button>
-          );
-        })}
-      </nav>
+                <ChevronRight className="h-4 w-4 shrink-0 text-muted" />
+              </button>
+            );
+          })}
+        </div>
+      </TarmaqModal>
 
       {/* 21st.dev Global Command Palette (Ctrl+K) */}
       {acc.staff && (
@@ -936,7 +1036,7 @@ function MainApp() {
           return (
             <div
               key={t.id}
-              className={`sheet-in pointer-events-auto glass rounded-[18px] px-4 py-3 flex items-start gap-3 shadow-[0_8px_30px_rgba(0,0,0,0.12)] ${
+              className={`${t.leaving ? 'toast-lift' : 'toast-drop'} pointer-events-auto glass rounded-[18px] px-4 py-3 flex items-start gap-3 shadow-[0_8px_30px_rgba(0,0,0,0.12)] ${
                 t.type === 'error' ? 'ring-1 ring-danger-line' : ''
               }`}
             >
@@ -948,7 +1048,7 @@ function MainApp() {
               <button
                 type="button"
                 aria-label="Скрыть"
-                onClick={() => setToasts((prev) => prev.filter((x) => x.id !== t.id))}
+                onClick={() => dismissToast(t.id)}
                 className="h-6 w-6 rounded-full text-muted hover:bg-black/5 flex items-center justify-center cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" />
@@ -958,6 +1058,49 @@ function MainApp() {
         })}
       </div>
     </div>
+  );
+}
+
+/** Кнопка нижнего меню: значок «подпрыгивает», когда раздел выбирают, и чуть проседает под пальцем */
+function TabButton({
+  icon: Icon,
+  label,
+  badge,
+  active,
+  expanded,
+  onClick
+}: {
+  icon: typeof Ellipsis;
+  label: string;
+  badge?: number;
+  active: boolean;
+  expanded?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-current={active ? 'page' : undefined}
+      aria-expanded={expanded}
+      onClick={onClick}
+      className={`tab-press relative h-14 flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold cursor-pointer min-w-0 ${
+        active ? 'text-accent' : 'text-muted'
+      }`}
+    >
+      {/* Ключ меняется при выборе — анимация «подпрыгивания» запускается заново */}
+      <span key={active ? 'on' : 'off'} className={`relative ${active ? 'tab-pop' : ''}`}>
+        <Icon className="h-[22px] w-[22px]" strokeWidth={active ? 2.2 : 1.8} />
+        {badge !== undefined && (
+          <span
+            key={badge}
+            className="badge-pop absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-danger text-white text-[11px] font-semibold tabular-nums flex items-center justify-center"
+          >
+            {badge}
+          </span>
+        )}
+      </span>
+      <span className="truncate max-w-full px-0.5">{label}</span>
+    </button>
   );
 }
 

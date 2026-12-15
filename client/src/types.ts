@@ -236,12 +236,23 @@ export interface NetworkUrl {
   url: string;
 }
 
+/** Приложение для Android и ТСД, собранное на этом компьютере (android/release) */
+export interface AndroidAppInfo {
+  versionCode: number;
+  versionName: string;
+  size: number;
+  builtAt: string;
+  url: string;
+}
+
 export interface BootstrapPayload {
   settings: Settings;
   products: Product[];
   clients: Client[];
   clientPrices: ClientPrice[];
   networkUrls: NetworkUrl[];
+  /** null — приложение ещё не собирали (build-android.bat) */
+  androidApp?: AndroidAppInfo | null;
   serverTime: string;
 }
 

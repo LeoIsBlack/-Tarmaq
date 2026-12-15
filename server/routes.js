@@ -6,6 +6,7 @@ import { db, getAllSettings, photosDir, recordStockMove, runInTransaction } from
 import { broadcast } from './sse.js';
 import { generateKazakhEan13 } from './ean13.js';
 import { getLanUrls } from './network.js';
+import { apkInfo } from './apk.js';
 import {
   HttpError,
   MAX_LINE_QTY,
@@ -98,6 +99,7 @@ export function createApiRouter(port) {
       clients,
       clientPrices,
       networkUrls: getLanUrls(port),
+      androidApp: apkInfo(),
       serverTime: new Date().toISOString()
     });
   });
@@ -1330,6 +1332,18 @@ export function createApiRouter(port) {
     broadcast('order_updated', { orderId, status: 'cancelled' });
     broadcast('client_updated', { clientId: result.order.client_id });
     res.json(result);
+  });
+
+  // ---------------- ПРИЛОЖЕНИЕ ДЛЯ ТСД: ПОИСК ПРОГРАММЫ В СЕТИ ----------------
+  // Приложение опрашивает адреса Wi‑Fi сети и по этому ответу узнаёт компьютер с Tarmaq.
+  // Без входа: отдаём только название компании (оно и так на экране входа) и версию приложения.
+  router.get('/public/hello', (req, res) => {
+    const app = apkInfo();
+    res.json({
+      app: 'tarmaq',
+      company: getAllSettings().company_name || '',
+      apk: app ? { versionCode: app.versionCode, versionName: app.versionName } : null
+    });
   });
 
   // ---------------- PUBLIC DIGITAL PASS ----------------

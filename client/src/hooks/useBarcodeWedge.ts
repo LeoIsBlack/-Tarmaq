@@ -1,8 +1,10 @@
 import { useEffect, useRef } from 'react';
+import { NATIVE_SCAN_EVENT, isEchoOfNativeScan, type NativeScanDetail } from '../lib/native';
 
 /**
  * Detects rapid keyboard-wedge barcode scans from Android TSD (Urovo/Newland/Zebra)
  * or Bluetooth scanners even when a search input isn't explicitly focused.
+ * In the Tarmaq Android app it also receives scans the TSD scanner sends as a broadcast.
  */
 export function useBarcodeWedge(
   onScan: (code: string) => void,
@@ -42,6 +44,8 @@ export function useBarcodeWedge(
         buffer = '';
         if (trimmed.length >= 4) {
           e.preventDefault();
+          // Тот же скан уже пришёл от приложения рассылкой — второй раз не добавляем
+          if (isEchoOfNativeScan(trimmed)) return;
           callbackRef.current(trimmed);
         }
         return;
@@ -52,8 +56,17 @@ export function useBarcodeWedge(
       }
     };
 
+    // Приложение Tarmaq: сканер ТСД в режиме рассылки, фокус не в поле ввода
+    const handleNativeScan = (e: Event) => {
+      const code = (e as CustomEvent<NativeScanDetail>).detail?.code?.trim();
+      if (code) callbackRef.current(code);
+    };
+
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener(NATIVE_SCAN_EVENT, handleNativeScan);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener(NATIVE_SCAN_EVENT, handleNativeScan);
+    };
   }, [enabled]);
 }
-

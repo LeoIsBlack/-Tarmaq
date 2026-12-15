@@ -1060,3 +1060,160 @@ input[type='number'] {
     animation: none;
   }
 }
+
+/* ───────── Плавность как в iOS ─────────
+   Одна кривая на все движения — та же, что у шторок iOS. Двигаются только transform и opacity:
+   так анимация идёт на видеокарте и не дёргается даже на слабых ТСД.
+   Кто выключил анимации в системе (prefers-reduced-motion), видит всё сразу. */
+:root {
+  --ease-ios: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+@keyframes ios-sheet-in {
+  from { transform: translateY(100%); }
+  to { transform: none; }
+}
+@keyframes ios-sheet-out {
+  from { transform: translateY(var(--sheet-drag, 0px)); }
+  to { transform: translateY(100%); }
+}
+@keyframes ios-pop-in {
+  from { opacity: 0; transform: scale(0.95); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes ios-pop-out {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: scale(0.97); }
+}
+@keyframes ios-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes ios-fade-out {
+  from { opacity: var(--backdrop-from, 1); }
+  to { opacity: 0; }
+}
+
+/* Окно на телефоне — шторка: выезжает снизу на всю высоту и так же уезжает.
+   На планшете и компьютере — карточка по центру, мягко проявляется. */
+.ios-sheet {
+  animation: ios-sheet-in 0.44s var(--ease-ios);
+}
+.ios-sheet-out {
+  animation: ios-sheet-out 0.3s var(--ease-ios) forwards;
+}
+@media (min-width: 640px) {
+  .ios-sheet {
+    animation: ios-pop-in 0.26s var(--ease-ios);
+  }
+  .ios-sheet-out {
+    animation: ios-pop-out 0.18s ease-in forwards;
+  }
+}
+.ios-backdrop {
+  animation: ios-fade-in 0.32s var(--ease-ios);
+}
+.ios-backdrop-out {
+  animation: ios-fade-out 0.28s ease-out forwards;
+}
+/* Шторку тянут пальцем за «ручку» и заголовок — браузер не должен прокручивать страницу */
+@media (max-width: 639.98px) {
+  .ios-sheet-grab {
+    touch-action: none;
+  }
+}
+
+/* Смена раздела: новый экран мягко проявляется */
+.ios-section {
+  animation: ios-fade-in 0.22s var(--ease-ios);
+}
+
+/* Уведомления: выпадают сверху, как баннеры iOS, и так же уходят вверх */
+@keyframes toast-drop {
+  from { opacity: 0; transform: translateY(-18px) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes toast-lift {
+  to { opacity: 0; transform: translateY(-14px) scale(0.97); }
+}
+.toast-drop {
+  animation: toast-drop 0.4s var(--ease-ios);
+}
+.toast-lift {
+  animation: toast-lift 0.22s ease-in forwards;
+}
+
+/* Нижнее меню: подложка выбранного раздела переезжает с пружинкой, значок «подпрыгивает».
+   Ширину и сдвиг задают классы w-1/5 и translate-x-… (свойство translate) в App.tsx */
+.tabbar-pill {
+  position: absolute;
+  top: 4px;
+  left: 0;
+  height: 48px;
+  transition: translate 0.45s var(--ease-ios);
+  pointer-events: none;
+}
+@supports (transition-timing-function: linear(0, 1)) {
+  .tabbar-pill {
+    transition-duration: 0.6s;
+    transition-timing-function: linear(
+      0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%, 1.017 19.5%, 1.061 22.6%,
+      1.071 25.6%, 1.061 28.9%, 1.016 36.4%, 0.999 41.6%, 0.994 47.2%, 1.001 63.9%, 1
+    );
+  }
+}
+@keyframes tab-pop {
+  0% { transform: scale(1); }
+  30% { transform: scale(0.84); }
+  65% { transform: scale(1.12); }
+  100% { transform: scale(1); }
+}
+.tab-pop {
+  animation: tab-pop 0.45s var(--ease-ios);
+}
+.tab-press {
+  transition: transform 0.16s var(--ease-ios);
+}
+.tab-press:active {
+  transform: scale(0.92);
+}
+/* Строка, которую нажали пальцем, коротко «проседает» — как ячейки в iOS */
+.ios-row {
+  transition: transform 0.16s var(--ease-ios), background-color 0.16s;
+}
+.ios-row:active {
+  transform: scale(0.985);
+  background-color: var(--color-fill, #EEF0F3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ios-sheet,
+  .ios-backdrop,
+  .ios-section,
+  .toast-drop,
+  .tab-pop {
+    animation: none;
+  }
+  /* Уход без движения, но с той же длительностью: окно исчезает сразу, без рывка */
+  .ios-sheet-out,
+  .ios-backdrop-out,
+  .toast-lift {
+    animation-duration: 0.01s;
+  }
+  .tabbar-pill,
+  .tab-press,
+  .ios-row {
+    transition: none;
+  }
+}
+@media print {
+  .ios-sheet,
+  .ios-sheet-out,
+  .ios-backdrop,
+  .ios-backdrop-out,
+  .ios-section,
+  .toast-drop,
+  .toast-lift {
+    animation: none !important;
+  }
+}

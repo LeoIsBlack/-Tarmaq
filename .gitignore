@@ -8,6 +8,21 @@ data/
 *.sqlite-shm
 *.sqlite-wal
 
+# Android: сборка и машинные пути
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+*.iml
+
+# Ключ подписи приложения — секрет: храните резервную копию отдельно
+android/keystore/
+android/keystore.properties
+*.jks
+*.keystore
+
 # Локальные настройки и секреты
 .env
 .env.*

@@ -7,6 +7,7 @@ import { sseHandler } from './sse.js';
 import { createApiRouter } from './routes.js';
 import { getLanUrls } from './network.js';
 import { authMiddleware, createAuthRoutes } from './auth.js';
+import { apkDir } from './apk.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
@@ -31,6 +32,21 @@ app.use('/api', (req, res) => {
 
 // Фото товаров (data/photos)
 app.use('/photos', express.static(photosDir, { maxAge: '30d', immutable: true, fallthrough: false }));
+
+// Приложение для Android и ТСД: скачивается без входа, по QR в «Телефоны и ТСД»
+app.use(
+  '/download',
+  express.static(apkDir, {
+    index: false,
+    dotfiles: 'deny',
+    fallthrough: false,
+    setHeaders(res, file) {
+      // Всегда свежая версия: по version.json приложения узнают об обновлении
+      res.setHeader('Cache-Control', 'no-cache');
+      if (file.endsWith('.apk')) res.setHeader('Content-Disposition', 'attachment; filename="tarmaq.apk"');
+    }
+  })
+);
 
 // Serve built React PWA
 const clientDist = path.resolve(__dirname, '..', 'client', 'dist');

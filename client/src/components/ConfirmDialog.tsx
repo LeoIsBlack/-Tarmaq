@@ -94,7 +94,7 @@ function ChoiceHost() {
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/35 backdrop-blur-[2px] sm:p-6"
+      className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/35 sm:backdrop-blur-[2px] sm:p-6 ios-backdrop"
       onClick={() => finish(null)}
       role="presentation"
     >
@@ -102,7 +102,7 @@ function ChoiceHost() {
         role="alertdialog"
         aria-modal="true"
         aria-label={req.title}
-        className="sheet-in w-full sm:max-w-[400px] rounded-t-[22px] sm:rounded-[18px] bg-white overflow-hidden shadow-[0_20px_60px_rgba(0,0,0,0.25)] safe-bottom"
+        className="ios-sheet w-full sm:max-w-[400px] rounded-t-[22px] sm:rounded-[18px] bg-white overflow-hidden shadow-[0_20px_60px_rgba(0,0,0,0.25)] safe-bottom"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 pt-5 pb-3">

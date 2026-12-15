@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Знак Tarmaq «Склад» (client/public/brand/tarmaq-symbol.svg): синяя T и две коробки -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="56dp"
+    android:height="56dp"
+    android:viewportWidth="256"
+    android:viewportHeight="256">
+    <path
+        android:fillColor="#2F6BEA"
+        android:pathData="M64,28 H192 A36,36 0 0 1 228,64 V88 H154 V228 H102 V88 H28 V64 A36,36 0 0 1 64,28 Z" />
+    <path
+        android:fillColor="#1D1D1F"
+        android:pathData="M28,156 H86 V228 H52 A24,24 0 0 1 28,204 Z M228,156 H170 V228 H204 A24,24 0 0 0 228,204 Z" />
+</vector>

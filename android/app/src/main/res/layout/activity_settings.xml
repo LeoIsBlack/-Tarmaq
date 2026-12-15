@@ -1,0 +1,290 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/settings_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/fill"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:background="@color/white"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="4dp"
+        android:paddingEnd="16dp">
+
+        <ImageButton
+            android:id="@+id/settings_back"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/settings_back"
+            android:rotation="180"
+            android:src="@drawable/ic_chevron_right"
+            android:tint="@color/ink" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="@string/settings_title"
+            android:textColor="@color/ink"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/line" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fillViewport="true">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <!-- Программа на компьютере -->
+            <LinearLayout
+                style="@style/Tarmaq.Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
+
+                <TextView
+                    style="@style/Tarmaq.Hint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/settings_server" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/settings_server_name"
+                            style="@style/Tarmaq.Title"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:maxLines="2" />
+
+                        <TextView
+                            android:id="@+id/settings_server_url"
+                            style="@style/Tarmaq.Hint"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:textIsSelectable="true" />
+                    </LinearLayout>
+
+                    <Button
+                        android:id="@+id/settings_change_server"
+                        style="@style/Tarmaq.Button.Secondary"
+                        android:layout_width="wrap_content"
+                        android:layout_marginStart="12dp"
+                        android:text="@string/settings_change_server" />
+                </LinearLayout>
+
+                <TextView
+                    style="@style/Tarmaq.Hint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/settings_ip_hint" />
+            </LinearLayout>
+
+            <!-- Экран -->
+            <LinearLayout
+                style="@style/Tarmaq.Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp">
+
+                <Switch
+                    android:id="@+id/settings_screen_on"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="48dp"
+                    android:text="@string/settings_screen_on"
+                    android:textColor="@color/ink"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    style="@style/Tarmaq.Hint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/settings_screen_on_hint" />
+            </LinearLayout>
+
+            <!-- Проверка сканера -->
+            <LinearLayout
+                style="@style/Tarmaq.Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp">
+
+                <TextView
+                    style="@style/Tarmaq.Title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/settings_scanner_title" />
+
+                <TextView
+                    style="@style/Tarmaq.Hint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/settings_scanner_hint" />
+
+                <TextView
+                    android:id="@+id/settings_scan_code"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_input"
+                    android:fontFamily="monospace"
+                    android:gravity="center"
+                    android:minHeight="56dp"
+                    android:padding="12dp"
+                    android:text="@string/settings_scanner_wait"
+                    android:textColor="@color/ink"
+                    android:textIsSelectable="false"
+                    android:textSize="20sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/settings_scan_source"
+                    style="@style/Tarmaq.Hint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:gravity="center" />
+
+                <TextView
+                    android:id="@+id/settings_scan_double"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:background="@color/warning_soft"
+                    android:padding="10dp"
+                    android:text="@string/settings_scanner_double"
+                    android:textColor="@color/warning"
+                    android:textSize="14sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <!-- Свой сканер -->
+            <LinearLayout
+                style="@style/Tarmaq.Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp">
+
+                <TextView
+                    style="@style/Tarmaq.Title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/settings_scanner_custom_title" />
+
+                <TextView
+                    style="@style/Tarmaq.Hint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/settings_scanner_custom_hint" />
+
+                <EditText
+                    android:id="@+id/settings_scan_action"
+                    style="@style/Tarmaq.Input"
+                    android:layout_width="match_parent"
+                    android:layout_marginTop="10dp"
+                    android:hint="@string/settings_scanner_action"
+                    android:importantForAutofill="no"
+                    android:inputType="text"
+                    android:maxLength="200" />
+
+                <EditText
+                    android:id="@+id/settings_scan_extra"
+                    style="@style/Tarmaq.Input"
+                    android:layout_width="match_parent"
+                    android:layout_marginTop="8dp"
+                    android:hint="@string/settings_scanner_extra"
+                    android:importantForAutofill="no"
+                    android:inputType="text"
+                    android:maxLength="200" />
+
+                <Button
+                    android:id="@+id/settings_scan_save"
+                    style="@style/Tarmaq.Button.Secondary"
+                    android:layout_width="match_parent"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/settings_save" />
+            </LinearLayout>
+
+            <!-- О приложении -->
+            <LinearLayout
+                style="@style/Tarmaq.Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp">
+
+                <TextView
+                    style="@style/Tarmaq.Title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/settings_about" />
+
+                <TextView
+                    android:id="@+id/settings_about_text"
+                    style="@style/Tarmaq.Body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:textIsSelectable="true" />
+
+                <Button
+                    android:id="@+id/settings_check_update"
+                    style="@style/Tarmaq.Button.Secondary"
+                    android:layout_width="match_parent"
+                    android:layout_marginTop="12dp"
+                    android:text="@string/settings_check_update" />
+
+                <Switch
+                    android:id="@+id/settings_debug"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:minHeight="48dp"
+                    android:text="@string/settings_debug"
+                    android:textColor="@color/ink"
+                    android:textSize="15sp" />
+
+                <TextView
+                    style="@style/Tarmaq.Hint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/settings_debug_hint" />
+            </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

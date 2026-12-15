@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Снимки с камеры для фото товара -->
+    <cache-path
+        name="photos"
+        path="photos/" />
+    <!-- Скачанное обновление приложения -->
+    <cache-path
+        name="update"
+        path="update/" />
+    <!-- Выгрузки Excel на Android 7–9 (там нет общей папки «Загрузки» без отдельного разрешения) -->
+    <external-files-path
+        name="exports"
+        path="Download/" />
+    <!-- Если внешняя память недоступна -->
+    <files-path
+        name="exports_internal"
+        path="Download/" />
+</paths>

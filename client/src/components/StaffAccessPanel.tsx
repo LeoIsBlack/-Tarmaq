@@ -566,7 +566,7 @@ function StaffEditor({
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/35 backdrop-blur-[2px] sm:p-6"
+      className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/35 sm:backdrop-blur-[2px] sm:p-6 ios-backdrop"
       onClick={onClose}
       role="presentation"
     >
@@ -576,7 +576,7 @@ function StaffEditor({
         aria-label={isNew ? 'Новый сотрудник' : `Сотрудник: ${row.name}`}
         onSubmit={save}
         noValidate
-        className="sheet-in w-full sm:max-w-[560px] rounded-t-[22px] sm:rounded-[18px] bg-white shadow-[0_20px_60px_rgba(0,0,0,0.25)] safe-bottom max-h-[94vh] flex flex-col"
+        className="ios-sheet w-full sm:max-w-[560px] rounded-t-[22px] sm:rounded-[18px] bg-white shadow-[0_20px_60px_rgba(0,0,0,0.25)] safe-bottom max-h-[94vh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 pt-5 pb-3 border-b border-line">

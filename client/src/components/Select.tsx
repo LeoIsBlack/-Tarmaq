@@ -223,12 +223,12 @@ export function Select<T extends string | number>({
         createPortal(
           mobile ? (
             <div
-              className="fixed inset-0 z-[70] flex items-end bg-black/35"
+              className="fixed inset-0 z-[70] flex items-end bg-black/35 ios-backdrop"
               onClick={() => close()}
               role="presentation"
             >
               <div
-                className="sheet-in w-full rounded-t-[22px] bg-white safe-bottom pb-2"
+                className="ios-sheet w-full rounded-t-[22px] bg-white safe-bottom pb-2"
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="mx-auto mt-2 h-1.5 w-10 rounded-full bg-line-strong" />

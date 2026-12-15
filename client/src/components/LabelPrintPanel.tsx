@@ -4,6 +4,7 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { Check, LayoutTemplate, Printer, Search } from 'lucide-react';
 import type { Product, Settings } from '../types';
 import { apiFetch } from '../lib/api';
+import { printPage } from '../lib/native';
 import { useHotkeys } from '../hooks/useHotkeys';
 import { useBarcodeWedge } from '../hooks/useBarcodeWedge';
 import { normalizeBarcode } from '../lib/limits';
@@ -213,7 +214,7 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
     style.textContent = `@page { size: ${effW}mm ${effH}mm; margin: 0; }`;
     document.body.classList.remove('print-mode-invoice');
     document.body.classList.add('print-mode-labels');
-    window.print();
+    printPage('Этикетки Tarmaq', `${effW}x${effH}`);
   }, [labelsQueue.length, effW, effH, onNotify]);
 
   useHotkeys({ F9: handlePrint }, true);

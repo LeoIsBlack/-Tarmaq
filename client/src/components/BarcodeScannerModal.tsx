@@ -3,6 +3,7 @@ import { Html5Qrcode } from 'html5-qrcode';
 import { Camera } from 'lucide-react';
 import { TarmaqModal } from './ui';
 import { hasPhysicalKeyboard } from '../lib/api';
+import { isNativeApp, scanWithNativeCamera } from '../lib/native';
 
 interface BarcodeScannerModalProps {
   open: boolean;
@@ -29,9 +30,36 @@ export function BarcodeScannerModal({
   // Родитель передаёт новую функцию при каждой перерисовке — камера от этого перезапускаться не должна
   const onDetectedRef = useRef(onDetected);
   onDetectedRef.current = onDetected;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  // В приложении Tarmaq для Android камера своя (по http браузер камеру не даёт):
+  // окно сразу открывает сканер приложения, а здесь остаётся только ввод вручную
+  const native = isNativeApp();
+  const [nativeState, setNativeState] = useState<'scanning' | 'manual' | 'denied'>('scanning');
+  const [nativeAttempt, setNativeAttempt] = useState(0);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !native) return;
+    let alive = true;
+    setManualCode('');
+    setNativeState('scanning');
+    scanWithNativeCamera(title).then((result) => {
+      if (!alive) return;
+      if (result.status === 'code') onDetectedRef.current(result.code);
+      else if (result.status === 'manual') setNativeState('manual');
+      else if (result.error === 'camera_denied') setNativeState('denied');
+      else onCloseRef.current();
+    });
+    return () => {
+      alive = false;
+      // Следующее открытие начнётся с камеры, без мелькания окна ручного ввода
+      setNativeState('scanning');
+    };
+  }, [open, native, title, nativeAttempt]);
+
+  useEffect(() => {
+    if (!open || native) return;
     setManualCode('');
     setPhotoState('idle');
     setCameraError(null);
@@ -92,7 +120,7 @@ export function BarcodeScannerModal({
       release();
       setCameraActive(false);
     };
-  }, [open, regionId]);
+  }, [open, regionId, native]);
 
   // Фото с камеры телефона работает и по обычному http: распознаём код с картинки
   const readPhoto = async (file: File | undefined) => {
@@ -120,6 +148,44 @@ export function BarcodeScannerModal({
     const trimmed = manualCode.trim();
     if (trimmed) onDetectedRef.current(trimmed);
   };
+
+  if (native) {
+    // Пока открыт сканер приложения, окно не рисуем: оно мелькнуло бы под камерой
+    if (!open || nativeState === 'scanning') return null;
+    return (
+      <TarmaqModal open title={title} icon={<Camera className="h-5 w-5" />} maxWidthClass="max-w-md" onClose={onClose}>
+        <div className="space-y-3">
+          {nativeState === 'denied' && (
+            <p role="alert" className="text-[14px] text-muted">
+              Нет доступа к камере. Разрешите камеру для Tarmaq в настройках Android или введите код вручную.
+            </p>
+          )}
+          <form onSubmit={submitManual} className="flex gap-2">
+            <input
+              type="text"
+              autoFocus
+              value={manualCode}
+              onChange={(e) => setManualCode(e.target.value)}
+              aria-label="Код вручную"
+              placeholder="Введите код"
+              className="t-input flex-1"
+            />
+            <button type="submit" disabled={!manualCode.trim()} className="t-btn-primary">
+              Найти
+            </button>
+          </form>
+          <button
+            type="button"
+            onClick={() => setNativeAttempt((n) => n + 1)}
+            className="t-btn-secondary w-full !h-12"
+          >
+            <Camera className="h-5 w-5" />
+            Сканировать камерой
+          </button>
+        </div>
+      </TarmaqModal>
+    );
+  }
 
   return (
     <TarmaqModal open={open} title={title} icon={<Camera className="h-5 w-5" />} maxWidthClass="max-w-md" onClose={onClose}>

@@ -204,7 +204,7 @@ export function CredentialsScreen({
     <div className="min-h-screen bg-fill flex flex-col items-center justify-center px-4 py-8 safe-top safe-bottom">
       <div className="w-full max-w-sm">
         <div className="flex justify-center mb-6">
-          <TarmaqLogo variant="light" />
+          <TarmaqLogo variant="light" height={40} />
         </div>
         <div className="t-panel p-4 sm:p-5 space-y-4">
           <div className="flex items-start gap-3">
@@ -255,7 +255,7 @@ export function PasswordModal({
   if (!open) return null;
   return (
     <div
-      className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/35 backdrop-blur-[2px] sm:p-6"
+      className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/35 sm:backdrop-blur-[2px] sm:p-6 ios-backdrop"
       onClick={onClose}
       role="presentation"
     >
@@ -263,7 +263,7 @@ export function PasswordModal({
         role="dialog"
         aria-modal="true"
         aria-label="Сменить пароль"
-        className="sheet-in w-full sm:max-w-[420px] rounded-t-[22px] sm:rounded-[18px] bg-white p-5 shadow-[0_20px_60px_rgba(0,0,0,0.25)] safe-bottom max-h-[92vh] overflow-y-auto"
+        className="ios-sheet w-full sm:max-w-[420px] rounded-t-[22px] sm:rounded-[18px] bg-white p-5 shadow-[0_20px_60px_rgba(0,0,0,0.25)] safe-bottom max-h-[92vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="text-[17px] font-semibold text-ink">Сменить пароль</div>

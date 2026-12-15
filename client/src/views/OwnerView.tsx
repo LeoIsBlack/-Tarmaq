@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { ArrowRight, Search, SlidersHorizontal, X } from 'lucide-react';
 import type {
+  AndroidAppInfo,
   NetworkUrl,
   Order,
   OrderItem,
@@ -28,12 +29,15 @@ import { ExcelIcon } from '../components/ExcelIcon';
 import { InvoiceA4Modal } from '../components/InvoiceA4Modal';
 import { StaffAccessPanel } from '../components/StaffAccessPanel';
 import { useAccess } from '../lib/auth';
+import { isNativeApp, nativeAppInfo, openAppSettings, saveWorkbook } from '../lib/native';
 
 interface OwnerViewProps {
   products: Product[];
   orders: Order[];
   settings: Settings;
   networkUrls: NetworkUrl[];
+  /** Приложение для Android и ТСД на этом компьютере; null — ещё не собрано */
+  androidApp: AndroidAppInfo | null;
   onRefreshAll: () => Promise<void>;
   onNotify: (type: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
 }
@@ -236,7 +240,7 @@ function SectionExcelButton({ onClick, label = 'Excel' }: { onClick: () => void;
   );
 }
 
-export function OwnerView({ products, orders, settings, networkUrls, onRefreshAll, onNotify }: OwnerViewProps) {
+export function OwnerView({ products, orders, settings, networkUrls, androidApp, onRefreshAll, onNotify }: OwnerViewProps) {
   const acc = useAccess();
   const canReports = acc.can('reports');
   const canSettings = acc.can('settings');
@@ -501,7 +505,7 @@ export function OwnerView({ products, orders, settings, networkUrls, onRefreshAl
 
   const saveBook = (wb: XLSX.WorkBook, title: string) => {
     const safe = `${title} (${periodLabel})`.replace(/[\\/:*?"<>|]/g, '.');
-    XLSX.writeFile(wb, `Tarmaq — ${safe}.xlsx`);
+    saveWorkbook(wb, `Tarmaq — ${safe}.xlsx`);
   };
 
   const downloadSection = (title: string, rows: SheetRow[]) => {
@@ -735,7 +739,8 @@ export function OwnerView({ products, orders, settings, networkUrls, onRefreshAl
         </div>
 
         {tab === 'reports' && (
-          <div className="flex flex-wrap items-center gap-2">
+          // min-w-0: на узком экране ряд сжимается, а переключатель периода листается пальцем
+          <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
             <div data-tour="owner-period" className="max-w-full overflow-x-auto no-scrollbar">
               <div className="w-max">
                 <SegmentedControl
@@ -755,14 +760,14 @@ export function OwnerView({ products, orders, settings, networkUrls, onRefreshAl
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5" title="Свой период: с какого по какое число">
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full" title="Свой период: с какого по какое число">
               <input
                 type="date"
                 value={dateFrom}
                 max={dateTo || undefined}
                 onChange={(e) => setDateFrom(e.target.value)}
                 aria-label="Дата с"
-                className={`t-input !h-10 !px-2 text-[13px] tabular-nums w-[8.75rem] ${dateFrom ? '!border-accent' : ''}`}
+                className={`t-input !h-10 !px-2 text-[13px] tabular-nums w-[8.75rem] min-w-[7rem] shrink ${dateFrom ? '!border-accent' : ''}`}
               />
               <span className="text-muted">—</span>
               <input
@@ -771,7 +776,7 @@ export function OwnerView({ products, orders, settings, networkUrls, onRefreshAl
                 min={dateFrom || undefined}
                 onChange={(e) => setDateTo(e.target.value)}
                 aria-label="Дата по"
-                className={`t-input !h-10 !px-2 text-[13px] tabular-nums w-[8.75rem] ${dateTo ? '!border-accent' : ''}`}
+                className={`t-input !h-10 !px-2 text-[13px] tabular-nums w-[8.75rem] min-w-[7rem] shrink ${dateTo ? '!border-accent' : ''}`}
               />
               {(dateFrom || dateTo) && (
                 <button
@@ -1756,9 +1761,11 @@ export function OwnerView({ products, orders, settings, networkUrls, onRefreshAl
               </div>
             )}
             <div className="text-[12px] text-muted">
-              ТСД на старом Android: откройте адрес в Chrome (нужна версия 111 или новее — проверьте в chrome://version), а
-              сканер переключите в режим «Эмуляция клавиатуры».
+              В браузере ТСД нужен Chrome 111 или новее (проверьте в chrome://version), а сканер — в режиме «Эмуляция
+              клавиатуры». В приложении Tarmaq сканер работает в любом режиме.
             </div>
+
+            <AndroidAppBlock app={androidApp} origin={phoneUrl} />
           </section>
 
           {canStaff && <StaffAccessPanel onNotify={onNotify} />}
@@ -1776,6 +1783,66 @@ export function OwnerView({ products, orders, settings, networkUrls, onRefreshAl
         onClose={() => setDesignerOpen(false)}
         onNotify={(title, detail) => onNotify('success', title, detail)}
       />
+    </div>
+  );
+}
+
+const formatMb = (bytes: number) => `${(bytes / 1048576).toFixed(1).replace('.', ',')} МБ`;
+
+/**
+ * Установка приложения Tarmaq на ТСД и телефоны: QR на файл с этого компьютера.
+ * Внутри самого приложения — его версия и вход в настройки (сервер, проверка сканера).
+ */
+function AndroidAppBlock({ app, origin }: { app: AndroidAppInfo | null; origin: string }) {
+  const native = isNativeApp();
+  const info = native ? nativeAppInfo() : null;
+  const apkUrl = `${origin}/download/tarmaq.apk`;
+  const newer = Boolean(app && info && app.versionCode > info.versionCode);
+
+  return (
+    <div className="border-t border-line pt-3 space-y-2.5">
+      <div>
+        <div className="text-[15px] font-semibold text-ink">Приложение для Android и ТСД</div>
+        <div className="text-[13px] text-muted">
+          {app
+            ? `Версия ${app.versionName} · ${formatMb(app.size)} · встроенный сканер, камера, печать и работа без сети`
+            : 'Ещё не собрано на этом компьютере'}
+        </div>
+      </div>
+
+      {app ? (
+        <>
+          <div className="flex items-center gap-3">
+            <div className="rounded-[12px] border border-line p-2 bg-white shrink-0">
+              <QrCodeImg value={apkUrl} size={112} alt="Скачать приложение Tarmaq" />
+            </div>
+            <ol className="min-w-0 list-decimal pl-4 space-y-1 text-[13px] text-ink">
+              <li>Наведите камеру ТСД или телефона на QR — скачается файл tarmaq.apk.</li>
+              <li>Откройте его и разрешите установку из этого источника.</li>
+              <li>Запустите Tarmaq: приложение само найдёт этот компьютер в Wi‑Fi.</li>
+            </ol>
+          </div>
+          <a href={apkUrl} download="tarmaq.apk" className="t-btn-secondary w-full">
+            {native ? (newer ? `Обновить приложение до ${app.versionName}` : 'Установить заново') : 'Скачать файл приложения'}
+          </a>
+        </>
+      ) : (
+        <div className="text-[13px] text-muted">
+          Запустите на этом компьютере build-android.bat — здесь появится QR для установки на ТСД и телефоны.
+        </div>
+      )}
+
+      {info && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] bg-fill px-3.5 py-2.5">
+          <div className="min-w-0 text-[13px] text-muted">
+            На этом устройстве: Tarmaq {info.versionName}
+            {info.device ? ` · ${info.device}` : ''}
+          </div>
+          <button type="button" onClick={openAppSettings} className="t-btn-secondary t-btn-sm shrink-0">
+            Настройки приложения
+          </button>
+        </div>
+      )}
     </div>
   );
 }

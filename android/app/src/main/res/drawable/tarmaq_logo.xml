@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Логотип Tarmaq целиком: знак «Склад» и надпись из линий.
+     Контуры — из client/public/brand/tarmaq-logo.svg (viewBox -8 0 1112 256), окружности переведены в дуги -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="243dp"
+    android:height="56dp"
+    android:viewportWidth="1112"
+    android:viewportHeight="256">
+    <group android:translateX="8">
+        <group
+            android:scaleX="0.94"
+            android:scaleY="0.94"
+            android:translateX="-26.32"
+            android:translateY="-14.32">
+            <path
+                android:fillColor="#2F6BEA"
+                android:pathData="M64,28 H192 A36,36 0 0 1 228,64 V88 H154 V228 H102 V88 H28 V64 A36,36 0 0 1 64,28 Z" />
+            <path
+                android:fillColor="#1D1D1F"
+                android:pathData="M28,156 H86 V228 H52 A24,24 0 0 1 28,204 Z M228,156 H170 V228 H204 A24,24 0 0 0 228,204 Z" />
+        </group>
+        <group android:translateX="236">
+            <path
+                android:fillColor="#00000000"
+                android:strokeColor="#1D1D1F"
+                android:strokeLineCap="butt"
+                android:strokeWidth="36"
+                android:pathData="M0,30 H124 M62,48 V200
+                    M140.5,130 A53.5,53.5 0 1 1 247.5,130 A53.5,53.5 0 1 1 140.5,130 Z
+                    M247.5,60 V200
+                    M290,200 V130 A52,52 0 0 1 342,78 H360
+                    M384,200 V120 A43,43 0 0 1 470,120 V200 M470,120 A43,43 0 0 1 556,120 V200
+                    M592.5,130 A53.5,53.5 0 1 1 699.5,130 A53.5,53.5 0 1 1 592.5,130 Z
+                    M699.5,60 V200
+                    M734.5,130 A53.5,53.5 0 1 1 841.5,130 A53.5,53.5 0 1 1 734.5,130 Z
+                    M841.5,60 V248" />
+        </group>
+    </group>
+</vector>

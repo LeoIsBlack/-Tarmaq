@@ -10,6 +10,7 @@
     "build:client": "vite build --config client/vite.config.ts",
     "typecheck": "tsc -p client/tsconfig.json --noEmit",
     "build": "npm.cmd run theme:build && npm.cmd run typecheck && npm.cmd run build:client",
+    "build:android": "node scripts/build-android.mjs",
     "start": "node server/index.js"
   },
   "dependencies": {

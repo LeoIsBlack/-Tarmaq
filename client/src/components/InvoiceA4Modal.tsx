@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import type { Client, Order, OrderItem, Settings } from '../types';
 import { apiFetch, formatDateTime, formatTenge, passUrl } from '../lib/api';
+import { copyText, printPage } from '../lib/native';
 import { QrCodeImg } from './QrCodeImg';
 import { TarmaqLogo } from './TarmaqLogo';
 import { PayIcon, payIconModeOfOrder } from './PayIcon';
@@ -157,7 +158,7 @@ export function ReceiptDocumentSheet({
     }
     return (
       <div className={`flex ${flexJustify(align)}`}>
-        <TarmaqLogo variant="light" compact={isThermal && template.logoHeightPx < 30} />
+        <TarmaqLogo variant="light" height={template.logoHeightPx} compact={isThermal && template.logoHeightPx < 30} />
       </div>
     );
   };
@@ -528,7 +529,9 @@ export function InvoiceA4Modal({
     pageStyle.textContent = `@page { size: ${sizeRule}; margin: ${isThermal ? 0 : template.marginMm}mm; }`;
     document.body.classList.remove('print-mode-labels');
     document.body.classList.add('print-mode-invoice');
-    window.print();
+    // В приложении Android печатает система: ей нужен размер бумаги
+    const paper = template.paper === 'a4' ? 'A4' : template.paper === 'a5' ? 'A5' : `${template.widthMm}x0`;
+    printPage(`Накладная ${order.order_number}`, paper);
   };
 
   const saveTemplateToServer = async (nextTpl = template) => {
@@ -604,10 +607,9 @@ export function InvoiceA4Modal({
   };
 
   const handleCopyLink = async () => {
-    try {
-      await navigator.clipboard.writeText(link);
+    if (await copyText(link)) {
       onNotify?.('Ссылка скопирована', 'Отправьте её клиенту — по ней откроется чек и QR для склада');
-    } catch {
+    } else {
       onNotify?.('Ссылка для клиента', link);
     }
   };

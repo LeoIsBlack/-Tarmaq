@@ -1045,7 +1045,7 @@ export function SellerView({
       {/* ПРАВАЯ КОЛОНКА: накладная и шаг 3. На телефоне — окно на весь экран */}
       <div
         className={`lg:col-span-5 lg:sticky lg:top-[72px] lg:space-y-4 min-w-0 lg:block ${
-          sheetOpen ? 'max-lg:fixed max-lg:inset-0 max-lg:z-40 max-lg:flex max-lg:flex-col max-lg:bg-[var(--bg-main)] sheet-in' : 'max-lg:hidden'
+          sheetOpen ? 'max-lg:fixed max-lg:inset-0 max-lg:z-40 max-lg:flex max-lg:flex-col max-lg:bg-[var(--bg-main)] ios-sheet' : 'max-lg:hidden'
         }`}
         role={sheetOpen ? 'dialog' : undefined}
         aria-label={sheetOpen ? 'Накладная' : undefined}

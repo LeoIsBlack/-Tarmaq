@@ -28,8 +28,19 @@
         var ver = m ? 'Chrome ' + m[1] : 'встроенный браузер';
         var root = document.getElementById('root');
         root.id = 'root-old-browser';
-        root.innerHTML =
-          '<div style="font-family:sans-serif;max-width:420px;margin:40px auto;padding:20px;line-height:1.45;color:#0F1E36">' +
+        var box = '<div style="font-family:sans-serif;max-width:420px;margin:40px auto;padding:20px;line-height:1.45;color:#0F1E36">';
+        // Приложение Tarmaq показывает страницы через «Android System WebView», а не через Chrome
+        if (/TarmaqApp\//.test(navigator.userAgent)) {
+          root.innerHTML = box +
+            '<h2 style="margin:0 0 10px">Нужно обновить Android System WebView</h2>' +
+            '<p>На этом устройстве: <b>' + ver + '</b>. Tarmaq работает с версии 111.</p>' +
+            '<ol style="padding-left:20px">' +
+            '<li>Откройте Play Маркет и обновите «Android System WebView».</li>' +
+            '<li>На Android 7, 8 и 9 вместо него обновите Google Chrome.</li>' +
+            '<li>Закройте и снова откройте приложение Tarmaq.</li></ol></div>';
+          return;
+        }
+        root.innerHTML = box +
           '<h2 style="margin:0 0 10px">Браузер устарел</h2>' +
           '<p>Сейчас открыто в: <b>' + ver + '</b>. Tarmaq работает в Chrome 111 или новее.</p>' +
           '<p>Что сделать на ТСД:</p><ol style="padding-left:20px">' +

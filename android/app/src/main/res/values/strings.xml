@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tarmaq</string>
+
+    <!-- Главный экран -->
+    <string name="splash_connecting">Подключаемся к программе…</string>
+    <string name="error_title">Нет связи с Tarmaq</string>
+    <string name="error_message">Не удаётся открыть %1$s.\n\nПроверьте, что компьютер с программой Tarmaq включён, а это устройство подключено к той же Wi‑Fi сети.</string>
+    <string name="error_detail">Причина: %1$s</string>
+    <string name="error_offline_detail">сервер не отвечает</string>
+    <string name="error_retry">Повторить</string>
+    <string name="error_find">Найти программу в сети</string>
+    <string name="error_settings">Настройки приложения</string>
+    <string name="error_auto">Пробуем подключиться каждые 5 секунд</string>
+    <string name="back_again">Нажмите «Назад» ещё раз, чтобы выйти</string>
+    <string name="no_app_for_link">Нет приложения, чтобы открыть эту ссылку</string>
+    <string name="download_not_supported">Этот файл нельзя скачать в приложении</string>
+
+    <string name="webview_title">Обновите встроенный браузер</string>
+    <string name="webview_message">Tarmaq работает на «Android System WebView» версии 111 или новее. Сейчас на устройстве: %1$s.\n\nОбновите «Android System WebView» в Play Маркете (на Android 7–9 — ещё и «Google Chrome»). Если Play Маркета нет, установите их из APK-файла и откройте Tarmaq снова.</string>
+    <string name="webview_missing">Встроенный браузер Android сейчас недоступен (возможно, он обновляется). Подождите минуту или обновите «Android System WebView», затем откройте Tarmaq снова.</string>
+    <string name="webview_update">Открыть Play Маркет</string>
+    <string name="webview_anyway">Всё равно открыть</string>
+
+    <string name="print_failed">Не удалось открыть печать: %1$s</string>
+    <string name="file_saved_title">Файл сохранён</string>
+    <string name="file_saved_downloads">«%1$s»\nв папке «Загрузки › Tarmaq».</string>
+    <string name="file_saved_private">«%1$s» сохранён в памяти приложения. Откройте его или отправьте сейчас.</string>
+    <string name="file_open">Открыть</string>
+    <string name="file_share">Отправить</string>
+    <string name="file_done">Готово</string>
+    <string name="file_no_app">Нет приложения, чтобы открыть этот файл. Нажмите «Отправить».</string>
+    <string name="file_failed">Не удалось сохранить файл: %1$s</string>
+    <string name="file_chooser_title">Выберите файл</string>
+    <string name="photo_chooser_title">Фото</string>
+    <string name="camera_denied">Нет доступа к камере. Разрешите камеру для Tarmaq в настройках Android.</string>
+    <string name="no_camera_app">На устройстве нет приложения камеры</string>
+
+    <!-- Обновление -->
+    <string name="update_title">Доступно обновление</string>
+    <string name="update_message">На компьютере новая версия приложения Tarmaq — %1$s (у вас %2$s). Обновить сейчас? Вход и данные сохранятся.</string>
+    <string name="update_now">Обновить</string>
+    <string name="update_later">Позже</string>
+    <string name="update_downloading">Скачиваем обновление…</string>
+    <string name="update_failed">Не удалось скачать обновление: %1$s</string>
+    <string name="update_bad_file">Файл обновления повреждён или собран для другого приложения</string>
+    <string name="update_allow">Разрешите установку приложений для Tarmaq и вернитесь назад</string>
+    <string name="update_latest">У вас последняя версия</string>
+    <string name="update_no_file">На компьютере пока нет файла приложения</string>
+    <string name="update_checking">Проверяем…</string>
+
+    <!-- Подключение -->
+    <string name="connect_title">Подключение к программе</string>
+    <string name="connect_lead">ТСД или телефон должен быть в той же Wi‑Fi сети, что и компьютер с программой Tarmaq.</string>
+    <string name="connect_found_title">Найдено в сети</string>
+    <string name="connect_searching">Ищем Tarmaq в сети %1$s…</string>
+    <string name="connect_none">В сети %1$s программа не найдена. Проверьте, что Tarmaq запущен на компьютере, или введите адрес вручную.</string>
+    <string name="connect_found_count">Нажмите на программу, чтобы подключиться</string>
+    <string name="connect_no_network">Устройство не подключено к сети. Подключитесь к Wi‑Fi склада и нажмите «Искать снова».</string>
+    <string name="connect_rescan">Искать снова</string>
+    <string name="connect_qr">Сканировать QR с компьютера</string>
+    <string name="connect_qr_hint">QR-код на компьютере: «Отчёты и настройки» → «Телефоны и ТСД». На ТСД можно просто нажать кнопку сканера.</string>
+    <string name="connect_manual_title">Адрес вручную</string>
+    <string name="connect_input_hint">Например, 192.168.1.10:3000</string>
+    <string name="connect_go">Подключить</string>
+    <string name="connect_checking">Проверяем %1$s…</string>
+    <string name="connect_failed">Не удалось открыть %1$s. Проверьте адрес и что программа Tarmaq запущена на компьютере.</string>
+    <string name="connect_save_anyway">Сохранить этот адрес всё равно</string>
+    <string name="connect_bad_address">Это не похоже на адрес. Введите его как на экране компьютера, например 192.168.1.10:3000</string>
+    <string name="connect_not_server_qr">Это не QR-код адреса программы. Отсканируйте QR из раздела «Телефоны и ТСД» на компьютере.</string>
+    <string name="connect_current">подключено сейчас</string>
+    <string name="connect_qr_title">QR-код с экрана компьютера</string>
+
+    <!-- Настройки -->
+    <string name="settings_title">Настройки приложения</string>
+    <string name="settings_back">Назад</string>
+    <string name="settings_server">Программа на компьютере</string>
+    <string name="settings_change_server">Изменить</string>
+    <string name="settings_screen_on">Не гасить экран</string>
+    <string name="settings_screen_on_hint">Удобно на ТСД: экран не гаснет между сканами</string>
+    <string name="settings_scanner_title">Проверка сканера</string>
+    <string name="settings_scanner_hint">Нажмите кнопку сканера и наведите на любой штрихкод — код появится здесь.</string>
+    <string name="settings_scanner_wait">Ждём скан…</string>
+    <string name="settings_scanner_via_keyboard">Пришёл как с клавиатуры — так тоже работает</string>
+    <string name="settings_scanner_via_broadcast">Пришёл рассылкой: %1$s</string>
+    <string name="settings_scanner_double">Сканер отправляет код дважды: клавиатурой и рассылкой. Отключите один из режимов в настройках сканера, иначе товар добавится два раза.</string>
+    <string name="settings_scanner_custom_title">Свой сканер</string>
+    <string name="settings_scanner_custom_hint">Для специалиста. Если сканер шлёт рассылку (Intent), которую приложение не знает, укажите её действие и имя поля с кодом. Например, в Zebra DataWedge задайте действие kz.tarmaq.app.SCAN.</string>
+    <string name="settings_scanner_action">Действие (action)</string>
+    <string name="settings_scanner_extra">Поле с кодом (extra), можно пусто</string>
+    <string name="settings_save">Сохранить</string>
+    <string name="settings_saved">Сохранено</string>
+    <string name="settings_debug">Отладка страницы через USB</string>
+    <string name="settings_debug_hint">Для специалиста: chrome://inspect на компьютере. Применится при следующем запуске.</string>
+    <string name="settings_about">О приложении</string>
+    <string name="settings_version">Версия приложения: %1$s</string>
+    <string name="settings_webview">Встроенный браузер: %1$s</string>
+    <string name="settings_device">Устройство: %1$s</string>
+    <string name="settings_check_update">Проверить обновление</string>
+    <string name="settings_ip_hint">Совет: закрепите IP-адрес компьютера в настройках роутера. Если адрес сменится, на устройствах придётся войти заново, а неотправленные накладные останутся на старом адресе.</string>
+
+    <!-- Камера -->
+    <string name="scan_default_title">Сканировать штрихкод</string>
+    <string name="scan_hint">Наведите камеру на штрихкод или QR-код</string>
+    <string name="scan_manual">Ввести вручную</string>
+    <string name="scan_torch">Фонарик</string>
+    <string name="scan_close">Закрыть</string>
+</resources>

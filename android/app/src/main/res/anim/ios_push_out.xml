@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Текущий экран уходит влево на треть и чуть темнеет -->
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:interpolator="@interpolator/ios_ease"
+    android:shareInterpolator="true">
+    <translate
+        android:duration="400"
+        android:fromXDelta="0"
+        android:toXDelta="-30%" />
+    <alpha
+        android:duration="400"
+        android:fromAlpha="1"
+        android:toAlpha="0.85" />
+</set>

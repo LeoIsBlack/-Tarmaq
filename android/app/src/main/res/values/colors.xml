@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Палитра Tarmaq: та же, что в client/src/index.css -->
+<resources>
+    <color name="accent">#2F6BEA</color>
+    <color name="accent_pressed">#1F57CC</color>
+    <color name="accent_soft">#EEF3FE</color>
+    <color name="navy">#0F1E36</color>
+    <color name="ink">#1D1D1F</color>
+    <color name="muted">#66666B</color>
+    <color name="fill">#EEF0F3</color>
+    <color name="fill_2">#E2E5EA</color>
+    <color name="line">#DCE0E6</color>
+    <color name="line_strong">#C5CBD4</color>
+    <color name="white">#FFFFFF</color>
+    <color name="success">#08707A</color>
+    <color name="success_soft">#E5F4F5</color>
+    <color name="warning">#B25000</color>
+    <color name="warning_soft">#FFF3E0</color>
+    <color name="danger">#C62828</color>
+    <color name="danger_soft">#FDECEC</color>
+    <color name="scan_panel">#B3000000</color>
+    <color name="ic_launcher_background">#2F6BEA</color>
+</resources>

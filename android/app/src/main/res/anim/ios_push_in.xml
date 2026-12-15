@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Новый экран выезжает справа поверх текущего, как в навигации iOS -->
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:interpolator="@interpolator/ios_ease"
+    android:shareInterpolator="true"
+    android:zAdjustment="top">
+    <translate
+        android:duration="400"
+        android:fromXDelta="100%"
+        android:toXDelta="0" />
+</set>

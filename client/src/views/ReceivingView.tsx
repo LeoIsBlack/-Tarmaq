@@ -2840,7 +2840,7 @@ export function ReceivingView({
         </div>
 
         {topTab === 'receipts' ? (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
             <div className="max-w-full overflow-x-auto no-scrollbar">
               <div className="w-max">
                 <SegmentedControl

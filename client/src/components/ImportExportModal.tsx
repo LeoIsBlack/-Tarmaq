@@ -4,6 +4,7 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { CheckCircle2, ClipboardList, Download, FileSpreadsheet, Upload } from 'lucide-react';
 import type { Product } from '../types';
 import { apiFetch, formatTenge, lowStockLimit } from '../lib/api';
+import { saveWorkbook } from '../lib/native';
 import { TarmaqModal } from './ui';
 import { Select } from './Select';
 import { ExcelIcon } from './ExcelIcon';
@@ -306,7 +307,7 @@ export function ImportExportModal({
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Номенклатура');
-    XLSX.writeFile(wb, format === 'csv' ? 'Tarmaq — номенклатура.csv' : 'Tarmaq — номенклатура.xlsx', {
+    saveWorkbook(wb, format === 'csv' ? 'Tarmaq — номенклатура.csv' : 'Tarmaq — номенклатура.xlsx', {
       bookType: format === 'csv' ? 'csv' : 'xlsx'
     });
   };
@@ -333,7 +334,7 @@ export function ImportExportModal({
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Склад и инвентаризация');
-    XLSX.writeFile(wb, `Tarmaq — складская ведомость (${new Date().toLocaleDateString('ru-RU')}).xlsx`);
+    saveWorkbook(wb, `Tarmaq — складская ведомость (${new Date().toLocaleDateString('ru-RU')}).xlsx`);
   };
 
   const downloadTemplate = () => {
@@ -358,7 +359,7 @@ export function ImportExportModal({
     ]);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Шаблон');
-    XLSX.writeFile(wb, 'Tarmaq — шаблон миграции.xlsx');
+    saveWorkbook(wb, 'Tarmaq — шаблон миграции.xlsx');
   };
 
   const colOptions = [

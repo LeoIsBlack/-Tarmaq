@@ -140,7 +140,7 @@ export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
     <div className="min-h-screen bg-fill flex flex-col items-center justify-center px-4 py-8 safe-top safe-bottom">
       <div className="w-full max-w-sm">
         <div className="flex flex-col items-center gap-1.5 mb-6">
-          <TarmaqLogo variant="light" />
+          <TarmaqLogo variant="light" height={40} />
           {companyName && <div className="text-[13px] text-muted text-center">{companyName}</div>}
         </div>
 

@@ -7,8 +7,13 @@ import { InternationalizationProvider } from '@astryxdesign/core/i18n';
 import ruRU from '@astryxdesign/core/locales/ru-RU.generated.js';
 import { tarmaqTheme } from '../themes/tarmaq.js';
 import App from './App';
+import { installNativeHooks, isNativeApp } from './lib/native';
 
-if ('serviceWorker' in navigator) {
+// В приложении Tarmaq для Android и ТСД: сканер, печать, файлы и кнопка «Назад» идут через приложение.
+// Офлайн там держит само приложение, сервис-воркер ему не нужен.
+installNativeHooks();
+
+if ('serviceWorker' in navigator && !isNativeApp()) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   });
