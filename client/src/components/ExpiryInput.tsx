@@ -3,8 +3,10 @@ import { createPortal } from 'react-dom';
 import { DateInput } from '@astryxdesign/core/DateInput';
 import { Slider } from '@astryxdesign/core/Slider';
 import type { ISODateString } from '@astryxdesign/core/Calendar';
-import { Factory, Minus, Plus } from 'lucide-react';
-import { TarmaqModal } from './ui';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
+import { Minus, Plus } from 'lucide-react';
+import { plural } from '../lib/api';
+import { FormGroup, Stepper, TarmaqModal } from './ui';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const DAY = 24 * 3600 * 1000;
@@ -35,6 +37,7 @@ const formatRu = (v: ISODateString) => {
   const [y, m, d] = v.split('-');
   return `${d}.${m}.${y}`;
 };
+const days = (n: number) => `${n.toLocaleString('ru-RU')} ${plural(n, 'день', 'дня', 'дней')}`;
 const ruDate = (d: Date) => `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}`;
 
 const asIso = (v: string) => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? (v as ISODateString) : undefined);
@@ -163,36 +166,44 @@ function ShelfLifeCalculator({
   return createPortal(
     <TarmaqModal
       open
+      grouped
       title="Срок от даты производства"
       subtitle={productName}
-      icon={<Factory className="h-5 w-5" />}
       onClose={onClose}
       footer={
         <>
-          <button type="button" onClick={onClose} className="t-btn-secondary max-sm:hidden">
+          <button type="button" onClick={onClose} className="t-btn-secondary !bg-fill-2 max-sm:hidden">
             Отмена
           </button>
           <button type="button" onClick={apply} className="t-btn-primary max-sm:flex-1">
-            Годен до {ruDate(expiry)}
+            Поставить {ruDate(expiry)}
           </button>
         </>
       }
     >
-      <div className="space-y-5">
-        {/* 1. Дата производства */}
-        <div className="space-y-2">
-          <div className="flex items-baseline justify-between gap-2">
-            <div className="text-[14px] font-semibold text-ink">Дата производства</div>
-            <div className="text-[12px] text-muted">{daysAgo === 0 ? 'сегодня' : `${daysAgo} дн. назад`} · как на упаковке</div>
+      <div className="form-stack">
+        {/* Ответ сверху и сразу меняется: крутим дату или срок — видим, до какого числа годен */}
+        <div className="rounded-[14px] bg-surface px-4 py-4 text-center">
+          <div className="text-[13px] text-muted">Годен до</div>
+          <div className="text-[34px] font-bold leading-tight tracking-tight tabular-nums text-ink">{ruDate(expiry)}</div>
+          {/* «Батарейка» остатка срока: 20 делений по 5 % */}
+          <div className="mx-auto mt-2 grid max-w-[260px] grid-cols-20 gap-0.5" aria-hidden>
+            {Array.from({ length: 20 }).map((_, i) => (
+              <span key={i} className={`h-2 rounded-[2px] ${i < Math.round(leftPct / 5) ? toneBar : 'bg-fill-2'}`} />
+            ))}
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setProd((d) => addDays(d, -1))}
-              aria-label="На день раньше"
-              className="h-10 w-10 shrink-0 rounded-[10px] bg-fill hover:bg-fill-2 flex items-center justify-center cursor-pointer"
-            >
-              <Minus className="h-4 w-4" />
+          <div className={`mt-2 text-[14px] font-medium ${toneText}`}>
+            {left < 0
+              ? `Срок истёк ${days(-left)} назад, такой товар не принимайте`
+              : `Осталось ${days(left)}, это ${leftPct}% срока`}
+            {left >= 0 && leftPct < 70 && <span className="block font-normal text-muted">Многие магазины берут товар, если осталось от 70%</span>}
+          </div>
+        </div>
+
+        <FormGroup title="Дата производства" note={daysAgo === 0 ? 'Сегодня. Возьмите дату с упаковки.' : `${days(daysAgo)} назад`}>
+          <div className="flex items-center gap-2 px-4 pt-3">
+            <button type="button" onClick={() => setProd((d) => addDays(d, -1))} aria-label="На день раньше" className="round-step">
+              <Minus className="h-5 w-5" strokeWidth={2.5} />
             </button>
             <div className="min-w-0 flex-1">
               <DateInput
@@ -213,12 +224,12 @@ function ShelfLifeCalculator({
               onClick={() => setProd((d) => (addDays(d, 1) > now ? now : addDays(d, 1)))}
               disabled={daysAgo === 0}
               aria-label="На день позже"
-              className="h-10 w-10 shrink-0 rounded-[10px] bg-fill hover:bg-fill-2 flex items-center justify-center cursor-pointer disabled:opacity-40"
+              className="round-step"
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-5 w-5" strokeWidth={2.5} />
             </button>
           </div>
-          <div className="px-1 pt-1">
+          <div className="px-8 pb-3 pt-3">
             <Slider
               label="Дата производства"
               isLabelHidden
@@ -232,90 +243,27 @@ function ShelfLifeCalculator({
               width="100%"
             />
           </div>
-        </div>
+        </FormGroup>
 
-        {/* 2. Срок годности */}
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2">
-            <div className="text-[14px] font-semibold text-ink whitespace-nowrap">Срок годности</div>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setShelfAmount(shelf.amount - 1)}
-                aria-label="Меньше"
-                className="h-10 w-10 shrink-0 rounded-[10px] bg-fill hover:bg-fill-2 flex items-center justify-center cursor-pointer"
-              >
-                <Minus className="h-4 w-4" />
-              </button>
-              <input
-                value={shelf.amount}
-                onChange={(e) => setShelfAmount(Number(e.target.value.replace(/\D/g, '')) || 1)}
-                inputMode="numeric"
-                aria-label="Срок годности, число"
-                className="t-input !h-10 w-16 text-center tabular-nums font-semibold"
-              />
-              <button
-                type="button"
-                onClick={() => setShelfAmount(shelf.amount + 1)}
-                aria-label="Больше"
-                className="h-10 w-10 shrink-0 rounded-[10px] bg-fill hover:bg-fill-2 flex items-center justify-center cursor-pointer"
-              >
-                <Plus className="h-4 w-4" />
-              </button>
-              <div className="flex rounded-[10px] bg-fill p-0.5 ml-1" role="radiogroup" aria-label="Единица срока">
-                {(['d', 'm'] as ShelfUnit[]).map((u) => (
-                  <button
-                    key={u}
-                    type="button"
-                    role="radio"
-                    aria-checked={shelf.unit === u}
-                    onClick={() => setShelf((s) => ({ ...s, unit: u }))}
-                    className={`h-9 px-2.5 rounded-[8px] text-[13px] font-semibold cursor-pointer ${
-                      shelf.unit === u ? 'bg-white text-ink shadow-sm' : 'text-muted'
-                    }`}
-                  >
-                    {u === 'd' ? 'дней' : 'мес.'}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-          <div className="t-chips">
+        <FormGroup title="Годен с этой даты" note={rememberKey ? 'Срок этого товара запомним для следующих приёмок.' : undefined}>
+          <div className="t-chips px-4 pb-1 pt-3">
             {SHELF_PRESETS.map((p) => {
               const on = p.amount === shelf.amount && p.unit === shelf.unit;
               return (
-                <button
-                  key={`${p.amount}${p.unit}`}
-                  type="button"
-                  onClick={() => setShelf(p)}
-                  aria-pressed={on}
-                  className={`t-chip ${on ? 't-chip-active' : ''}`}
-                >
+                <button key={`${p.amount}${p.unit}`} type="button" onClick={() => setShelf(p)} aria-pressed={on} className={`t-chip ${on ? 't-chip-active' : ''}`}>
                   {shelfLabel(p)}
                 </button>
               );
             })}
           </div>
-        </div>
-
-        {/* 3. Итог */}
-        <div className="rounded-[14px] bg-fill px-4 py-3 space-y-2">
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="text-[13px] text-muted">Годен до</span>
-            <span className="text-[22px] font-bold tabular-nums text-ink">{ruDate(expiry)}</span>
+          <div className="flex items-center justify-between gap-3 px-4 pb-3 pt-2">
+            <Stepper value={String(shelf.amount)} onChange={(v) => setShelfAmount(Number(v.replace(/\D/g, '')) || 1)} label="Срок годности" max={shelf.unit === 'd' ? 3650 : 120} />
+            <SegmentedControl label="Дни или месяцы" size="sm" value={shelf.unit} onChange={(v) => setShelf((s) => ({ ...s, unit: v as ShelfUnit }))}>
+              <SegmentedControlItem value="d" label="дней" />
+              <SegmentedControlItem value="m" label="месяцев" />
+            </SegmentedControl>
           </div>
-          {/* «Батарейка» остатка срока: 20 делений по 5 % */}
-          <div className="grid grid-cols-20 gap-0.5" aria-hidden>
-            {Array.from({ length: 20 }).map((_, i) => (
-              <span key={i} className={`h-2 rounded-[2px] ${i < Math.round(leftPct / 5) ? toneBar : 'bg-white'}`} />
-            ))}
-          </div>
-          <div className={`text-[13px] font-medium ${toneText}`}>
-            {left < 0
-              ? `Срок истёк ${-left} дн. назад — такой товар принимать нельзя`
-              : `Осталось ${left} дн. · ${leftPct}% срока${leftPct < 70 ? ' — меньше 70 %, многие магазины такой не берут' : ''}`}
-          </div>
-        </div>
+        </FormGroup>
       </div>
     </TarmaqModal>,
     document.body
@@ -332,6 +280,7 @@ export function ExpiryInput({
   isDisabled = false,
   isRequired = false,
   showPresets = false,
+  caption,
   productName,
   rememberKey,
   onChange
@@ -342,6 +291,8 @@ export function ExpiryInput({
   isRequired?: boolean;
   /** Кнопка расчёта крупнее и видна сразу — у товаров, где срок обязателен */
   showPresets?: boolean;
+  /** Подпись слева от поля. В таблице не нужна: там её заменяет заголовок колонки */
+  caption?: string;
   productName?: string;
   /** Чтобы запомнить срок годности этого товара для следующих приёмок */
   rememberKey?: string;
@@ -367,35 +318,47 @@ export function ExpiryInput({
       ? ({ type: 'warning', message: 'Срок уже истёк' } as const)
       : undefined;
 
+  const field = (
+    <DateInput
+      label={label}
+      isLabelHidden
+      size="sm"
+      width="100%"
+      value={local}
+      onChange={commit}
+      presentation="adaptive-bottom-sheet"
+      weekStartsOn="mon"
+      format={formatRu}
+      placeholder="дд.мм.гггг"
+      hasClear
+      isDisabled={isDisabled}
+      status={status}
+      statusVariant="tooltip"
+    />
+  );
+
   return (
     <>
-      <DateInput
-        label={label}
-        isLabelHidden
-        size="sm"
-        width="100%"
-        value={local}
-        onChange={commit}
-        presentation="adaptive-bottom-sheet"
-        weekStartsOn="mon"
-        format={formatRu}
-        placeholder="дд.мм.гггг"
-        hasClear
-        isDisabled={isDisabled}
-        status={status}
-        statusVariant="tooltip"
-      />
+      {caption ? (
+        <div className="flex items-center gap-3">
+          <span aria-hidden className="shrink-0 text-[14px] text-muted">
+            {caption}
+          </span>
+          <div className="min-w-0 flex-1">{field}</div>
+        </div>
+      ) : (
+        field
+      )}
       {!isDisabled && (showPresets || !local) && (
         <button
           type="button"
           onClick={() => setCalcOpen(true)}
-          className={`mt-1 inline-flex items-center gap-1 rounded-full bg-fill hover:bg-accent-soft hover:text-accent font-semibold text-ink-2 whitespace-nowrap cursor-pointer transition-colors ${
-            showPresets ? 'h-8 px-2.5 text-[12px]' : 'h-6 px-2 text-[11px]'
+          className={`mt-1 inline-flex items-center rounded-full bg-accent-soft font-medium text-accent whitespace-nowrap cursor-pointer ${
+            showPresets ? 'h-9 px-3 text-[13px]' : 'h-7 px-2.5 text-[12px]'
           }`}
           title="Посчитать срок от даты изготовления на упаковке"
         >
-          <Factory className="h-3.5 w-3.5" />
-          {local ? 'Пересчитать от производства' : 'От даты производства'}
+          {local ? 'Посчитать заново' : 'По дате производства'}
         </button>
       )}
       <ShelfLifeCalculator

@@ -80,6 +80,10 @@ export function getProduct(id) {
   return { ...p, extra_barcodes: extrasMap(id).get(id) || [] };
 }
 
+/** UPC из 12 цифр и он же с нулём впереди — один код: камера и сканер присылают его по-разному */
+export const sameCodes = (code) =>
+  /^\d{12}$/.test(code) ? [code, `0${code}`] : /^0\d{12}$/.test(code) ? [code, code.slice(1)] : [code];
+
 /**
  * Все товары с этим кодом. Один код может быть у нескольких товаров (оригинал и копия).
  * qty — сколько штук означает один скан (коробка = pack_size).
@@ -91,13 +95,15 @@ export function lookupCode(code, excludeProductId = null) {
     if (!product || product.id === excludeProductId || found.has(product.id)) return;
     found.set(product.id, { product, matchType, qty: Math.max(1, qty || 1) });
   };
-  for (const p of db.prepare('SELECT * FROM products WHERE box_barcode = ?').all(code)) add(p, 'box', p.pack_size);
-  for (const p of db.prepare('SELECT * FROM products WHERE barcode = ?').all(code)) add(p, 'unit', 1);
-  for (const r of db
-    .prepare('SELECT p.*, pb.qty AS pb_qty FROM product_barcodes pb JOIN products p ON p.id = pb.product_id WHERE pb.code = ?')
-    .all(code)) {
-    const { pb_qty: pbQty, ...p } = r;
-    add(p, pbQty > 1 ? 'box' : 'unit', pbQty);
+  for (const c of sameCodes(code)) {
+    for (const p of db.prepare('SELECT * FROM products WHERE box_barcode = ?').all(c)) add(p, 'box', p.pack_size);
+    for (const p of db.prepare('SELECT * FROM products WHERE barcode = ?').all(c)) add(p, 'unit', 1);
+    for (const r of db
+      .prepare('SELECT p.*, pb.qty AS pb_qty FROM product_barcodes pb JOIN products p ON p.id = pb.product_id WHERE pb.code = ?')
+      .all(c)) {
+      const { pb_qty: pbQty, ...p } = r;
+      add(p, pbQty > 1 ? 'box' : 'unit', pbQty);
+    }
   }
   if (found.size === 0) {
     for (const p of db.prepare('SELECT * FROM products WHERE LOWER(sku) = LOWER(?)').all(code)) add(p, 'unit', 1);

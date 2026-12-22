@@ -28,6 +28,7 @@ import {
   parseExtras,
   phoneError,
   productLabel,
+  sameCodes,
   saveExtras,
   toInt,
   toNum
@@ -282,7 +283,7 @@ export function createApiRouter(port) {
     });
     const allOwn = [f.barcode, f.box_barcode, ...extras.map((e) => e.code)].filter(Boolean);
     if (new Set(allOwn).size !== allOwn.length) {
-      throw new HttpError(400, 'VALIDATION', 'Штрихкоды товара не должны повторяться: у штуки, коробки и доп. кодов — разные');
+      throw new HttpError(400, 'VALIDATION', 'Штрихкоды штуки, коробки и дополнительные должны быть разными');
     }
     // Остаток меняется только с причиной (POST /products/:id/stock). Старые клиенты присылают stock — учитываем как инвентаризацию.
     const stockGiven = body.stock !== undefined && body.stock !== null && toInt(body.stock, existing.stock) !== existing.stock;
@@ -339,7 +340,7 @@ export function createApiRouter(port) {
       if (mode === 'writeoff') {
         if (qty === 0) throw new HttpError(400, 'VALIDATION', 'Сколько списать?');
         if (qty > Math.max(0, p.stock)) {
-          throw new HttpError(400, 'VALIDATION', `На складе только ${Math.max(0, p.stock)} ${p.unit} — больше списать нельзя`);
+          throw new HttpError(400, 'VALIDATION', `На складе только ${Math.max(0, p.stock)} ${p.unit}, больше списать нельзя`);
         }
         delta = -qty;
       } else {
@@ -390,7 +391,7 @@ export function createApiRouter(port) {
     const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(req.body?.data || ''));
     if (!m) throw new HttpError(400, 'VALIDATION', 'Нужна картинка JPEG, PNG или WebP');
     const buf = Buffer.from(m[2], 'base64');
-    if (buf.length > 3 * 1024 * 1024) throw new HttpError(400, 'VALIDATION', 'Фото больше 3 МБ — выберите поменьше');
+    if (buf.length > 3 * 1024 * 1024) throw new HttpError(400, 'VALIDATION', 'Фото больше 3 МБ. Выберите поменьше');
     const ext = m[1] === 'jpeg' ? 'jpg' : m[1];
     const file = `p${id}-${Date.now().toString(36)}.${ext}`;
     fs.writeFileSync(path.join(photosDir, file), buf);
@@ -452,13 +453,31 @@ export function createApiRouter(port) {
     let updated = 0;
     let skipped = 0;
     let noPrice = 0;
+    let noName = 0;
     // Пустая ячейка (или нет такой колонки) — «не менять», а не ноль:
     // файл только с ценами не должен обнулить остатки и категории
     const given = (v) => v !== undefined && v !== null && String(v).trim() !== '';
 
     runInTransaction(() => {
-      const findByBarcode = db.prepare('SELECT * FROM products WHERE barcode = ? ORDER BY id LIMIT 1');
+      const byBarcode = db.prepare('SELECT * FROM products WHERE barcode = ? ORDER BY id LIMIT 1');
+      // Доп. штрихкод той же штуки — тот же товар, а не новый
+      const byExtra = db.prepare(
+        'SELECT p.* FROM product_barcodes pb JOIN products p ON p.id = pb.product_id WHERE pb.code = ? AND pb.qty <= 1 ORDER BY p.id LIMIT 1'
+      );
+      const findByBarcode = (code) => {
+        const forms = sameCodes(code);
+        for (const c of forms) {
+          const p = byBarcode.get(c);
+          if (p) return p;
+        }
+        for (const c of forms) {
+          const p = byExtra.get(c);
+          if (p) return p;
+        }
+        return null;
+      };
       const findBySku = db.prepare('SELECT * FROM products WHERE sku = ?');
+      const findByName = db.prepare("SELECT * FROM products WHERE name = ? AND IFNULL(variant, '') = ? ORDER BY id LIMIT 1");
       const insertStmt = db.prepare(`
         INSERT INTO products (name, sku, barcode, box_barcode, pack_size, unit, category, shelf, wholesale_price, bulk_price, stock, emoji,
           purchase_price, min_stock, brand, variant)
@@ -472,11 +491,8 @@ export function createApiRouter(port) {
       `);
 
       for (const raw of rows) {
+        // Без названия можно обновить свой товар; новый без названия не создаём
         const name = cleanStr(raw.name);
-        if (!name) {
-          skipped += 1;
-          continue;
-        }
         const sku = nullableStr(raw.sku);
         let barcode = nullableStr(normalizeScan(raw.barcode));
         if (barcodeError(barcode)) barcode = null;
@@ -501,7 +517,11 @@ export function createApiRouter(port) {
 
         let existing = sku ? findBySku.get(sku) : null;
         if (!existing && barcode) {
-          existing = findByBarcode.get(barcode);
+          existing = findByBarcode(barcode);
+        }
+        // В прайсе только названия и цены: повторная загрузка обновляет товар, а не создаёт второй такой же
+        if (!existing && !sku && !barcode && name) {
+          existing = findByName.get(name, variantIn ?? '');
         }
 
         if (existing) {
@@ -513,7 +533,7 @@ export function createApiRouter(port) {
           );
           const nextStock = stockIn ?? existing.stock;
           updateStmt.run(
-            name,
+            name || existing.name,
             boxBarcode ?? existing.box_barcode,
             packIn ?? existing.pack_size,
             unitIn ?? existing.unit,
@@ -535,6 +555,8 @@ export function createApiRouter(port) {
         } else if (wholesaleIn <= 0) {
           // Как и при ручном добавлении: товар без цены не создаём, иначе его продадут за 0 ₸
           noPrice += 1;
+        } else if (!name) {
+          noName += 1;
         } else {
           const wholesale = wholesaleIn;
           const bulk = bulkIn > 0 ? Math.min(bulkIn, wholesale) : wholesale;
@@ -570,7 +592,7 @@ export function createApiRouter(port) {
     });
 
     if (created + updated > 0) broadcast('products_updated', { imported: created + updated });
-    res.json({ created, updated, skipped, no_price: noPrice });
+    res.json({ created, updated, skipped, no_price: noPrice, no_name: noName });
   });
 
   createInventoryRoutes(router);
@@ -723,7 +745,7 @@ export function createApiRouter(port) {
         return {
           errorStatus: 400,
           error: 'OVERPAY',
-          message: `Сумма больше долга. Долг клиента — ${Math.round(client.debt).toLocaleString('ru-RU')} ₸`
+          message: `Сумма больше долга: клиент должен ${Math.round(client.debt).toLocaleString('ru-RU')} ₸`
         };
       }
       const applied = Math.round(amount * 100) / 100;
@@ -1121,7 +1143,7 @@ export function createApiRouter(port) {
     if (nextPicked > item.picked_qty && item.barcode) {
       return res.status(400).json({
         error: 'SCAN_REQUIRED',
-        message: 'У товара есть штрихкод — отсканируйте его'
+        message: 'У товара есть штрихкод, отсканируйте его'
       });
     }
     db.prepare('UPDATE order_items SET picked_qty = ? WHERE id = ?').run(nextPicked, itemId);
@@ -1187,7 +1209,7 @@ export function createApiRouter(port) {
         return {
           errorStatus: 422,
           error: 'OVER_PICK',
-          message: `Коробка — ${units} шт, а осталось ${target.qty - target.picked_qty}. Пикайте поштучно`
+          message: `В коробке ${units} шт, а осталось ${target.qty - target.picked_qty}. Сканируйте поштучно`
         };
       }
 
@@ -1242,7 +1264,7 @@ export function createApiRouter(port) {
         return {
           errorStatus: 400,
           error: 'NOT_PICKED',
-          message: `Не всё проверено: осталось ${left} шт. в ${missing.length} поз.`
+          message: `Не всё проверено: осталось ${left} шт`
         };
       }
       const deductStmt = db.prepare('UPDATE products SET stock = stock - ? WHERE id = ?');

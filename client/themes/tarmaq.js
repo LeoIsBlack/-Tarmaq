@@ -399,7 +399,8 @@ export const tarmaqTheme = {
     },
     "segmented-control": {
       "base": {
-        "padding": "var(--spacing-1)"
+        "padding": "var(--spacing-1)",
+        "backgroundColor": "var(--color-fill-2)"
       }
     },
     "segmented-control-item": {
@@ -473,6 +474,18 @@ export const tarmaqTheme = {
       "base": {
         "padding": "var(--spacing-3)"
       }
+    },
+    "date-input": {
+      "base": {
+        "backgroundColor": "var(--color-fill)",
+        "borderColor": "transparent"
+      },
+      "status:error": {
+        "borderColor": "var(--color-error)"
+      },
+      "status:warning": {
+        "borderColor": "var(--color-warning)"
+      }
     }
   },
   __onDark: {
@@ -515,6 +528,17 @@ export const tarmaqTheme = {
             }
           }
         }
+      },
+      {
+        "when": {
+          "pointer": "coarse"
+        },
+        "value": {
+          "tokens": {
+            "--size-element-sm": "44px",
+            "--size-element-md": "48px"
+          }
+        }
       }
     ]
   },
@@ -525,12 +549,12 @@ export const tarmaqTheme = {
         "ratio": 1.2
       },
       "body": {
-        "family": "Figtree",
-        "fallbacks": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif"
+        "family": "Onest Variable",
+        "fallbacks": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif"
       },
       "heading": {
-        "family": "Figtree",
-        "fallbacks": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+        "family": "Onest Variable",
+        "fallbacks": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
         "weights": {
           "3": "bold",
           "4": "bold"

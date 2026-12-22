@@ -1,16 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Check, LayoutTemplate, Printer, Search } from 'lucide-react';
 import type { Product, Settings } from '../types';
-import { apiFetch } from '../lib/api';
+import { plural, productLabel, showName } from '../lib/api';
+import { feedbackError } from '../lib/feedback';
 import { printPage } from '../lib/native';
+import { matchesProduct, searchTokens } from '../lib/search';
 import { useHotkeys } from '../hooks/useHotkeys';
 import { useBarcodeWedge } from '../hooks/useBarcodeWedge';
+import { useSavedLayout } from '../hooks/useSavedLayout';
+import { matchCode } from '../lib/codes';
 import { normalizeBarcode } from '../lib/limits';
 import { ScanButton } from './ScanButton';
+import { Select } from './Select';
 import { ThermalLabel, labelCode } from './ThermalLabel';
 import { LabelDesigner } from './LabelDesigner';
+import { MoreRow, NumberStepper, useIsPhone, useListPart } from './ui';
 import { LABEL_SIZE_PRESETS, parseLabelTemplate, type LabelTemplate } from '../lib/labelTemplate';
 
 interface LabelPrintPanelProps {
@@ -20,39 +26,29 @@ interface LabelPrintPanelProps {
   onNotify?: (type: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
 }
 
-const PREVIEW_LIMIT = 8;
 const MAX_COPIES = 100;
+/** Столько этикеток держим готовыми к печати постоянно; если больше — собираем их перед самой печатью */
+const READY_LIMIT = 300;
+/** «Выбрать все» — для найденного поиском, а не для каталога в тысячи товаров */
+const PICK_ALL_LIMIT = 200;
 
-/** Число копий: поле можно очистить и набрать заново, товар при этом не снимается с печати */
-function CopiesInput({ value, label, onCommit }: { value: number; label: string; onCommit: (n: number) => void }) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const commit = () => {
-    if (draft === null) return;
-    const n = Math.floor(Number(draft));
-    if (Number.isFinite(n) && n > 0) onCommit(Math.min(MAX_COPIES, n));
-    setDraft(null);
-  };
-  return (
-    <input
-      type="number"
-      inputMode="numeric"
-      min={1}
-      max={MAX_COPIES}
-      value={draft ?? value}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-        if (e.key === 'Escape') setDraft(null);
-      }}
-      aria-label={label}
-      className="t-input !h-9 w-16 !px-1.5 text-center font-semibold tabular-nums"
-    />
-  );
-}
+type LabelItem = { key: string; product: Product; code: string };
+
+const labelsCount = (n: number) => `${n.toLocaleString('ru-RU')} ${plural(n, 'этикетку', 'этикетки', 'этикеток')}`;
 
 export function LabelPrintPanel({ products, settings, preselect, onNotify }: LabelPrintPanelProps) {
+  const isPhone = useIsPhone();
+  // Сколько этикеток каждого товара; порядок ключей не хранится, поэтому рядом — в каком порядке выбирали
   const [selected, setSelected] = useState<Record<number, number>>({});
+  const [order, setOrder] = useState<number[]>([]);
+  const [tab, setTab] = useState<'all' | 'picked'>('all');
+  // Отсканировали товар: его строка вспыхивает, список подкручивается к ней
+  const [flash, setFlash] = useState<{ id: number; n: number } | null>(null);
+  const rowRefs = useRef<Record<number, HTMLTableRowElement | null>>({});
+  useEffect(() => {
+    if (flash) rowRefs.current[flash.id]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [flash]);
+
   const lastPreselectNonce = useRef<number | null>(null);
   useEffect(() => {
     if (!preselect || preselect.nonce === lastPreselectNonce.current) return;
@@ -62,59 +58,17 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
       next[it.productId] = Math.max(1, Math.min(MAX_COPIES, Math.floor(it.qty) || 1));
     }
     setSelected(next);
+    setOrder(preselect.items.map((it) => it.productId));
+    setTab('picked');
   }, [preselect]);
   // Макет этикетки хранится на сервере (настройки) — одинаково печатается с любого устройства
-  const [template, setTemplate] = useState<LabelTemplate>(() => parseLabelTemplate(settings?.label_template));
-  const [designOpen, setDesignOpen] = useState(false);
-  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
-  const [query, setQuery] = useState('');
-  const lastSyncedRaw = useRef(settings?.label_template || '');
-  const saveTimer = useRef<number | null>(null);
-
-  // Макет поменяли на другом устройстве — подхватываем, если здесь нет несохранённых правок
-  useEffect(() => {
-    const raw = settings?.label_template || '';
-    if (raw === lastSyncedRaw.current || saveTimer.current !== null) return;
-    lastSyncedRaw.current = raw;
-    setTemplate(parseLabelTemplate(raw));
-  }, [settings?.label_template]);
-
-  const pendingTpl = useRef<LabelTemplate | null>(null);
-  const mounted = useRef(true);
-  const flushSave = useCallback(async () => {
-    if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
-    saveTimer.current = null;
-    const next = pendingTpl.current;
-    pendingTpl.current = null;
-    if (!next) return;
-    const raw = JSON.stringify(next);
-    try {
-      await apiFetch('/api/settings', { method: 'PUT', body: JSON.stringify({ label_template: raw }) });
-      lastSyncedRaw.current = raw;
-      if (mounted.current) setSaveState('saved');
-    } catch {
-      if (mounted.current) setSaveState('error');
-    }
-  }, []);
-  // Сохраняем через полсекунды после последней правки, чтобы не дёргать сервер на каждое нажатие
-  const updateTemplate = useCallback(
-    (next: LabelTemplate) => {
-      setTemplate(next);
-      setSaveState('saving');
-      pendingTpl.current = next;
-      if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
-      saveTimer.current = window.setTimeout(() => void flushSave(), 500);
-    },
-    [flushSave]
+  const { value: template, update: updateTemplate, flush: saveNow, saveState } = useSavedLayout<LabelTemplate>(
+    'label_template',
+    settings?.label_template || '',
+    parseLabelTemplate
   );
-  // Ушли с экрана сразу после правки — не теряем её
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      void flushSave();
-    };
-  }, [flushSave]);
+  const [designOpen, setDesignOpen] = useState(false);
+  const [query, setQuery] = useState('');
 
   const codeType = template.codeType;
   const effW = template.widthMm;
@@ -132,77 +86,100 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
     };
   }, []);
 
+  const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
+  const picked = useMemo(
+    () => Array.from(new Set(order)).filter((id) => selected[id]).map((id) => byId.get(id)).filter((p): p is Product => Boolean(p)),
+    [order, selected, byId]
+  );
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return products;
-    return products.filter(
-      (p) =>
-        p.name.toLowerCase().includes(q) ||
-        (p.sku && p.sku.toLowerCase().includes(q)) ||
-        (p.barcode && p.barcode.includes(q)) ||
-        (p.box_barcode && p.box_barcode.includes(q))
-    );
-  }, [products, query]);
+    const tokens = searchTokens(query);
+    return (tab === 'picked' ? picked : products).filter((p) => matchesProduct(p, tokens));
+  }, [products, picked, tab, query]);
+  const page = useListPart(filtered, `${tab}|${query}`);
 
+  // Печатаем в том же порядке, в каком выбирали или принимали товар
   const labelsQueue = useMemo(() => {
-    const list: { key: string; product: Product; code: string }[] = [];
-    for (const p of products) {
-      const count = selected[p.id] || 0;
+    const list: LabelItem[] = [];
+    for (const p of picked) {
       const code = labelCode(p, codeType);
       if (!code) continue;
-      for (let i = 0; i < count; i += 1) list.push({ key: `${p.id}-${i}`, product: p, code });
+      for (let i = 0; i < selected[p.id]; i += 1) list.push({ key: `${p.id}-${i}`, product: p, code });
     }
     return list;
-  }, [products, selected, codeType]);
+  }, [picked, selected, codeType]);
 
-  const printable = filtered.filter((p) => labelCode(p, codeType));
-  const allSelected = printable.length > 0 && printable.every((p) => selected[p.id]);
-
-  const toggleProduct = (id: number) => {
+  const setCount = (id: number, count: number) => {
     setSelected((prev) => {
       const next = { ...prev };
-      if (next[id]) delete next[id];
-      else next[id] = 1;
+      if (count > 0) next[id] = Math.min(MAX_COPIES, count);
+      else delete next[id];
       return next;
     });
+    if (count > 0) setOrder((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    else setOrder((prev) => prev.filter((x) => x !== id));
   };
 
-  // Скан товара: отмечает его для печати, каждый следующий скан — ещё одна этикетка
+  const clearAll = () => {
+    setSelected({});
+    setOrder([]);
+    setTab('all');
+  };
+
+  const printable = tab === 'all' && filtered.length <= PICK_ALL_LIMIT ? filtered.filter((p) => labelCode(p, codeType)) : [];
+  const allSelected = printable.length > 0 && printable.every((p) => selected[p.id]);
+  const toggleAll = () => {
+    const ids = printable.map((p) => p.id);
+    setSelected((prev) => {
+      const next = { ...prev };
+      for (const id of ids) {
+        if (allSelected) delete next[id];
+        else if (!next[id]) next[id] = 1;
+      }
+      return next;
+    });
+    setOrder((prev) => (allSelected ? prev.filter((id) => !ids.includes(id)) : [...prev, ...ids.filter((id) => !prev.includes(id))]));
+  };
+
+  // Скан товара: выбирает его для печати, каждый следующий скан — ещё одна этикетка
   const addByBarcode = (raw: string) => {
     const code = normalizeBarcode(raw.trim());
     if (!code) return;
-    const p =
-      products.find((x) => x.barcode === code || x.box_barcode === code) ||
-      products.find((x) => (x.extra_barcodes || []).some((e) => e.code === code));
+    const p = matchCode(products, code)[0]?.product;
     if (!p) {
+      feedbackError();
       onNotify?.('error', 'Товар не найден', `Штрихкода ${code} нет в каталоге`);
       return;
     }
     if (!labelCode(p, codeType)) {
-      onNotify?.('warning', 'Нет штрихкода коробки', p.name);
+      feedbackError();
+      onNotify?.('warning', 'Нет штрихкода коробки', productLabel(p));
       return;
     }
-    setSelected((prev) => ({ ...prev, [p.id]: Math.min(MAX_COPIES, (prev[p.id] || 0) + 1) }));
-    onNotify?.('success', p.name, `Этикеток: ${Math.min(MAX_COPIES, (selected[p.id] || 0) + 1)}`);
+    setQuery('');
+    setTab('picked');
+    setCount(p.id, (selected[p.id] || 0) + 1);
+    setFlash((prev) => ({ id: p.id, n: (prev?.n || 0) + 1 }));
   };
 
   useBarcodeWedge(addByBarcode, !designOpen);
 
-  const toggleAll = () => {
-    setSelected((prev) => {
-      const next = { ...prev };
-      for (const p of printable) {
-        if (allSelected) delete next[p.id];
-        else if (!next[p.id]) next[p.id] = 1;
-      }
-      return next;
-    });
-  };
+  // Много этикеток: собираем их на странице только перед печатью
+  const [prepared, setPrepared] = useState<LabelItem[]>([]);
+  useEffect(() => setPrepared([]), [labelsQueue]);
+  const forPrint = labelsQueue.length <= READY_LIMIT ? labelsQueue : prepared;
 
-  const handlePrint = useCallback(() => {
+  const handlePrint = useCallback(async () => {
     if (labelsQueue.length === 0) {
-      onNotify?.('warning', 'Отметьте товары для печати');
+      onNotify?.('info', 'Выберите товары', 'Отметьте их в списке или отсканируйте');
       return;
+    }
+    if (labelsQueue.length > READY_LIMIT) {
+      flushSync(() => setPrepared(labelsQueue));
+      const images = Array.from(document.querySelectorAll<HTMLImageElement>('#print-labels-root img'));
+      await Promise.race([
+        Promise.all(images.map((img) => img.decode().catch(() => undefined))),
+        new Promise((r) => window.setTimeout(r, 1500))
+      ]);
     }
     // Страница = размер этикетки, без полей: иначе термопринтер напечатает её на «листе A4»
     let style = document.getElementById('label-page-size');
@@ -215,78 +192,89 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
     document.body.classList.remove('print-mode-invoice');
     document.body.classList.add('print-mode-labels');
     printPage('Этикетки Tarmaq', `${effW}x${effH}`);
-  }, [labelsQueue.length, effW, effH, onNotify]);
+  }, [labelsQueue, effW, effH, onNotify]);
 
-  useHotkeys({ F9: handlePrint }, true);
+  useHotkeys({ F9: () => void handlePrint() }, true);
 
-  const hiddenInPreview = labelsQueue.length - PREVIEW_LIMIT;
+  const previewLimit = isPhone ? 2 : 8;
+  const hiddenInPreview = labelsQueue.length - previewLimit;
 
   return (
     <>
-      <div className="space-y-3">
-        <div className="t-toolbar" data-tour="labels-options">
-          <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
-            <div className="relative flex-1 min-w-[200px] max-w-sm">
-              <Search className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                aria-label="Поиск товара"
-                placeholder="Название или код"
-                className="t-input w-full !pl-9"
-                onKeyDown={(e) => {
-                  // сканер в поле поиска: код и Enter
-                  if (e.key === 'Enter' && /^\d{8,}$/.test(normalizeBarcode(query.trim()))) {
-                    e.preventDefault();
-                    addByBarcode(query);
-                    setQuery('');
-                  }
-                }}
-              />
-            </div>
-            <ScanButton onCode={addByBarcode} title="Добавить товар сканом" />
+      <div className="screen-fill space-y-3">
+        <div className="t-toolbar !justify-start" data-tour="labels-options">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              aria-label="Поиск товара"
+              placeholder="Название или код"
+              className="t-input w-full !pl-9"
+              onKeyDown={(e) => {
+                // сканер в поле поиска: код и Enter
+                if (e.key === 'Enter' && /^\d{8,}$/.test(normalizeBarcode(query.trim()))) {
+                  e.preventDefault();
+                  addByBarcode(query);
+                  setQuery('');
+                }
+              }}
+            />
+          </div>
+          <ScanButton onCode={addByBarcode} title="Выбрать товар сканом" />
 
-            <SegmentedControl
-              label="Размер этикетки"
-              size="md"
+          <div className="max-sm:w-full flex items-center gap-2">
+            <Select<string>
+              ariaLabel="Размер этикетки"
               value={template.sizePreset}
               onChange={(v) => {
                 const p = LABEL_SIZE_PRESETS.find((x) => x.id === v);
                 if (p) updateTemplate({ ...template, sizePreset: p.id, widthMm: p.w, heightMm: p.h });
-                else setDesignOpen(true);
+                else {
+                  updateTemplate({ ...template, sizePreset: 'custom' });
+                  setDesignOpen(true);
+                }
               }}
-            >
-              {LABEL_SIZE_PRESETS.map((p) => (
-                <SegmentedControlItem key={p.id} value={p.id} label={p.label} />
-              ))}
-              <SegmentedControlItem
-                value="custom"
-                label={template.sizePreset === 'custom' ? `${template.widthMm}×${template.heightMm}` : 'Свой'}
-              />
-            </SegmentedControl>
-
-            <SegmentedControl
-              label="Какой штрихкод"
-              size="md"
+              className="max-sm:flex-1 min-w-0 sm:w-[140px]"
+              options={[
+                ...LABEL_SIZE_PRESETS.map((p) => ({ value: p.id as string, label: `${p.label} мм` })),
+                template.sizePreset === 'custom'
+                  ? { value: 'custom', label: `${template.widthMm}×${template.heightMm} мм` }
+                  : { value: 'custom', label: 'Свой размер' }
+              ]}
+            />
+            <Select<LabelTemplate['codeType']>
+              ariaLabel="Какой штрихкод печатать"
               value={codeType}
-              onChange={(v) => updateTemplate({ ...template, codeType: v as LabelTemplate['codeType'] })}
+              onChange={(v) => updateTemplate({ ...template, codeType: v })}
+              className="max-sm:flex-1 min-w-0 sm:w-[140px]"
+              options={[
+                { value: 'unit', label: 'На штуку' },
+                { value: 'box', label: 'На коробку' }
+              ]}
+            />
+            <button
+              type="button"
+              onClick={() => setDesignOpen(true)}
+              aria-label="Макет этикетки"
+              title="Макет этикетки: что печатать, размер шрифта, порядок строк"
+              className="t-btn-secondary shrink-0 max-xl:!w-12 max-xl:!px-0"
             >
-              <SegmentedControlItem value="unit" label="На штуку" />
-              <SegmentedControlItem value="box" label="На коробку" />
-            </SegmentedControl>
+              <LayoutTemplate className="h-5 w-5 xl:h-4 xl:w-4" />
+              <span className="max-xl:hidden">Макет</span>
+            </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button type="button" onClick={() => setDesignOpen(true)} className="t-btn-secondary">
-              <LayoutTemplate className="h-4 w-4" />
-              <span>Макет этикетки</span>
-            </button>
-            <button type="button" disabled={labelsQueue.length === 0} onClick={handlePrint} className="t-btn-primary">
-              <Printer className="h-4 w-4" />
-              {labelsQueue.length > 0 ? `Печать · ${labelsQueue.length}` : 'Печать'}
-            </button>
-          </div>
+          <button
+            type="button"
+            disabled={labelsQueue.length === 0}
+            onClick={() => void handlePrint()}
+            className="t-btn-primary max-lg:hidden"
+          >
+            <Printer className="h-4 w-4" />
+            {labelsQueue.length > 0 ? `Напечатать ${labelsCount(labelsQueue.length)}` : 'Напечатать'}
+          </button>
         </div>
 
         <LabelDesigner
@@ -295,75 +283,96 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
           onChange={updateTemplate}
           onClose={() => {
             setDesignOpen(false);
-            void flushSave();
+            void saveNow();
           }}
           products={products}
-          preferredIds={Object.keys(selected).map(Number)}
+          preferredIds={order}
           storeLogo={settings?.store_logo}
           companyName={settings?.company_name}
           saveState={saveState}
+          onRetrySave={() => void saveNow()}
         />
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
           <section className="lg:col-span-7 t-panel overflow-hidden" data-tour="labels-list">
-            <div className="h-12 px-4 border-b border-line flex items-center justify-between gap-3">
-              <h2 className="section-title">Что печатаем</h2>
-              <div className="flex items-center gap-4">
-                {labelsQueue.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setSelected({})}
-                    className="text-[14px] font-medium text-muted hover:text-ink cursor-pointer"
-                  >
-                    Очистить
-                  </button>
-                )}
-                {printable.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={toggleAll}
-                    className="text-[14px] font-medium text-accent cursor-pointer"
-                  >
-                    {allSelected ? 'Снять все' : 'Выбрать все'}
-                  </button>
-                )}
-              </div>
+            <div className="px-3 py-2 sm:px-4 border-b border-line flex items-center justify-between gap-3">
+              <SegmentedControl
+                label="Какие товары показать"
+                size="md"
+                value={tab}
+                onChange={(v) => {
+                  setTab(v as 'all' | 'picked');
+                  setQuery('');
+                }}
+              >
+                <SegmentedControlItem value="all" label="Все" />
+                <SegmentedControlItem value="picked" label={picked.length > 0 ? `Выбранные (${picked.length})` : 'Выбранные'} />
+              </SegmentedControl>
+              {tab === 'picked' && picked.length > 0 ? (
+                <button type="button" onClick={clearAll} className="min-h-11 text-[14px] font-medium text-accent cursor-pointer">
+                  Очистить
+                </button>
+              ) : printable.length > 0 ? (
+                <button type="button" onClick={toggleAll} className="min-h-11 text-[14px] font-medium text-accent cursor-pointer">
+                  {allSelected ? 'Снять все' : 'Выбрать все'}
+                </button>
+              ) : null}
             </div>
 
-            <div className="max-h-[calc(100vh-240px)] overflow-auto">
+            <div className="lg:max-h-[calc(100vh-240px)] lg:overflow-auto">
               <table className="t-table">
-                <thead>
+                <thead className="max-sm:hidden">
                   <tr>
-                    <th className="w-10 text-center">
-                      <span className="sr-only">Выбрано</span>
+                    <th className="w-10">
+                      <span className="sr-only">Выбран</span>
                     </th>
                     <th className="text-left">Товар</th>
-                    <th className="text-left w-40 hidden sm:table-cell">
-                      {codeType === 'box' ? 'Штрихкод коробки' : 'Штрихкод'}
-                    </th>
-                    <th className="text-right w-20">Копий</th>
+                    <th className="text-left w-40">{codeType === 'box' ? 'Штрихкод коробки' : 'Штрихкод'}</th>
+                    <th className="text-right">Этикеток</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filtered.length === 0 && (
                     <tr>
-                      <td colSpan={4} className="text-center !py-10 text-[14px] text-muted">
-                        Ничего не найдено
+                      <td colSpan={4} className="text-center !py-12 text-[14px] text-muted">
+                        {query.trim() ? (
+                          'Ничего не найдено'
+                        ) : tab === 'picked' ? (
+                          <>
+                            <div className="text-[16px] font-semibold text-ink">Пока ничего не выбрано</div>
+                            <div className="mt-1">Отсканируйте товар или отметьте его в списке</div>
+                          </>
+                        ) : (
+                          'Товаров пока нет'
+                        )}
                       </td>
                     </tr>
                   )}
-                  {filtered.map((p) => {
+                  {page.shown.map((p) => {
                     const code = labelCode(p, codeType);
-                    const count = code ? selected[p.id] || 0 : 0;
-                    const isChecked = count > 0;
+                    const count = selected[p.id] || 0;
+                    const isChecked = count > 0 && Boolean(code);
+                    const noCode = codeType === 'box' ? 'Нет штрихкода коробки' : 'Нет штрихкода';
+                    const copies = isChecked && (
+                      <NumberStepper value={count} label={`Этикеток: ${p.name}`} max={MAX_COPIES} onCommit={(n) => setCount(p.id, n)} />
+                    );
                     return (
                       <tr
                         key={p.id}
-                        onClick={() => code && toggleProduct(p.id)}
+                        ref={(el) => {
+                          rowRefs.current[p.id] = el;
+                        }}
+                        onClick={() => {
+                          if (code) setCount(p.id, count > 0 ? 0 : 1);
+                          else if (count > 0) setCount(p.id, 0);
+                          else onNotify?.('info', noCode, 'Добавьте его в карточке товара, и этикетку можно будет напечатать');
+                        }}
                         aria-disabled={!code}
-                        className={!code ? 'text-faint' : `cursor-pointer ${isChecked ? 't-row-active' : ''}`}
+                        className={`cursor-pointer scroll-mt-24 scroll-mb-40 ${code ? '' : 'text-faint'} ${
+                          flash?.id === p.id ? (flash.n % 2 ? 'receipt-row-flash-a' : 'receipt-row-flash-b') : ''
+                        }`}
                       >
-                        <td className="text-center">
+                        <td className="w-10 max-sm:align-top max-sm:!pt-[17px] max-sm:!pr-0">
                           <span
                             className={`inline-flex h-[22px] w-[22px] items-center justify-center rounded-full align-middle transition-colors ${
                               isChecked
@@ -376,56 +385,50 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
                             {isChecked && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
                           </span>
                         </td>
-                        <td className="w-full max-w-0">
-                          <div className={`truncate ${code ? 'font-medium text-ink' : ''}`}>{p.name}</div>
-                          {!code && (
-                            <div className="text-[12px]">
-                              {codeType === 'box' ? 'Нет штрихкода коробки' : 'Нет штрихкода и артикула'}
+                        <td className="w-full max-w-0 max-sm:!py-2.5">
+                          <div className={`line-clamp-2 leading-snug ${code ? 'font-medium text-ink' : ''}`}>{showName(productLabel(p))}</div>
+                          <div className={`text-[13px] tabular-nums ${code ? 'sm:hidden text-muted' : ''}`}>{code || noCode}</div>
+                          {isPhone && copies && (
+                            <div className="mt-2 flex items-center justify-between gap-3" onClick={(e) => e.stopPropagation()}>
+                              <span className="text-[14px] text-muted">Этикеток</span>
+                              {copies}
                             </div>
                           )}
                         </td>
-                        <td className="text-[13px] text-muted tabular-nums hidden sm:table-cell">{code}</td>
-                        <td className="text-right" onClick={(e) => e.stopPropagation()}>
-                          {isChecked && (
-                            <CopiesInput
-                              value={count}
-                              label={`Копий: ${p.name}`}
-                              onCommit={(n) => setSelected((prev) => ({ ...prev, [p.id]: n }))}
-                            />
-                          )}
+                        <td className="text-[13px] text-muted tabular-nums max-sm:hidden">{code}</td>
+                        <td className="text-right max-sm:hidden" onClick={(e) => isChecked && e.stopPropagation()}>
+                          {!isPhone && copies}
                         </td>
                       </tr>
                     );
                   })}
+                  <MoreRow rest={page.rest} onMore={page.more} colSpan={4} />
                 </tbody>
               </table>
             </div>
           </section>
 
           <section
-            className={`lg:col-span-5 t-panel overflow-hidden ${labelsQueue.length === 0 ? 'max-lg:hidden' : ''}`}
+            className={`lg:col-span-5 t-panel overflow-hidden ${labelsQueue.length === 0 || tab === 'all' ? 'max-lg:hidden' : ''}`}
             data-tour="labels-preview"
           >
-            <div className="h-12 px-4 border-b border-line flex items-center justify-between">
-              <h2 className="section-title">Так будет на этикетке</h2>
-              <span className="flex items-center gap-3">
-                <span className="text-[13px] text-muted tabular-nums">{effW}×{effH} мм</span>
-                <button
-                  type="button"
-                  onClick={() => setDesignOpen(true)}
-                  className="text-[14px] font-medium text-accent cursor-pointer"
-                >
-                  Изменить макет
-                </button>
-              </span>
+            <div className="h-14 px-4 border-b border-line flex items-center justify-between gap-3">
+              <h2 className="section-title truncate">Так напечатается</h2>
+              <button
+                type="button"
+                onClick={() => setDesignOpen(true)}
+                className="min-h-11 text-[14px] font-medium text-accent cursor-pointer whitespace-nowrap"
+              >
+                Изменить макет
+              </button>
             </div>
 
-            <div className="p-4 bg-fill min-h-[280px]">
+            <div className="p-4 bg-fill min-h-[200px]">
               {labelsQueue.length === 0 ? (
-                <div className="py-16 text-center text-[14px] text-muted">Отметьте товары, и здесь появятся этикетки</div>
+                <div className="py-14 text-center text-[14px] text-muted">Выберите товары, и здесь появятся этикетки</div>
               ) : (
                 <div className="flex flex-wrap gap-3 justify-center sm:justify-start">
-                  {labelsQueue.slice(0, PREVIEW_LIMIT).map((item) => (
+                  {labelsQueue.slice(0, previewLimit).map((item) => (
                     <ThermalLabel
                       key={item.key}
                       product={item.product}
@@ -436,7 +439,7 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
                     />
                   ))}
                   {hiddenInPreview > 0 && (
-                    <div className="self-center text-[14px] text-muted tabular-nums">и ещё {hiddenInPreview}</div>
+                    <div className="self-center text-[14px] text-muted tabular-nums">и ещё {hiddenInPreview.toLocaleString('ru-RU')}</div>
                   )}
                 </div>
               )}
@@ -446,14 +449,10 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
 
         {/* Телефон: кнопка печати всегда под пальцем, без прокрутки наверх */}
         {labelsQueue.length > 0 && (
-          <div className="lg:hidden sticky bottom-[calc(3.5rem+env(safe-area-inset-bottom,0px)+10px)] z-20">
-            <button
-              type="button"
-              onClick={handlePrint}
-              className="t-btn-primary w-full !h-14 !rounded-[16px] !text-[17px] shadow-[0_8px_24px_rgba(15,30,54,0.18)]"
-            >
+          <div className="lg:hidden screen-bar">
+            <button type="button" onClick={() => void handlePrint()} className="t-btn-primary thumb-btn w-full">
               <Printer className="h-5 w-5" />
-              Печать · {labelsQueue.length}
+              Напечатать {labelsCount(labelsQueue.length)}
             </button>
           </div>
         )}
@@ -461,7 +460,7 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
 
       {createPortal(
         <div id="print-labels-root">
-          {labelsQueue.map((item) => (
+          {forPrint.map((item) => (
             <ThermalLabel
               key={item.key}
               product={item.product}

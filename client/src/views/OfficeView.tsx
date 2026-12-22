@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { useFreshKeys } from '../hooks/useFreshKeys';
 import { OrderPayBadge, PayIcon, payIconModeOfMethod } from '../components/PayIcon';
-import { FileText, History, Printer, QrCode, Search, SlidersHorizontal, UserPlus, Users, Wallet } from 'lucide-react';
-import type { Client, ClientPrice, DebtTransaction, Order, OrderItem, PriceTier, Product, Settings } from '../types';
+import { ChevronRight, Plus, Printer, Search } from 'lucide-react';
+import type { Client, ClientPrice, DebtTransaction, Order, OrderItem, Product, Settings } from '../types';
 import {
   apiFetch,
   formatDateTime,
@@ -14,14 +14,20 @@ import {
   orderStatusMeta,
   orderVersion,
   passUrl,
-  paymentMethodLabel
+  paymentMethodLabel,
+  productLabel,
+  whenInline,
+  showName
 } from '../lib/api';
+import { formatPhone } from '../lib/auth';
+import { matchesPhone, matchesProduct, searchTokens } from '../lib/search';
 import { useHotkeys } from '../hooks/useHotkeys';
-import { MAX_PRICE, cleanPhoneInput, phoneError } from '../lib/limits';
+import { MAX_PRICE } from '../lib/limits';
 import { InvoiceA4Modal } from '../components/InvoiceA4Modal';
 import { QrCodeImg } from '../components/QrCodeImg';
-import { KpiCard, TarmaqModal } from '../components/ui';
-import { Segmented } from '../components/Select';
+import { FormGroup, FormRow, KpiCard, MoreRow, TarmaqModal, useIsPhone, useListPart } from '../components/ui';
+import { NewClientSheet } from '../components/NewClientSheet';
+import { Select } from '../components/Select';
 import { confirmDialog } from '../components/ConfirmDialog';
 
 interface OfficeViewProps {
@@ -46,14 +52,17 @@ const PAY_CHOICES: { id: PayChoice; label: string }[] = [
 ];
 
 const STATUS_FILTERS = [
-  { key: 'all', label: 'Все' },
-  { key: 'new', label: 'К оплате' },
-  { key: 'ready', label: 'К выдаче' },
-  { key: 'issued', label: 'Выдано' },
-  { key: 'debt', label: 'С долгом' }
+  { value: 'all', label: 'Все накладные' },
+  { value: 'new', label: 'Ждут оплаты' },
+  { value: 'ready', label: 'К выдаче' },
+  { value: 'today', label: 'Оплачены сегодня' },
+  { value: 'issued', label: 'Выданы' },
+  { value: 'debt', label: 'С долгом' }
 ] as const;
 
-type StatusFilter = (typeof STATUS_FILTERS)[number]['key'];
+type StatusFilter = (typeof STATUS_FILTERS)[number]['value'];
+
+const paidToday = (o: Order) => o.status !== 'cancelled' && o.paid_amount > 0 && isToday(o.processed_at || o.created_at);
 
 /** Как накладная оплачена сейчас — для формы «Изменить оплату» */
 function currentChoice(order: Order): PayChoice | null {
@@ -80,6 +89,7 @@ export function OfficeView({
   onRefreshAll,
   onNotify
 }: OfficeViewProps) {
+  const isPhone = useIsPhone();
   const [tab, setTab] = useState<'orders' | 'clients'>('orders');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [onlyDebtors, setOnlyDebtors] = useState(false);
@@ -104,7 +114,9 @@ export function OfficeView({
   const [repayNote, setRepayNote] = useState('');
   const [savingRepay, setSavingRepay] = useState(false);
 
-  const [ledgerClient, setLedgerClient] = useState<Client | null>(null);
+  // Карточка клиента: долг, телефон, свои цены и история
+  const [cardId, setCardId] = useState<number | null>(null);
+  const cardClient = clients.find((c) => c.id === cardId) ?? null;
   const [ledgerRows, setLedgerRows] = useState<DebtTransaction[] | null>(null);
 
   const [pricesClient, setPricesClient] = useState<Client | null>(null);
@@ -112,10 +124,6 @@ export function OfficeView({
   const [priceSearch, setPriceSearch] = useState('');
 
   const [newClientOpen, setNewClientOpen] = useState(false);
-  const [ncName, setNcName] = useState('');
-  const [ncPhone, setNcPhone] = useState('');
-  const [ncCity, setNcCity] = useState('');
-  const [ncTier, setNcTier] = useState<PriceTier>('wholesale');
 
   const searchRef = useRef<HTMLInputElement | null>(null);
 
@@ -138,6 +146,8 @@ export function OfficeView({
     return orders.filter((o) => {
       if (statusFilter === 'debt') {
         if (o.debt_amount <= 0 || o.status === 'cancelled') return false;
+      } else if (statusFilter === 'today') {
+        if (!paidToday(o)) return false;
       } else if (statusFilter !== 'all' && o.status !== statusFilter) {
         return false;
       }
@@ -149,13 +159,19 @@ export function OfficeView({
       );
     });
   }, [orders, statusFilter, search]);
+  const orderPage = useListPart(filteredOrders, `${statusFilter}|${search}`);
 
   const filteredClients = useMemo(() => {
     const q = search.trim().toLowerCase();
     return clients.filter((c) => {
       if (onlyDebtors && (c.debt || 0) <= 0) return false;
       if (!q) return true;
-      return c.name.toLowerCase().includes(q) || c.city.toLowerCase().includes(q) || c.phone.toLowerCase().includes(q);
+      return (
+        c.name.toLowerCase().includes(q) ||
+        c.city.toLowerCase().includes(q) ||
+        c.phone.toLowerCase().includes(q) ||
+        matchesPhone(c.phone, q)
+      );
     });
   }, [clients, onlyDebtors, search]);
 
@@ -170,9 +186,7 @@ export function OfficeView({
     return {
       waiting: active.filter((o) => o.status === 'new').length,
       ready: active.filter((o) => o.status === 'ready').length,
-      paidToday: active
-        .filter((o) => o.paid_amount > 0 && isToday(o.processed_at || o.created_at))
-        .reduce((s, o) => s + o.paid_amount, 0),
+      paidToday: active.filter(paidToday).reduce((s, o) => s + o.paid_amount, 0),
       totalDebt: clients.reduce((s, c) => s + (c.debt || 0), 0),
       debtors: clients.filter((c) => (c.debt || 0) > 0).length
     };
@@ -198,6 +212,12 @@ export function OfficeView({
       cancelled = true;
     };
   }, [liveSig]);
+
+  /** Нажали на показатель: накладные этого вида; ещё раз — снова все */
+  const toggleOrders = (filter: StatusFilter) => {
+    setStatusFilter(tab === 'orders' && statusFilter === filter ? 'all' : filter);
+    setTab('orders');
+  };
 
   const openOrder = async (orderId: number, printAfter = false) => {
     try {
@@ -238,7 +258,7 @@ export function OfficeView({
         if (target) openOrder(target.id);
       } else {
         const target = filteredClients[highlightIdx];
-        if (target) openLedger(target);
+        if (target) openCard(target);
       }
     }
   };
@@ -370,6 +390,7 @@ export function OfficeView({
         left > 0 ? `${repayClient.name}: осталось ${formatTenge(left)}` : `${repayClient.name}: долг закрыт`
       );
       setRepayClient(null);
+      if (cardId === repayClient.id) void loadLedger(repayClient.id);
     } catch (err) {
       onNotify('error', 'Не удалось принять оплату', err instanceof Error ? err.message : undefined);
     } finally {
@@ -377,15 +398,18 @@ export function OfficeView({
     }
   };
 
-  const openLedger = async (client: Client) => {
-    setLedgerClient(client);
-    setLedgerRows(null);
+  const loadLedger = async (clientId: number) => {
     try {
-      const res = await apiFetch<{ transactions: DebtTransaction[] }>(`/api/clients/${client.id}/ledger`);
+      const res = await apiFetch<{ transactions: DebtTransaction[] }>(`/api/clients/${clientId}/ledger`);
       setLedgerRows(res.transactions);
     } catch {
       setLedgerRows([]);
     }
+  };
+  const openCard = (client: Client) => {
+    setCardId(client.id);
+    setLedgerRows(null);
+    void loadLedger(client.id);
   };
 
   const customPriceOf = (clientId: number, productId: number) =>
@@ -423,123 +447,116 @@ export function OfficeView({
     }
   };
 
-  const createClient = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!ncName.trim()) return;
-    const phoneProblem = phoneError(ncPhone);
-    if (phoneProblem) {
-      onNotify('error', phoneProblem);
-      return;
-    }
-    try {
-      await apiFetch('/api/clients', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: ncName.trim(),
-          phone: ncPhone.trim(),
-          city: ncCity.trim(),
-          price_tier: ncTier
-        })
-      });
-      await onRefreshAll();
-      setNewClientOpen(false);
-      onNotify('success', 'Клиент добавлен', ncName.trim());
-      setNcName('');
-      setNcPhone('');
-      setNcCity('');
-      setNcTier('wholesale');
-    } catch (err) {
-      onNotify('error', 'Клиент не добавлен', err instanceof Error ? err.message : undefined);
-    }
-  };
-
   const visiblePriceProducts = useMemo(() => {
-    const q = priceSearch.trim().toLowerCase();
-    if (!q) return products;
-    return products.filter((p) => p.name.toLowerCase().includes(q) || (p.sku || '').toLowerCase().includes(q));
+    const tokens = searchTokens(priceSearch);
+    return products.filter((p) => matchesProduct(p, tokens));
   }, [products, priceSearch]);
 
   const orderClient = order?.client_id ? clients.find((c) => c.id === order.client_id) ?? null : null;
 
   return (
     <div className="space-y-3">
+      {/* Число и есть фильтр: нажали — в списке ровно эти накладные или клиенты */}
       <div className="kpi-strip grid-cols-2 lg:grid-cols-4" data-tour="office-kpi">
         <KpiCard
           label="Ждут оплаты"
           value={String(kpis.waiting)}
-          hint="Склад не выдаст, пока не оплачено"
+          hint="Склад пока не выдаст"
           tone={kpis.waiting > 0 ? 'warning' : 'default'}
+          selected={tab === 'orders' && statusFilter === 'new'}
+          onClick={() => toggleOrders('new')}
         />
-        <KpiCard label="К выдаче" value={String(kpis.ready)} hint="Оплачены, ждут склад" />
-        <KpiCard label="Принято сегодня" value={formatTenge(kpis.paidToday)} />
+        <KpiCard
+          label="К выдаче"
+          value={String(kpis.ready)}
+          hint="Оплачены, ждут склад"
+          selected={tab === 'orders' && statusFilter === 'ready'}
+          onClick={() => toggleOrders('ready')}
+        />
+        <KpiCard
+          label="Принято сегодня"
+          value={formatTenge(kpis.paidToday)}
+          hint="Наличные, Kaspi и карта"
+          selected={tab === 'orders' && statusFilter === 'today'}
+          onClick={() => toggleOrders('today')}
+        />
         <KpiCard
           label="Долг клиентов"
           value={formatTenge(kpis.totalDebt)}
           hint={kpis.debtors > 0 ? `Должников: ${kpis.debtors}` : 'Никто не должен'}
           tone={kpis.totalDebt > 0 ? 'danger' : 'default'}
-          progress={clients.length > 0 ? kpis.debtors / clients.length : 0}
+          selected={tab === 'clients' && onlyDebtors}
+          onClick={() => {
+            setOnlyDebtors(!(tab === 'clients' && onlyDebtors));
+            setTab('clients');
+          }}
         />
       </div>
 
       <div className="t-toolbar">
-        <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
-          <div data-tour="office-tabs" className="max-w-full overflow-x-auto no-scrollbar">
-            <SegmentedControl
-              label="Раздел заказов и клиентов"
-              size="md"
-              value={tab}
-              onChange={(v) => setTab(v as 'orders' | 'clients')}
-            >
-              <SegmentedControlItem value="orders" label="Накладные" icon={<FileText className="h-3.5 w-3.5" />} />
-              <SegmentedControlItem value="clients" label="Клиенты и долги" icon={<Users className="h-3.5 w-3.5" />} />
-            </SegmentedControl>
-          </div>
+        <div data-tour="office-tabs" className="max-sm:w-full">
+          <SegmentedControl
+            label="Раздел заказов и клиентов"
+            size="md"
+            layout={isPhone ? 'fill' : 'hug'}
+            value={tab}
+            onChange={(v) => {
+              setTab(v as 'orders' | 'clients');
+              setSearch('');
+            }}
+          >
+            <SegmentedControlItem value="orders" label="Накладные" />
+            <SegmentedControlItem value="clients" label="Клиенты" />
+          </SegmentedControl>
+        </div>
 
-          <div className="relative flex-1 min-w-[200px] max-w-md" data-tour="office-search">
-            <Search className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              ref={searchRef}
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={handleSearchKeyDown}
-              aria-label={tab === 'orders' ? 'Поиск накладной' : 'Поиск клиента'}
-              placeholder={tab === 'orders' ? 'Номер, клиент или продавец' : 'Название, город или телефон'}
-              className="t-input w-full !pl-9"
-            />
-          </div>
+        <div className="relative flex-1 min-w-0" data-tour="office-search">
+          <Search className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            ref={searchRef}
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={handleSearchKeyDown}
+            aria-label={tab === 'orders' ? 'Поиск накладной' : 'Поиск клиента'}
+            placeholder={isPhone ? 'Поиск' : tab === 'orders' ? 'Номер или клиент' : 'Имя или телефон'}
+            className="t-input w-full !pl-9"
+          />
         </div>
 
         {tab === 'orders' ? (
-          <div className="max-w-full overflow-x-auto no-scrollbar">
-            <div className="w-max">
-              <SegmentedControl
-                label="Фильтр статуса накладных"
-                size="md"
-                value={statusFilter}
-                onChange={(v) => setStatusFilter(v as StatusFilter)}
-              >
-                {STATUS_FILTERS.map((f) => (
-                  <SegmentedControlItem key={f.key} value={f.key} label={f.label} />
-                ))}
-              </SegmentedControl>
-            </div>
-          </div>
+          <Select<StatusFilter>
+            ariaLabel="Какие накладные показать"
+            title="Какие накладные показать"
+            value={statusFilter}
+            onChange={setStatusFilter}
+            className="w-[172px] sm:w-[190px]"
+            options={[...STATUS_FILTERS]}
+          />
         ) : (
-          <div className="flex items-center gap-2">
+          <>
+            {!isPhone && (
+              <Select<'all' | 'debtors'>
+                ariaLabel="Каких клиентов показать"
+                value={onlyDebtors ? 'debtors' : 'all'}
+                onChange={(v) => setOnlyDebtors(v === 'debtors')}
+                className="w-[190px]"
+                options={[
+                  { value: 'all', label: 'Все клиенты' },
+                  { value: 'debtors', label: 'Только должники' }
+                ]}
+              />
+            )}
             <button
               type="button"
-              onClick={() => setOnlyDebtors((v) => !v)}
-              aria-pressed={onlyDebtors}
-              className={`t-btn-secondary ${onlyDebtors ? 'is-on-danger' : ''}`}
+              onClick={() => setNewClientOpen(true)}
+              aria-label="Новый клиент"
+              className="t-btn-primary max-sm:!w-12 max-sm:!px-0"
             >
-              Только должники ({kpis.debtors})
+              <Plus className="h-5 w-5 sm:h-4 sm:w-4" />
+              <span className="max-sm:hidden">Новый клиент</span>
             </button>
-            <button type="button" onClick={() => setNewClientOpen(true)} className="t-btn-primary">
-              <UserPlus className="h-4 w-4" />
-              Клиент
-            </button>
-          </div>
+          </>
         )}
       </div>
 
@@ -551,11 +568,11 @@ export function OfficeView({
                 <tr>
                   <th className="text-left">Накладная</th>
                   <th className="text-left">Клиент</th>
-                  <th className="text-left max-[1360px]:hidden">Создана</th>
+                  <th className="text-left max-[1440px]:hidden">Создана</th>
                   <th className="text-left">Статус</th>
-                  <th className="text-left max-[1360px]:hidden">Оплата</th>
+                  <th className="text-left max-[1440px]:hidden">Оплата</th>
                   <th className="text-right">Сумма</th>
-                  <th className="text-right max-[1360px]:hidden">Долг</th>
+                  <th className="text-right max-[1440px]:hidden">Долг</th>
                   <th className="w-px" />
                 </tr>
               </thead>
@@ -567,7 +584,7 @@ export function OfficeView({
                     </td>
                   </tr>
                 ) : (
-                  filteredOrders.map((o, idx) => {
+                  orderPage.shown.map((o, idx) => {
                     const st = orderStatusMeta(o.status);
                     const cancelled = o.status === 'cancelled';
                     return (
@@ -583,11 +600,12 @@ export function OfficeView({
                       >
                         <td className={`font-semibold tabular-nums whitespace-nowrap max-sm:hidden ${cancelled ? 'text-muted' : 'text-ink'}`}>
                           {o.order_number}
-                          <div className="min-[1360px]:hidden text-[12px] font-normal text-muted">{formatWhen(o.created_at)}</div>
+                          <div className="min-[1440px]:hidden text-[12px] font-normal text-muted">{formatWhen(o.created_at)}</div>
                         </td>
-                        <td className="w-full max-w-0 max-sm:!py-2.5">
-                          <div className="sm:hidden text-[12px] text-muted tabular-nums">
-                            {o.order_number} · {formatWhen(o.created_at)}
+                        <td className="w-full max-w-0 max-sm:!py-2.5 max-sm:!pl-4">
+                          <div className="sm:hidden flex gap-x-2 text-[12px] text-muted tabular-nums">
+                            <span>{o.order_number}</span>
+                            <span>{formatWhen(o.created_at)}</span>
                           </div>
                           <div className={`truncate max-sm:font-semibold ${cancelled ? 'text-muted' : 'text-ink'}`}>{o.client_name}</div>
                           <div className="sm:hidden mt-1 flex flex-wrap gap-1">
@@ -595,56 +613,137 @@ export function OfficeView({
                             {!cancelled && <OrderPayBadge order={o} />}
                           </div>
                         </td>
-                        <td data-l="Создана" className="text-[13px] text-muted tabular-nums whitespace-nowrap max-[1360px]:hidden">
+                        <td data-l="Создана" className="text-[13px] text-muted tabular-nums whitespace-nowrap max-[1440px]:hidden">
                           {formatWhen(o.created_at)}
                         </td>
                         <td data-l="Статус" className="max-sm:hidden">
                           <div className="flex flex-col items-start gap-1">
                             <span className={`t-badge ${st.badgeClass} whitespace-nowrap`}>{st.label}</span>
                             {!cancelled && (
-                              <span className="min-[1360px]:hidden">
+                              <span className="min-[1440px]:hidden">
                                 <OrderPayBadge order={o} />
                               </span>
                             )}
                           </div>
                         </td>
-                        <td data-l="Оплата" className="max-[1360px]:hidden">
+                        <td data-l="Оплата" className="max-[1440px]:hidden">
                           {!cancelled && <OrderPayBadge order={o} />}
                         </td>
                         <td
                           data-l="Сумма"
-                          className={`text-right font-semibold tabular-nums whitespace-nowrap ${
+                          className={`text-right font-semibold tabular-nums whitespace-nowrap max-sm:!pr-4 ${
                             cancelled ? 'text-muted line-through' : 'text-ink'
                           }`}
                         >
-                          <span className="inline-block max-w-[160px] truncate align-bottom" title={formatTenge(o.total_amount)}>
+                          <span className="inline-block max-w-[160px] max-sm:max-w-[124px] truncate align-bottom" title={formatTenge(o.total_amount)}>
                             {formatTenge(o.total_amount)}
                           </span>
                           {o.debt_amount > 0 && !cancelled && (
-                            <div className="min-[1360px]:hidden text-[12px] font-semibold text-danger">долг {formatTenge(o.debt_amount)}</div>
+                            <div className="min-[1440px]:hidden text-[12px] font-semibold text-danger">долг {formatTenge(o.debt_amount)}</div>
                           )}
                         </td>
-                        <td data-l="Долг" className="text-right tabular-nums whitespace-nowrap font-semibold text-danger max-[1360px]:hidden">
+                        <td data-l="Долг" className="text-right tabular-nums whitespace-nowrap font-semibold text-danger max-[1440px]:hidden">
                           {o.debt_amount > 0 && o.status !== 'cancelled' ? formatTenge(o.debt_amount) : ''}
                         </td>
                         <td className="text-right whitespace-nowrap max-sm:hidden">
-                          <div className="inline-flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                          <ChevronRight className="lg:hidden h-5 w-5 text-faint inline-block" aria-hidden="true" />
+                          <div className="max-lg:hidden inline-flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                             <button
                               type="button"
                               onClick={() => openOrder(o.id, true)}
                               aria-label={`Печать накладной ${o.order_number}`}
-                              title="Печать A4"
-                              className="t-btn-secondary t-btn-sm !px-2.5 max-[1360px]:hidden"
+                              title="Напечатать накладную"
+                              className="t-btn-secondary t-btn-sm !px-2.5 max-[1440px]:hidden"
                             >
                               <Printer className="h-4 w-4 text-muted" />
                             </button>
                             <button
                               type="button"
                               onClick={() => openOrder(o.id)}
-                              className={`${o.status === 'new' ? 't-btn-primary' : 't-btn-secondary max-[1360px]:hidden'} t-btn-sm`}
+                              className={`t-btn-secondary t-btn-sm ${o.status === 'new' ? 'is-tint' : ''}`}
                             >
                               {o.status === 'new' ? 'Принять оплату' : 'Открыть'}
                             </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+                <MoreRow rest={orderPage.rest} onMore={orderPage.more} colSpan={8} />
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+        <div className="t-panel overflow-hidden" data-tour="office-list">
+          <div className="lg:max-h-[calc(100vh-280px)] lg:overflow-auto">
+            <table className="t-table">
+              <thead className="max-sm:hidden">
+                <tr>
+                  <th className="text-left">Клиент</th>
+                  <th className="text-left max-[1200px]:hidden">Город</th>
+                  <th className="text-left">Телефон</th>
+                  <th className="text-left max-[1200px]:hidden">Цены</th>
+                  <th className="text-right">Долг</th>
+                  <th className="w-px" />
+                </tr>
+              </thead>
+              <tbody>
+                {filteredClients.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="text-center !py-10 text-[14px] text-muted">
+                      {search.trim() ? 'Никого не нашли' : onlyDebtors ? 'Никто не должен' : 'Клиентов пока нет'}
+                    </td>
+                  </tr>
+                ) : (
+                  filteredClients.map((c, idx) => {
+                    const prices = c.price_tier === 'bulk' ? 'Крупный опт' : 'Опт';
+                    return (
+                      <tr
+                        key={c.id}
+                        onClick={() => {
+                          setActiveIndex(idx);
+                          openCard(c);
+                        }}
+                        className={`cursor-pointer ${idx === highlightIdx ? 't-row-active' : ''}`}
+                      >
+                        <td className="text-ink max-sm:w-full max-sm:max-w-0 max-sm:!py-2.5">
+                          <div className="font-semibold leading-snug max-sm:line-clamp-2">{c.name}</div>
+                          <div className="min-[1201px]:hidden truncate text-[13px] text-muted">
+                            {[c.city, prices.toLowerCase(), c.custom_prices_count ? `своих цен: ${c.custom_prices_count}` : '']
+                              .filter(Boolean)
+                              .join(', ')}
+                          </div>
+                        </td>
+                        <td className="text-[13px] text-muted max-[1200px]:hidden">{c.city}</td>
+                        <td className="text-[13px] text-muted tabular-nums whitespace-nowrap max-sm:hidden">{formatPhone(c.phone)}</td>
+                        <td className="text-[13px] text-ink whitespace-nowrap max-[1200px]:hidden">
+                          {prices}
+                          {c.custom_prices_count ? <span className="text-muted">, своих цен: {c.custom_prices_count}</span> : null}
+                        </td>
+                        <td
+                          className={`text-right tabular-nums whitespace-nowrap ${
+                            c.debt > 0 ? 'font-semibold text-danger' : 'text-[13px] text-muted'
+                          }`}
+                        >
+                          {c.debt > 0 ? formatTenge(c.debt) : 'не должен'}
+                        </td>
+                        <td className="text-right whitespace-nowrap max-sm:!pl-0">
+                          <div className="inline-flex items-center gap-2">
+                            {c.debt > 0 && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openRepay(c);
+                                }}
+                                className="t-btn-secondary t-btn-sm is-tint max-sm:hidden"
+                              >
+                                Принять оплату
+                              </button>
+                            )}
+                            <ChevronRight className="h-4 w-4 text-faint" aria-hidden="true" />
                           </div>
                         </td>
                       </tr>
@@ -655,200 +754,102 @@ export function OfficeView({
             </table>
           </div>
         </div>
-      ) : (
-        <div className="t-panel overflow-hidden" data-tour="office-list">
-          <div className="lg:max-h-[calc(100vh-280px)] lg:overflow-auto">
-            <table className="t-table t-table-stack stack-one">
-              <thead>
-                <tr>
-                  <th className="text-left">Клиент</th>
-                  <th className="text-left max-xl:hidden">Город</th>
-                  <th className="text-left">Телефон</th>
-                  <th className="text-left max-xl:hidden">Цены</th>
-                  <th className="text-right">Долг</th>
-                  <th className="w-px" />
-                </tr>
-              </thead>
-              <tbody>
-                {filteredClients.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="text-center !py-10 text-[14px] text-muted">
-                      {search.trim() || onlyDebtors ? 'Никого не нашли' : 'Клиентов пока нет'}
-                    </td>
-                  </tr>
-                ) : (
-                  filteredClients.map((c, idx) => (
-                    <tr
-                      key={c.id}
-                      onClick={() => setActiveIndex(idx)}
-                      className={idx === highlightIdx ? 't-row-active' : ''}
-                    >
-                      <td className="text-ink">
-                        <div className="font-semibold">{c.name}</div>
-                        <div className="xl:hidden text-[12px] text-muted">
-                          {[c.city, c.price_tier === 'bulk' ? 'Крупный опт' : 'Опт', c.custom_prices_count ? `спеццен: ${c.custom_prices_count}` : '']
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </div>
-                      </td>
-                      <td data-l="Город" className="text-[13px] text-muted max-xl:hidden">
-                        {c.city}
-                      </td>
-                      <td data-l="Телефон" className="text-[13px] text-muted tabular-nums whitespace-nowrap">
-                        {c.phone}
-                      </td>
-                      <td data-l="Цены" className="text-[13px] text-ink whitespace-nowrap max-xl:hidden">
-                        {c.price_tier === 'bulk' ? 'Крупный опт' : 'Опт'}
-                        {c.custom_prices_count ? (
-                          <span className="text-muted"> · спеццен: {c.custom_prices_count}</span>
-                        ) : null}
-                      </td>
-                      <td
-                        data-l="Долг"
-                        className={`text-right tabular-nums whitespace-nowrap ${
-                          c.debt > 0 ? 'font-semibold text-danger' : 'text-muted'
-                        }`}
-                      >
-                        {c.debt > 0 ? formatTenge(c.debt) : 'нет'}
-                      </td>
-                      <td className="text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5">
-                          {c.debt > 0 && (
-                            <button type="button" onClick={() => openRepay(c)} className="t-btn-primary t-btn-sm">
-                              <Wallet className="h-4 w-4" />
-                              Погасить
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => openCustomPrices(c)}
-                            aria-label={`Цены: ${c.name}`}
-                            title="Свои цены клиента"
-                            className="t-btn-secondary t-btn-sm max-xl:!px-2.5"
-                          >
-                            <SlidersHorizontal className="h-4 w-4 text-muted" />
-                            <span className="max-xl:hidden">Цены</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openLedger(c)}
-                            aria-label={`История: ${c.name}`}
-                            title="История долга и оплат"
-                            className="t-btn-secondary t-btn-sm max-xl:!px-2.5"
-                          >
-                            <History className="h-4 w-4 text-muted" />
-                            <span className="max-xl:hidden">История</span>
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
       )}
 
       {/* Накладная */}
       <TarmaqModal
         open={Boolean(selected && !invoiceOpen && !qrOpen)}
+        grouped
         title={order ? `Накладная ${order.order_number}` : ''}
         subtitle={order?.client_name}
-        icon={<FileText className="h-5 w-5" />}
-        maxWidthClass="max-w-2xl"
+        maxWidthClass="max-w-xl"
         onClose={closeOrder}
         footer={
-          order && (
-            <div className="w-full flex flex-wrap items-center justify-between gap-2 max-sm:flex-col-reverse max-sm:items-stretch">
-              {order.status === 'new' || order.status === 'ready' ? (
-                <button type="button" onClick={cancelOrder} className="t-btn-danger max-sm:!bg-transparent max-sm:!h-10">
-                  Отменить накладную
-                </button>
-              ) : (
-                <span className="max-sm:hidden" />
-              )}
-              <div className="flex flex-wrap gap-2 max-sm:grid max-sm:grid-cols-2">
-                <button type="button" onClick={() => setQrOpen(true)} className="t-btn-secondary">
-                  <QrCode className="h-4 w-4 text-muted" />
-                  QR для клиента
-                </button>
+          order &&
+          (showPayForm ? (
+            <>
+              {editingPayment && (
                 <button
                   type="button"
-                  onClick={() => setInvoiceOpen(true)}
-                  className={order.payment_status === 'unpaid' && order.status !== 'cancelled' ? 't-btn-secondary' : 't-btn-primary'}
+                  onClick={() => setEditingPayment(false)}
+                  disabled={savingPayment}
+                  className="t-btn-secondary !bg-fill-2"
                 >
-                  <Printer className="h-4 w-4" />
-                  Печать A4
+                  Не менять
                 </button>
-              </div>
-            </div>
-          )
+              )}
+              <button
+                type="button"
+                onClick={confirmPayment}
+                disabled={!payChoice || savingPayment || unchanged || (payChoice === 'partial' && !partialValid)}
+                className="t-btn-primary tabular-nums"
+              >
+                {savingPayment ? 'Проводим…' : payButtonLabel}
+              </button>
+            </>
+          ) : (
+            <>
+              {order.status !== 'cancelled' && (
+                <button type="button" onClick={() => setQrOpen(true)} className="t-btn-secondary !bg-fill-2">
+                  QR для клиента
+                </button>
+              )}
+              <button type="button" onClick={() => setInvoiceOpen(true)} className="t-btn-primary">
+                <Printer className="h-4 w-4" />
+                Напечатать
+              </button>
+            </>
+          ))
         }
       >
         {selected && order && (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-muted">
-              <span>
-                {formatDateTime(order.created_at)} · продавец {order.seller_name}
-              </span>
-              <span className={`t-badge ${orderStatusMeta(order.status).badgeClass}`}>
-                {orderStatusMeta(order.status).label}
-              </span>
-            </div>
-
+          <div className="form-stack">
             {order.status === 'cancelled' ? (
-              <div className="rounded-[14px] bg-fill px-4 py-3 text-[14px] text-muted">
-                Накладная отменена. Склад её не выдаст.
-              </div>
+              <div className="form-box px-4 py-3.5 text-[15px] text-muted">Накладная отменена. Склад её не выдаст.</div>
             ) : showPayForm ? (
-              <section className="rounded-[16px] border border-line p-4 space-y-3" aria-labelledby="office-pay-title">
-                <div className="flex items-baseline justify-between gap-3">
-                  <h4 id="office-pay-title" className="text-[15px] font-semibold text-ink">
-                    {editingPayment ? 'Изменить оплату' : 'Как платит клиент'}
-                  </h4>
-                  <span className="text-[24px] font-bold tracking-tight tabular-nums text-ink whitespace-nowrap">
-                    {formatTenge(total)}
-                  </span>
+              <FormGroup
+                title={editingPayment ? 'Изменить оплату' : 'Как платит клиент'}
+                note={
+                  !order.client_id
+                    ? '«В долг» и «Частично» недоступны разовому покупателю.'
+                    : payChoice === 'debt'
+                    ? `Вся сумма добавится к долгу клиента${
+                        orderClient && orderClient.debt > 0 ? `, сейчас он ${formatTenge(orderClient.debt)}` : ''
+                      }.`
+                    : payChoice === 'partial'
+                    ? partialSum >= total
+                      ? 'Это вся сумма. Выберите, чем заплатили.'
+                      : `В долг запишется ${formatTenge(Math.max(0, total - partialSum))}.`
+                    : undefined
+                }
+              >
+                <div className="px-4 pt-3.5 pb-4">
+                  <div className="text-[30px] font-bold leading-9 tracking-tight tabular-nums text-ink">{formatTenge(total)}</div>
+                  <div className="mt-3 grid grid-cols-6 gap-0.5 rounded-[12px] bg-fill-2 p-0.5" role="radiogroup" aria-label="Способ оплаты">
+                    {PAY_CHOICES.map((m) => {
+                      const needsClient = (m.id === 'debt' || m.id === 'partial') && !order.client_id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={payChoice === m.id}
+                          disabled={needsClient || savingPayment}
+                          title={needsClient ? 'Только для клиента из базы' : undefined}
+                          onClick={() => pickChoice(m.id)}
+                          className={`t-tab justify-center gap-1.5 !h-11 !px-2 disabled:opacity-35 disabled:cursor-not-allowed ${
+                            m.id === 'debt' || m.id === 'partial' ? 'col-span-3' : 'col-span-2'
+                          } ${payChoice === m.id ? 't-tab-active' : ''}`}
+                        >
+                          <PayIcon mode={m.id} className="h-[18px] w-[18px] shrink-0" />
+                          {m.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-                <div className="grid grid-cols-6 gap-0.5 rounded-[12px] bg-fill-2 p-0.5" role="radiogroup" aria-label="Способ оплаты">
-                  {PAY_CHOICES.map((m) => {
-                    const needsClient = (m.id === 'debt' || m.id === 'partial') && !order.client_id;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={payChoice === m.id}
-                        disabled={needsClient || savingPayment}
-                        title={needsClient ? 'Только для клиента из базы' : undefined}
-                        onClick={() => pickChoice(m.id)}
-                        className={`t-tab justify-center gap-1.5 !h-11 !px-2 disabled:opacity-35 disabled:cursor-not-allowed ${
-                          m.id === 'debt' || m.id === 'partial' ? 'col-span-3' : 'col-span-2'
-                        } ${payChoice === m.id ? 't-tab-active' : ''}`}
-                      >
-                        <PayIcon mode={m.id} className="h-[18px] w-[18px] shrink-0" />
-                        {m.label}
-                      </button>
-                    );
-                  })}
-                </div>
-                {!order.client_id && (
-                  <p className="text-[13px] text-muted">
-                    «В долг» и «Частично» недоступны разовому покупателю.
-                  </p>
-                )}
-                {payChoice === 'debt' && (
-                  <p className="text-[13px] text-muted">
-                    Вся сумма добавится к долгу клиента
-                    {orderClient && orderClient.debt > 0 ? ` (сейчас ${formatTenge(orderClient.debt)})` : ''}.
-                  </p>
-                )}
                 {payChoice === 'partial' && (
-                  <div className="flex flex-wrap items-center gap-3">
-                    <label htmlFor="office-partial" className="text-[14px] text-ink">
-                      Оплачено сейчас
-                    </label>
+                  <FormRow label="Оплачено сейчас, ₸" htmlFor="office-partial">
                     <input
                       id="office-partial"
                       ref={partialRef}
@@ -864,59 +865,33 @@ export function OfficeView({
                           confirmPayment();
                         }
                       }}
-                      className={`t-input w-36 font-semibold tabular-nums ${partialValid ? '' : 'field-attention'}`}
+                      placeholder="Введите сумму"
+                      className="t-input w-full tabular-nums !font-semibold"
                     />
-                    <span className="text-[13px] text-muted tabular-nums">
-                      {partialSum >= total
-                        ? 'Это вся сумма. Выберите способ оплаты'
-                        : `в долг ${formatTenge(Math.max(0, total - partialSum))}`}
-                    </span>
-                  </div>
+                  </FormRow>
                 )}
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={confirmPayment}
-                    disabled={!payChoice || savingPayment || unchanged || (payChoice === 'partial' && !partialValid)}
-                    className="t-btn-primary flex-1 !h-11"
-                  >
-                    {savingPayment ? 'Проводим…' : payButtonLabel}
-                  </button>
-                  {editingPayment && (
-                    <button
-                      type="button"
-                      onClick={() => setEditingPayment(false)}
-                      disabled={savingPayment}
-                      className="t-btn-secondary !h-11"
-                    >
-                      Отмена
-                    </button>
-                  )}
-                </div>
-              </section>
+              </FormGroup>
             ) : (
-              <section className="rounded-[16px] border border-line px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="text-[13px] text-muted">Оплата</div>
-                  <div className="text-[15px] font-semibold text-ink tabular-nums flex items-center gap-2 mt-0.5">
-                    <OrderPayBadge order={order} showUnpaid />
-                    {order.payment_status === 'paid' && <span>{formatTenge(order.paid_amount)}</span>}
-                    {order.payment_status === 'debt' && (
-                      <span className="text-danger">{formatTenge(order.debt_amount)}</span>
-                    )}
-                    {order.payment_status === 'partial' && (
-                      <span>
-                        {formatTenge(order.paid_amount)} ·{' '}
-                        <span className="text-danger">в долг {formatTenge(order.debt_amount)}</span>
-                      </span>
-                    )}
+              <FormGroup
+                note={
+                  order.status === 'issued' && order.debt_amount > 0
+                    ? 'Товар выдан. Когда клиент принесёт деньги, примите оплату долга.'
+                    : undefined
+                }
+              >
+                <div className="flex items-center gap-3 px-4 py-3.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[30px] font-bold leading-9 tracking-tight tabular-nums text-ink">{formatTenge(total)}</div>
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-[15px] tabular-nums">
+                      <OrderPayBadge order={order} showUnpaid />
+                      {order.payment_status === 'partial' && <span className="text-ink">оплачено {formatTenge(order.paid_amount)}</span>}
+                      {order.debt_amount > 0 && <span className="font-semibold text-danger">в долг {formatTenge(order.debt_amount)}</span>}
+                    </div>
                   </div>
-                  {order.status === 'issued' && order.debt_amount > 0 && (
-                    <div className="text-[12px] text-muted mt-0.5">Товар выдан. Долг гасится во вкладке «Клиенты и долги»</div>
-                  )}
+                  <span className={`t-badge shrink-0 ${orderStatusMeta(order.status).badgeClass}`}>{orderStatusMeta(order.status).label}</span>
                 </div>
                 {order.status !== 'issued' ? (
-                  <button type="button" onClick={startEditPayment} className="t-btn-secondary">
+                  <button type="button" onClick={startEditPayment} className="form-more font-medium text-accent">
                     Изменить оплату
                   </button>
                 ) : (
@@ -929,57 +904,65 @@ export function OfficeView({
                         closeOrder();
                         openRepay(orderClient);
                       }}
-                      className="t-btn-secondary"
+                      className="form-more font-medium text-accent"
                     >
-                      <Wallet className="h-4 w-4 text-muted" />
-                      Погасить долг
+                      Принять оплату долга
                     </button>
                   )
                 )}
-              </section>
+              </FormGroup>
             )}
 
-            <div className="rounded-[14px] border border-line overflow-hidden">
-              <table className="t-table">
-                <thead>
-                  <tr>
-                    <th className="text-left">Товар</th>
-                    <th className="text-left w-16 hidden sm:table-cell">Полка</th>
-                    <th className="text-right w-20 hidden sm:table-cell">Кол-во</th>
-                    <th className="text-right w-24 hidden sm:table-cell">Цена</th>
-                    <th className="text-right w-28">Сумма</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {selected.items.map((it) => (
-                    <tr key={it.id}>
-                      <td className="text-ink">
-                        {it.product_name}
-                        <div className="sm:hidden text-[13px] text-muted tabular-nums">
-                          {it.qty} {it.unit} × {formatTenge(it.unit_price)}
-                        </div>
-                      </td>
-                      <td className="hidden sm:table-cell">{it.shelf && <span className="t-shelf">{it.shelf}</span>}</td>
-                      <td className="text-right tabular-nums whitespace-nowrap hidden sm:table-cell">
-                        {it.qty} {it.unit}
-                      </td>
-                      <td className="text-right tabular-nums text-muted whitespace-nowrap hidden sm:table-cell">
-                        {formatTenge(it.unit_price)}
-                      </td>
-                      <td className="text-right tabular-nums font-semibold text-ink whitespace-nowrap">
-                        {formatTenge(it.line_total)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <FormGroup title={`Товары: ${selected.items.length}`}>
+              {selected.items.map((it) => (
+                <div key={it.id} className="form-item">
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[15px] leading-snug text-ink">{showName(it.product_name)}</span>
+                    <span className="mt-0.5 flex flex-wrap items-center gap-2 text-[13px] text-muted tabular-nums">
+                      {it.shelf && <span className="t-shelf">{it.shelf}</span>}
+                      {it.qty.toLocaleString('ru-RU')} {it.unit} × {formatTenge(it.unit_price)}
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-[15px] font-semibold tabular-nums text-ink">{formatTenge(it.line_total)}</span>
+                </div>
+              ))}
+            </FormGroup>
 
-            {order.comment && (
-              <div className="text-[14px] text-ink">
-                <span className="text-muted">Комментарий: </span>
-                {order.comment}
+            <FormGroup>
+              <div className="form-item text-[15px]">
+                <span className="text-ink">Создана</span>
+                <span className="ml-auto text-right text-muted tabular-nums">{formatDateTime(order.created_at)}</span>
               </div>
+              <div className="form-item text-[15px]">
+                <span className="text-ink">Продавец</span>
+                <span className="ml-auto min-w-0 truncate text-right text-muted">{order.seller_name}</span>
+              </div>
+              {order.comment && (
+                <div className="form-item items-start text-[15px]">
+                  <span className="text-ink">Комментарий</span>
+                  <span className="ml-auto min-w-0 text-right text-muted [overflow-wrap:anywhere]">{order.comment}</span>
+                </div>
+              )}
+            </FormGroup>
+
+            {(showPayForm || order.status === 'new' || order.status === 'ready') && (
+              <FormGroup>
+                {showPayForm && (
+                  <>
+                    <button type="button" onClick={() => setQrOpen(true)} className="form-more font-medium text-accent">
+                      QR для клиента
+                    </button>
+                    <button type="button" onClick={() => setInvoiceOpen(true)} className="form-more font-medium text-accent">
+                      Напечатать
+                    </button>
+                  </>
+                )}
+                {(order.status === 'new' || order.status === 'ready') && (
+                  <button type="button" onClick={cancelOrder} className="form-more font-medium text-danger">
+                    Отменить накладную
+                  </button>
+                )}
+              </FormGroup>
             )}
           </div>
         )}
@@ -992,7 +975,6 @@ export function OfficeView({
           items={selected.items}
           client={selected.client}
           settings={settings}
-          onSettingsSaved={() => void onRefreshAll()}
           onClose={() => setInvoiceOpen(false)}
           onNotify={(title, detail) => onNotify('info', title, detail)}
         />
@@ -1001,345 +983,260 @@ export function OfficeView({
       {/* QR-пропуск */}
       <TarmaqModal
         open={Boolean(selected && qrOpen)}
+        grouped
         title="QR для клиента"
         subtitle={order ? `Накладная ${order.order_number}` : undefined}
-        icon={<QrCode className="h-5 w-5" />}
         maxWidthClass="max-w-sm"
         onClose={() => setQrOpen(false)}
         footer={
           order && (
-            <a href={passUrl(order.qr_token)} target="_blank" rel="noreferrer" className="t-btn-secondary w-full">
+            <a href={passUrl(order.qr_token)} target="_blank" rel="noreferrer" className="t-btn-secondary !bg-fill-2 w-full">
               Открыть страницу клиента
             </a>
           )
         }
       >
         {order && (
-          <div className="text-center space-y-3">
-            <p className="text-[14px] text-muted">Клиент фотографирует код и показывает его на складе</p>
-            <div className="flex justify-center">
-              <div className="rounded-[14px] border border-line p-3 bg-white">
-                <QrCodeImg value={passUrl(order.qr_token)} size={200} alt={`QR накладной ${order.order_number}`} />
-              </div>
+          <FormGroup note="Клиент фотографирует код и показывает его на складе.">
+            <div className="flex justify-center py-6">
+              <QrCodeImg value={passUrl(order.qr_token)} size={220} alt={`QR накладной ${order.order_number}`} />
             </div>
+          </FormGroup>
+        )}
+      </TarmaqModal>
+
+      {/* Карточка клиента */}
+      <TarmaqModal
+        open={Boolean(cardClient) && !repayClient && !pricesClient}
+        grouped
+        title={cardClient?.name ?? ''}
+        subtitle={cardClient ? [cardClient.city, cardClient.price_tier === 'bulk' ? 'крупный опт' : 'опт'].filter(Boolean).join(', ') : undefined}
+        maxWidthClass="max-w-lg"
+        onClose={() => setCardId(null)}
+        footer={
+          cardClient &&
+          cardClient.debt > 0 && (
+            <button type="button" onClick={() => openRepay(cardClient)} className="t-btn-primary">
+              Принять оплату долга
+            </button>
+          )
+        }
+      >
+        {cardClient && (
+          <div className="form-stack">
+            <FormGroup>
+              <div className="px-4 pt-3.5 pb-3">
+                <div className="text-[13px] text-muted">Долг</div>
+                <div
+                  className={`text-[30px] font-bold leading-9 tracking-tight tabular-nums ${cardClient.debt > 0 ? 'text-danger' : 'text-ink'}`}
+                >
+                  {cardClient.debt > 0 ? formatTenge(cardClient.debt) : 'Не должен'}
+                </div>
+              </div>
+              {cardClient.phone && (
+                <a href={`tel:${cardClient.phone.replace(/[^+\d]/g, '')}`} className="form-more">
+                  <span className="text-ink">Телефон</span>
+                  <span className="ml-auto tabular-nums text-accent">{formatPhone(cardClient.phone)}</span>
+                </a>
+              )}
+              <button type="button" onClick={() => openCustomPrices(cardClient)} className="form-more">
+                <span className="text-ink">Свои цены</span>
+                <span className="ml-auto text-muted">{cardClient.custom_prices_count || 'нет'}</span>
+                <ChevronRight className="h-4 w-4 text-faint" aria-hidden="true" />
+              </button>
+            </FormGroup>
+
+            <FormGroup title="Долг и оплаты">
+              {ledgerRows === null ? (
+                <div className="px-4 py-8 text-center text-[15px] text-muted">Загружаем…</div>
+              ) : ledgerRows.length === 0 ? (
+                <div className="px-4 py-8 text-center text-[15px] text-muted">В долг ничего не брал</div>
+              ) : (
+                ledgerRows.map((tx) => (
+                  <div key={tx.id} className="form-item">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[15px] text-ink">{tx.note || LEDGER_LABELS[tx.type]}</span>
+                      <span className="flex items-center gap-1.5 text-[13px] text-muted tabular-nums">
+                        {tx.type === 'repayment' && tx.payment_method && (
+                          <PayIcon mode={payIconModeOfMethod(tx.payment_method)} className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        <span className="truncate">
+                          {tx.type === 'repayment' && tx.payment_method
+                            ? `${paymentMethodLabel(tx.payment_method)}, ${whenInline(tx.created_at)}`
+                            : formatWhen(tx.created_at)}
+                        </span>
+                      </span>
+                    </span>
+                    <span
+                      className={`shrink-0 text-[15px] font-semibold tabular-nums ${
+                        tx.type === 'order_debt' ? 'text-danger' : tx.type === 'repayment' ? 'text-success' : 'text-muted'
+                      }`}
+                    >
+                      {tx.type === 'order_debt' ? '+' : '−'}
+                      {formatTenge(tx.amount)}
+                    </span>
+                  </div>
+                ))
+              )}
+            </FormGroup>
           </div>
         )}
       </TarmaqModal>
 
-      {/* Погашение долга */}
+      {/* Клиент принёс деньги */}
       <TarmaqModal
         open={Boolean(repayClient)}
-        title="Погашение долга"
+        grouped
+        title="Оплата долга"
         subtitle={repayClient?.name}
-        icon={<Wallet className="h-5 w-5" />}
         maxWidthClass="max-w-md"
         onClose={() => setRepayClient(null)}
         footer={
           <>
-            <button type="button" onClick={() => setRepayClient(null)} className="t-btn-secondary">
+            <button type="button" onClick={() => setRepayClient(null)} className="t-btn-secondary !bg-fill-2 max-sm:hidden">
               Отмена
             </button>
-            <button type="submit" form="repay-debt-form" disabled={!repayValid || savingRepay} className="t-btn-primary">
+            <button type="submit" form="repay-debt-form" disabled={!repayValid || savingRepay} className="t-btn-primary tabular-nums">
               {savingRepay ? 'Сохраняем…' : repayValid ? `Принять ${formatTenge(repaySum)}` : 'Принять'}
             </button>
           </>
         }
       >
         {repayClient && (
-          <form id="repay-debt-form" onSubmit={handleRepay} className="space-y-4">
-            <div className="flex items-baseline justify-between rounded-[14px] bg-fill px-4 py-3">
-              <span className="text-[14px] text-muted">Долг сейчас</span>
-              <span className="text-[20px] font-bold tabular-nums text-danger">{formatTenge(repayClient.debt)}</span>
-            </div>
-            <div>
-              <label htmlFor="repay-amount" className="t-label">
-                Сколько принимаем, ₸
-              </label>
-              <input
-                id="repay-amount"
-                type="number"
-                inputMode="numeric"
-                required
-                min={1}
-                max={Math.round(repayClient.debt)}
-                value={repayAmount}
-                onChange={(e) => setRepayAmount(e.target.value)}
-                className={`t-input w-full font-semibold tabular-nums ${repayTooMuch ? '!border-danger' : ''}`}
-              />
-              <div className={`mt-1.5 text-[13px] tabular-nums ${repayTooMuch ? 'text-danger' : 'text-muted'}`}>
-                {repayTooMuch
-                  ? `Больше долга. Максимум ${formatTenge(repayClient.debt)}`
-                  : repaySum > 0 && repaySum < repayClient.debt
-                  ? `Останется ${formatTenge(repayClient.debt - repaySum)}`
-                  : repaySum > 0
-                  ? 'Долг будет закрыт полностью'
-                  : ' '}
+          <form id="repay-debt-form" noValidate onSubmit={handleRepay} className="form-stack">
+            <FormGroup
+              note={
+                repayTooMuch ? (
+                  <span className="text-danger">Это больше долга. Можно принять до {formatTenge(repayClient.debt)}.</span>
+                ) : repaySum > 0 && repaySum < repayClient.debt ? (
+                  `Останется должен ${formatTenge(repayClient.debt - repaySum)}.`
+                ) : repaySum > 0 ? (
+                  'Долг закроется полностью.'
+                ) : (
+                  'Введите, сколько клиент принёс.'
+                )
+              }
+            >
+              <div className="form-item text-[15px]">
+                <span className="text-ink">Долг сейчас</span>
+                <span className="ml-auto font-semibold tabular-nums text-danger">{formatTenge(repayClient.debt)}</span>
               </div>
-            </div>
-            <div>
-              <span className="t-label">Способ оплаты</span>
-              <div className="grid grid-cols-3 gap-1.5">
-                {(
-                  [
-                    { id: 'cash', label: 'Наличные' },
-                    { id: 'kaspi', label: 'Kaspi' },
-                    { id: 'card', label: 'Карта' }
-                  ] as const
-                ).map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setRepayMethod(m.id)}
-                    className={`h-10 rounded-[10px] text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                      repayMethod === m.id ? 'bg-navy text-white' : 'bg-fill text-ink hover:bg-fill-2'
-                    }`}
-                  >
-                    <PayIcon mode={m.id} className="h-4 w-4" />
-                    {m.label}
-                  </button>
-                ))}
+              <FormRow label="Принимаем, ₸" htmlFor="repay-amount">
+                <input
+                  id="repay-amount"
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={Math.round(repayClient.debt)}
+                  value={repayAmount}
+                  onFocus={(e) => e.target.select()}
+                  onChange={(e) => setRepayAmount(e.target.value)}
+                  className={`t-input w-full tabular-nums !font-semibold ${repayTooMuch ? '!text-danger' : ''}`}
+                />
+              </FormRow>
+            </FormGroup>
+            <FormGroup title="Чем платит">
+              <div className="p-3">
+                <div className="grid grid-cols-3 gap-0.5 rounded-[12px] bg-fill-2 p-0.5" role="radiogroup" aria-label="Чем платит">
+                  {(
+                    [
+                      { id: 'cash', label: 'Наличные' },
+                      { id: 'kaspi', label: 'Kaspi' },
+                      { id: 'card', label: 'Карта' }
+                    ] as const
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={repayMethod === m.id}
+                      onClick={() => setRepayMethod(m.id)}
+                      className={`t-tab justify-center gap-1.5 !h-11 !px-2 ${repayMethod === m.id ? 't-tab-active' : ''}`}
+                    >
+                      <PayIcon mode={m.id} className="h-[18px] w-[18px] shrink-0" />
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
-            <div>
-              <label htmlFor="repay-note" className="t-label">
-                Комментарий
-              </label>
-              <input
-                id="repay-note"
-                value={repayNote}
-                onChange={(e) => setRepayNote(e.target.value)}
-                placeholder="Необязательно"
-                className="t-input w-full"
-              />
-            </div>
+              <FormRow label="Комментарий" htmlFor="repay-note">
+                <input
+                  id="repay-note"
+                  value={repayNote}
+                  maxLength={200}
+                  onChange={(e) => setRepayNote(e.target.value)}
+                  placeholder="Необязательно"
+                  className="t-input w-full"
+                />
+              </FormRow>
+            </FormGroup>
           </form>
         )}
       </TarmaqModal>
 
-      {/* История долга */}
-      <TarmaqModal
-        open={Boolean(ledgerClient)}
-        title="История долга"
-        subtitle={ledgerClient?.name}
-        icon={<History className="h-5 w-5" />}
-        maxWidthClass="max-w-lg"
-        onClose={() => setLedgerClient(null)}
-      >
-        {ledgerClient && (
-          <div className="space-y-3">
-            <div className="flex items-baseline justify-between rounded-[14px] bg-fill px-4 py-3">
-              <span className="text-[14px] text-muted">Долг сейчас</span>
-              <span
-                className={`text-[18px] font-bold tabular-nums ${ledgerClient.debt > 0 ? 'text-danger' : 'text-ink'}`}
-              >
-                {ledgerClient.debt > 0 ? formatTenge(ledgerClient.debt) : 'Нет долга'}
-              </span>
-            </div>
-            {ledgerRows === null ? (
-              <div className="py-8 text-center text-[14px] text-muted">Загружаем…</div>
-            ) : ledgerRows.length === 0 ? (
-              <div className="py-8 text-center text-[14px] text-muted">Операций с долгом не было</div>
-            ) : (
-              <ul className="divide-y divide-line">
-                {ledgerRows.map((tx) => {
-                  const plus = tx.type === 'order_debt';
-                  return (
-                    <li key={tx.id} className="flex items-center justify-between gap-3 py-2.5">
-                      <div className="min-w-0">
-                        <div className="text-[14px] text-ink truncate">{tx.note || LEDGER_LABELS[tx.type]}</div>
-                        <div className="text-[12px] text-muted tabular-nums flex items-center gap-1.5">
-                          {tx.type === 'repayment' && tx.payment_method && (
-                            <PayIcon mode={payIconModeOfMethod(tx.payment_method)} className="h-3.5 w-3.5" />
-                          )}
-                          <span className="truncate">
-                            {formatDateTime(tx.created_at)}
-                            {tx.type === 'repayment' && tx.payment_method && ` · ${paymentMethodLabel(tx.payment_method)}`}
-                          </span>
-                        </div>
-                      </div>
-                      <span
-                        className={`shrink-0 text-[15px] font-semibold tabular-nums ${
-                          plus ? 'text-danger' : tx.type === 'repayment' ? 'text-success' : 'text-muted'
-                        }`}
-                      >
-                        {plus ? '+' : '−'}
-                        {formatTenge(tx.amount)}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-        )}
-      </TarmaqModal>
-
-      {/* Спеццены */}
+      {/* Свои цены клиента */}
       <TarmaqModal
         open={Boolean(pricesClient)}
-        title="Цены для клиента"
-        subtitle={
-          pricesClient
-            ? `${pricesClient.name} · ${pricesClient.price_tier === 'bulk' ? 'крупный опт' : 'опт'}`
-            : undefined
-        }
-        icon={<SlidersHorizontal className="h-5 w-5" />}
-        maxWidthClass="max-w-2xl"
+        grouped
+        title="Свои цены"
+        subtitle={pricesClient ? `${pricesClient.name}, ${pricesClient.price_tier === 'bulk' ? 'крупный опт' : 'опт'}` : undefined}
+        maxWidthClass="max-w-xl"
         onClose={() => setPricesClient(null)}
       >
         {pricesClient && (
-          <div className="space-y-3">
-            <p className="text-[13px] text-muted">
-              Впишите свою цену — она сохранится, когда уйдёте из поля. Пустое поле — обычная цена из прайса.
-            </p>
+          <div className="form-stack">
             <div className="relative">
               <Search className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="search"
                 value={priceSearch}
                 onChange={(e) => setPriceSearch(e.target.value)}
-                placeholder="Найти товар"
+                placeholder="Название или код"
                 aria-label="Найти товар"
-                className="t-input w-full !pl-9"
+                className="t-input w-full !pl-9 !bg-white"
               />
             </div>
-            <div className="rounded-[14px] border border-line overflow-hidden">
-              <table className="t-table">
-                <thead>
-                  <tr>
-                    <th className="text-left">Товар</th>
-                    <th className="text-right w-28">По прайсу</th>
-                    <th className="text-right w-36">Своя цена</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visiblePriceProducts.map((p) => {
-                    const base = pricesClient.price_tier === 'bulk' ? p.bulk_price : p.wholesale_price;
-                    const saved = customPriceOf(pricesClient.id, p.id);
-                    return (
-                      <tr key={p.id}>
-                        <td className="text-ink">{p.name}</td>
-                        <td
-                          className={`text-right tabular-nums whitespace-nowrap ${
-                            saved !== undefined ? 'text-muted line-through' : 'text-muted'
-                          }`}
-                        >
-                          {formatTenge(base)}
-                        </td>
-                        <td className="text-right">
-                          <input
-                            type="number"
-                            inputMode="numeric"
-                            min={0}
-                            max={MAX_PRICE}
-                            data-clamp
-                            aria-label={`Своя цена: ${p.name}`}
-                            value={priceDrafts[p.id] ?? ''}
-                            onChange={(e) => setPriceDrafts((prev) => ({ ...prev, [p.id]: e.target.value }))}
-                            onBlur={() => saveCustomPrice(p.id)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-                            }}
-                            placeholder="—"
-                            className={`t-input !h-9 w-28 text-right tabular-nums ${
-                              saved !== undefined ? 'font-semibold text-accent' : ''
-                            }`}
-                          />
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {visiblePriceProducts.length === 0 && (
-                    <tr>
-                      <td colSpan={3} className="text-center !py-8 text-[14px] text-muted">
-                        Ничего не найдено
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
+            <FormGroup note="Впишите цену, и она сохранится сразу. Если поле пустое, берётся цена из прайса.">
+              {visiblePriceProducts.map((p) => {
+                const base = pricesClient.price_tier === 'bulk' ? p.bulk_price : p.wholesale_price;
+                const saved = customPriceOf(pricesClient.id, p.id);
+                return (
+                  <div key={p.id} className="form-item">
+                    <label htmlFor={`cp-${p.id}`} className="min-w-0 flex-1">
+                      <span className="block text-[15px] leading-snug text-ink">{showName(productLabel(p))}</span>
+                      <span className={`block text-[13px] text-muted tabular-nums ${saved !== undefined ? 'line-through' : ''}`}>
+                        {formatTenge(base)}
+                      </span>
+                    </label>
+                    <input
+                      id={`cp-${p.id}`}
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      max={MAX_PRICE}
+                      data-clamp
+                      aria-label={`Своя цена: ${p.name}`}
+                      value={priceDrafts[p.id] ?? ''}
+                      onChange={(e) => setPriceDrafts((prev) => ({ ...prev, [p.id]: e.target.value }))}
+                      onBlur={() => saveCustomPrice(p.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                      }}
+                      placeholder="Своя, ₸"
+                      className={`t-input w-28 shrink-0 text-right tabular-nums ${saved !== undefined ? '!font-semibold text-accent' : ''}`}
+                    />
+                  </div>
+                );
+              })}
+              {visiblePriceProducts.length === 0 && (
+                <div className="px-4 py-8 text-center text-[15px] text-muted">Ничего не найдено</div>
+              )}
+            </FormGroup>
           </div>
         )}
       </TarmaqModal>
 
-      {/* Новый клиент */}
-      <TarmaqModal
-        open={newClientOpen}
-        title="Новый клиент"
-        icon={<UserPlus className="h-5 w-5" />}
-        maxWidthClass="max-w-md"
-        onClose={() => setNewClientOpen(false)}
-        footer={
-          <>
-            <button type="button" onClick={() => setNewClientOpen(false)} className="t-btn-secondary">
-              Отмена
-            </button>
-            <button type="submit" form="office-new-client-form" disabled={!ncName.trim()} className="t-btn-primary">
-              Добавить
-            </button>
-          </>
-        }
-      >
-        <form id="office-new-client-form" onSubmit={createClient} className="space-y-3">
-          <div>
-            <label htmlFor="nc-name" className="t-label">
-              ИП или ТОО
-            </label>
-            <input
-              id="nc-name"
-              required
-              autoFocus
-              value={ncName}
-              onChange={(e) => setNcName(e.target.value)}
-              placeholder="ИП «Береке»"
-              className="t-input w-full"
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="nc-phone" className="t-label">
-                Телефон
-              </label>
-              <input
-                id="nc-phone"
-                type="tel"
-                inputMode="tel"
-                autoComplete="tel"
-                value={ncPhone}
-                onChange={(e) => setNcPhone(cleanPhoneInput(e.target.value))}
-                placeholder="+7 707 123 45 67"
-                aria-invalid={ncPhone.trim() !== '' && phoneError(ncPhone) !== null}
-                className="t-input w-full tabular-nums"
-              />
-            </div>
-            <div>
-              <label htmlFor="nc-city" className="t-label">
-                Город
-              </label>
-              <input
-                id="nc-city"
-                value={ncCity}
-                onChange={(e) => setNcCity(e.target.value)}
-                placeholder="Алматы"
-                className="t-input w-full"
-              />
-            </div>
-          </div>
-          <div>
-            <span className="t-label">Цены</span>
-            <Segmented<PriceTier>
-              ariaLabel="Колонка цен"
-              value={ncTier}
-              onChange={setNcTier}
-              options={[
-                { value: 'wholesale', label: 'Опт' },
-                { value: 'bulk', label: 'Крупный опт' }
-              ]}
-            />
-          </div>
-        </form>
-      </TarmaqModal>
+      <NewClientSheet open={newClientOpen} onClose={() => setNewClientOpen(false)} onRefresh={onRefreshAll} onNotify={onNotify} />
     </div>
   );
 }

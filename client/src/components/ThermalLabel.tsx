@@ -30,6 +30,8 @@ function BarcodeSvg({ code, heightPx, showDigits, fontPx }: { code: string; heig
       displayValue: showDigits,
       fontSize: Math.max(8, Math.round(fontPx)),
       margin: 0,
+      // Запас под цифрами: без него на печати их низ срезался краем картинки
+      marginBottom: showDigits ? 2 : 0,
       textMargin: 0,
       background: '#ffffff',
       lineColor: '#000000'
@@ -44,7 +46,7 @@ function BarcodeSvg({ code, heightPx, showDigits, fontPx }: { code: string; heig
       }
     }
   }, [code, heightPx, showDigits, fontPx]);
-  return <svg ref={svgRef} className="max-w-full h-auto" />;
+  return <svg ref={svgRef} className="max-w-full h-auto overflow-visible" />;
 }
 
 export function labelCode(p: Product, codeType: LabelTemplate['codeType']): string | null {
@@ -75,7 +77,7 @@ export const ThermalLabel = forwardRef<
   const font = (e: LabelElement) => FONT[e.id][SIZE_IDX[e.size]] * k;
   const isBox = t.codeType === 'box';
   const unitPrice = t.priceKind === 'bulk' && product.bulk_price > 0 ? product.bulk_price : product.wholesale_price;
-  const details = [product.brand, product.variant].filter(Boolean).join(' · ');
+  const details = [product.brand, product.variant].filter(Boolean).join(', ');
 
   const available = (e: LabelElement) => {
     switch (e.id) {
@@ -100,7 +102,7 @@ export const ThermalLabel = forwardRef<
             ev.stopPropagation();
             onSelect(e.id);
           },
-          className: `cursor-pointer rounded-[2px] ${selectedId === e.id ? 'outline outline-2 outline-offset-1 outline-accent' : 'hover:outline hover:outline-1 hover:outline-accent/50'}`
+          className: `receipt-part ${selectedId === e.id ? 'is-selected' : ''}`
         }
       : { className: '' };
 
@@ -119,7 +121,11 @@ export const ThermalLabel = forwardRef<
         );
       case 'name':
         return (
-          <span key={e.id} onClick={p.onClick} className={`leading-tight min-w-0 ${LINE_CLAMP[t.nameLines]} ${weight} ${p.className}`} style={style}>
+          <span key={e.id} onClick={p.onClick} className={`leading-tight min-w-0 ${LINE_CLAMP[t.nameLines]} ${weight} ${p.className}`}
+            // Высота строки — целое число пикселей: дробная при печати округлялась вверх,
+            // и под названием проступали верхушки букв следующей строки
+            style={{ ...style, lineHeight: `${Math.ceil(font(e) * 1.2)}px` }}
+          >
             {product.name}
           </span>
         );
@@ -132,7 +138,7 @@ export const ThermalLabel = forwardRef<
       case 'box':
         return (
           <span key={e.id} onClick={p.onClick} className={`whitespace-nowrap ${weight} ${p.className}`} style={style}>
-            Коробка · {product.pack_size} {product.unit}
+            Коробка {product.pack_size} {product.unit}
           </span>
         );
       case 'sku':

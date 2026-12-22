@@ -6,7 +6,7 @@ import { makeEan13 } from './ean13.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // TARMAQ_DATA_DIR — другая папка с базой (например, копия для проверок), по умолчанию ../data
-const dataDir = process.env.TARMAQ_DATA_DIR ? path.resolve(process.env.TARMAQ_DATA_DIR) : path.resolve(__dirname, '..', 'data');
+export const dataDir = process.env.TARMAQ_DATA_DIR ? path.resolve(process.env.TARMAQ_DATA_DIR) : path.resolve(__dirname, '..', 'data');
 fs.mkdirSync(dataDir, { recursive: true });
 
 const dbPath = path.join(dataDir, 'qazopt.sqlite');

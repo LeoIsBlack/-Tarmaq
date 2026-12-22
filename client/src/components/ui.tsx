@@ -1,10 +1,292 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
-import { X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Minus, Plus, X } from 'lucide-react';
+import { openOverlays } from '../lib/back';
 import { CircleProgress } from './ui21st/CircleProgress';
 
 /** Человек выключил анимацию в системе — окна и экраны появляются сразу */
 export function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+}
+
+/** Экран телефона или ТСД (уже 640 px) — для коротких подписей, которые нельзя переключить одним CSS */
+export function useIsPhone(): boolean {
+  const [phone, setPhone] = useState(() => window.matchMedia(PHONE_SHEET).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(PHONE_SHEET);
+    const onChange = () => setPhone(mq.matches);
+    onChange();
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  return phone;
+}
+
+/**
+ * Переключатель, который может не поместиться по ширине: его листают пальцем.
+ * Край, за которым есть ещё варианты, растворяется, а выбранный вариант всегда на виду.
+ */
+export function ScrollTabs({ children, className = '' }: { children: ReactNode; className?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [edge, setEdge] = useState({ left: false, right: false });
+  const measure = () => {
+    const el = ref.current;
+    if (!el) return;
+    const left = el.scrollLeft > 2;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setEdge((e) => (e.left === left && e.right === right ? e : { left, right }));
+  };
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    return () => ro.disconnect();
+  }, []);
+  // Выбрали вариант у края — подвигаем ленту, чтобы он был виден целиком
+  const selected = useRef<Element | null>(null);
+  useEffect(() => {
+    const el = ref.current;
+    const item = el?.querySelector('[aria-checked="true"]');
+    if (!el || !item || item === selected.current) return;
+    selected.current = item;
+    const a = el.getBoundingClientRect();
+    const b = item.getBoundingClientRect();
+    const shift = b.left < a.left + 28 ? b.left - a.left - 28 : b.right > a.right - 28 ? b.right - a.right + 28 : 0;
+    if (shift) el.scrollBy({ left: shift, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+  });
+  return (
+    <div
+      ref={ref}
+      onScroll={measure}
+      className={`scroll-tabs max-w-full overflow-x-auto no-scrollbar ${edge.left ? 'more-left' : ''} ${
+        edge.right ? 'more-right' : ''
+      } ${className}`}
+    >
+      <div className="w-max max-sm:min-w-full">{children}</div>
+    </div>
+  );
+}
+
+/* ───── Группы полей, как в «Настройках» iPhone ───── */
+
+/**
+ * Белая группа строк на сером. title — о чём группа, note — пояснение под ней.
+ * Окно с такими группами открывают с grouped: <TarmaqModal grouped>.
+ */
+export function FormGroup({
+  title,
+  note,
+  children,
+  className = ''
+}: {
+  title?: ReactNode;
+  note?: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <section className={`form-group ${className}`}>
+      {title && <h4 className="form-group-title">{title}</h4>}
+      <div className="form-box">{children}</div>
+      {note && <div className="form-group-note">{note}</div>}
+    </section>
+  );
+}
+
+/**
+ * Строка формы: подпись слева, значение справа. Длинный текст (комментарий) — stacked: подпись сверху.
+ * note — подсказка или ошибка под строкой.
+ */
+export function FormRow({
+  label,
+  htmlFor,
+  note,
+  noteTone = 'muted',
+  stacked = false,
+  children
+}: {
+  label: ReactNode;
+  htmlFor?: string;
+  note?: ReactNode;
+  noteTone?: 'muted' | 'danger';
+  stacked?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div className={`form-row ${stacked ? 'form-row-stacked' : ''}`}>
+      <div className="form-row-line">
+        <label htmlFor={htmlFor} className="form-row-label">
+          {label}
+        </label>
+        <div className="form-row-control">{children}</div>
+      </div>
+      {note && <div className={`form-row-note ${noteTone === 'danger' ? 'text-danger' : ''}`}>{note}</div>}
+    </div>
+  );
+}
+
+/** Строка, которая открывает страницу или окно: подпись, справа значение и «›» */
+export function LinkRow({
+  label,
+  hint,
+  value,
+  icon,
+  onClick
+}: {
+  label: ReactNode;
+  hint?: ReactNode;
+  value?: ReactNode;
+  icon?: ReactNode;
+  onClick: () => void;
+}) {
+  return (
+    <button type="button" onClick={onClick} className="form-more">
+      {icon && <span className="shrink-0 text-accent">{icon}</span>}
+      <span className="min-w-0 flex-1 py-2">
+        <span className="block truncate text-ink">{label}</span>
+        {hint && <span className="block text-[13px] leading-[18px] text-muted">{hint}</span>}
+      </span>
+      {value !== undefined && <span className="max-w-[60%] shrink-0 truncate text-muted tabular-nums">{value}</span>}
+      <ChevronRight className="h-4 w-4 shrink-0 text-faint" />
+    </button>
+  );
+}
+
+/** Редкие поля под одной строкой «Ещё». Раскрыли однажды — на этом устройстве так и останется */
+export function FormMore({
+  storageKey,
+  label = 'Ещё',
+  summary,
+  reveal = 0,
+  children
+}: {
+  storageKey: string;
+  label?: string;
+  /** Что внутри: заполненные значения или названия полей */
+  summary?: string;
+  /** Увеличили — раскрыть: внутри появилось поле, которое нужно заполнить */
+  reveal?: number;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(() => {
+    try {
+      return localStorage.getItem(`tarmaq.more.${storageKey}`) === '1';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    if (reveal) setOpen(true);
+  }, [reveal]);
+  const toggle = () => {
+    setOpen(!open);
+    try {
+      localStorage.setItem(`tarmaq.more.${storageKey}`, open ? '0' : '1');
+    } catch {
+      /* хранилище недоступно */
+    }
+  };
+  return (
+    <section className="form-group">
+      <div className="form-box">
+        <button type="button" onClick={toggle} aria-expanded={open} className="form-more">
+          <span className="font-medium text-ink">{label}</span>
+          {!open && summary && <span className="min-w-0 flex-1 truncate text-right text-muted">{summary}</span>}
+          <ChevronDown className={`h-4 w-4 text-faint transition-transform ${open ? 'ml-auto rotate-180' : ''}`} />
+        </button>
+        {open && children}
+      </div>
+    </section>
+  );
+}
+
+/** Количество: − число +. Число можно и вписать; пустое поле не ломает счёт */
+export function Stepper({
+  id,
+  value,
+  onChange,
+  label,
+  min = 1,
+  max = 99_999,
+  step = 1,
+  inputRef
+}: {
+  id?: string;
+  value: string;
+  onChange: (value: string) => void;
+  label: string;
+  min?: number;
+  max?: number;
+  /** На сколько меняют кнопки; вписать можно любое число */
+  step?: number;
+  inputRef?: RefObject<HTMLInputElement | null>;
+}) {
+  const n = Math.floor(Number(value) || 0);
+  const set = (next: number) => onChange(String(Math.max(min, Math.min(max, next))));
+  return (
+    <div className="stepper" role="group" aria-label={label}>
+      <button type="button" onClick={() => set(n - step)} disabled={n <= min} aria-label={`${label}: меньше`}>
+        <Minus className="h-5 w-5" strokeWidth={2.5} />
+      </button>
+      <input
+        ref={inputRef}
+        id={id}
+        type="number"
+        inputMode="numeric"
+        min={min}
+        max={max}
+        value={value}
+        aria-label={label}
+        onChange={(e) => onChange(e.target.value)}
+        onFocus={(e) => e.target.select()}
+        onBlur={() => {
+          if (n < min || n > max || String(n) !== value) set(n);
+        }}
+      />
+      <button type="button" onClick={() => set(n + step)} disabled={n >= max} aria-label={`${label}: больше`}>
+        <Plus className="h-5 w-5" strokeWidth={2.5} />
+      </button>
+    </div>
+  );
+}
+
+/** То же для числа из данных: недописанное («1» на пути к «12») не применяется, поле можно очистить и набрать заново */
+export function NumberStepper({
+  value,
+  label,
+  min = 1,
+  max = 99_999,
+  step = 1,
+  onCommit
+}: {
+  value: number;
+  label: string;
+  min?: number;
+  max?: number;
+  step?: number;
+  onCommit: (n: number) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <Stepper
+      value={draft ?? String(value)}
+      label={label}
+      min={min}
+      max={max}
+      step={step}
+      onChange={(v) => {
+        const n = Math.floor(Number(v));
+        if (v.trim() !== '' && n >= min && n <= max) {
+          setDraft(null);
+          onCommit(n);
+        } else {
+          setDraft(v);
+        }
+      }}
+    />
+  );
 }
 
 /** Ширина, на которой окно — шторка снизу (как sm: в Tailwind) */
@@ -103,6 +385,8 @@ interface ModalProps {
   dirty?: boolean;
   /** Esc: вернуть true, если окно само обработало (например, очистило поиск) и закрываться не надо */
   onEscape?: () => boolean;
+  /** Серое окно с белыми группами строк (FormGroup) — для форм */
+  grouped?: boolean;
 }
 
 /**
@@ -119,7 +403,8 @@ export function TarmaqModal({
   footer,
   children,
   dirty = false,
-  onEscape
+  onEscape,
+  grouped = false
 }: ModalProps) {
   // Esc закрывает только это окно: перехватываем раньше обработчиков экрана под ним
   const onCloseRef = useRef(onClose);
@@ -130,8 +415,11 @@ export function TarmaqModal({
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      // Сначала закрывается то, что открыто поверх: диалог подтверждения или раскрытый список
-      if (document.querySelector('[role="alertdialog"], [role="listbox"]')) return;
+      // Сначала закрывается то, что открыто поверх: диалог подтверждения, раскрытый список, окно над этим окном
+      if (openOverlays('[role="alertdialog"], [role="listbox"]').length > 0) return;
+      const top = openOverlays('[role="dialog"]').pop();
+      if (top && top !== sheetRef.current) return;
+      e.preventDefault();
       e.stopImmediatePropagation();
       if (onEscapeRef.current?.()) return;
       onCloseRef.current();
@@ -213,7 +501,9 @@ export function TarmaqModal({
         aria-label={view.title}
         className={`${
           closing ? 'ios-sheet-out' : nudge === 0 ? 'ios-sheet' : nudge % 2 ? 'modal-nudge-a' : 'modal-nudge-b'
-        } w-full ${maxWidthClass} max-h-[92vh] flex flex-col rounded-t-[22px] sm:rounded-[22px] bg-white overflow-hidden shadow-[0_20px_60px_rgba(0,0,0,0.18)] safe-bottom`}
+        } w-full ${maxWidthClass} max-h-[92vh] flex flex-col rounded-t-[22px] sm:rounded-[22px] ${
+          grouped ? 'bg-fill' : 'bg-white'
+        } overflow-hidden shadow-[0_20px_60px_rgba(0,0,0,0.18)] safe-bottom`}
         onClick={(e) => e.stopPropagation()}
         onInput={() => {
           dirtyRef.current = true;
@@ -224,8 +514,8 @@ export function TarmaqModal({
           <div className="mx-auto h-1.5 w-10 rounded-full bg-line-strong" />
         </div>
         <div {...drag} className="ios-sheet-grab shrink-0 flex items-start justify-between gap-3 px-5 pt-3.5 sm:pt-4 pb-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            {view.icon && <span className="text-accent shrink-0">{view.icon}</span>}
+          <div className="flex items-start gap-2.5 min-w-0">
+            {view.icon && <span className="text-accent shrink-0 h-7 inline-flex items-center">{view.icon}</span>}
             <div className="min-w-0">
               <h3 className="text-[19px] font-bold tracking-tight text-ink">{view.title}</h3>
               {view.subtitle && <div className="text-[13px] text-muted mt-0.5">{view.subtitle}</div>}
@@ -235,16 +525,22 @@ export function TarmaqModal({
             type="button"
             onClick={onClose}
             aria-label="Закрыть"
-            className="h-8 w-8 shrink-0 rounded-full bg-fill text-muted hover:bg-fill-2 flex items-center justify-center cursor-pointer"
+            className={`relative after:absolute after:-inset-1.5 h-8 w-8 shrink-0 rounded-full ${
+              grouped ? 'bg-fill-2 hover:bg-line' : 'bg-fill hover:bg-fill-2'
+            } text-muted flex items-center justify-center cursor-pointer`}
           >
             <X className="h-4 w-4" strokeWidth={2.5} />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto overscroll-contain px-5 pb-5 pt-2">{view.children}</div>
+        <div className={`flex-1 overflow-y-auto overscroll-contain pb-5 pt-2 ${grouped ? 'px-4' : 'px-5'}`}>{view.children}</div>
 
         {view.footer && (
-          <div className="shrink-0 border-t border-line px-5 py-3 flex flex-wrap items-center justify-end gap-2">
+          <div
+            className={`shrink-0 py-3 flex flex-wrap items-center justify-end gap-2 max-sm:[&>button]:grow ${
+              grouped ? 'sheet-footer px-4' : 'border-t border-line px-5'
+            }`}
+          >
             {view.footer}
           </div>
         )}
@@ -260,12 +556,66 @@ interface KpiCardProps {
   tone?: 'default' | 'accent' | 'success' | 'warning' | 'danger';
   progress?: number;
   className?: string;
+  /** Нажатие показывает в списке именно то, что посчитано */
+  onClick?: () => void;
+  selected?: boolean;
 }
 
-/** Показатель: подпись обычным текстом, крупное число, пояснение. Цвет — только у числа. */
-export function KpiCard({ label, value, hint, tone = 'default', progress, className = '' }: KpiCardProps) {
+/**
+ * Показатель: подпись обычным текстом, крупное число, пояснение. Цвет — только у числа.
+ * С onClick — ещё и фильтр, как плитки в «Напоминаниях» iPhone: нажали на число — в списке ровно эти строки.
+ */
+/** Длинный список показываем частями: тысячи строк сразу тормозят на ТСД. key — что сейчас отобрано */
+export function useListPart<T>(list: T[], key: string, step = 100) {
+  const [part, setPart] = useState({ key, limit: step });
+  const limit = part.key === key ? part.limit : step;
+  return {
+    shown: list.length > limit ? list.slice(0, limit) : list,
+    rest: Math.max(0, list.length - limit),
+    more: () => setPart({ key, limit: limit + step })
+  };
+}
+
+/**
+ * Последняя строка таблицы, а без colSpan — списка <ul>. Докрутили почти до конца — следующая часть
+ * появляется сама, кнопка — запасной путь
+ */
+export function MoreRow({ rest, onMore, colSpan, step = 100 }: { rest: number; onMore: () => void; colSpan?: number; step?: number }) {
+  const rowRef = useRef<HTMLElement>(null);
+  const moreRef = useRef(onMore);
+  moreRef.current = onMore;
+  useEffect(() => {
+    if (!rowRef.current || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) moreRef.current();
+      },
+      { rootMargin: '600px 0px' }
+    );
+    io.observe(rowRef.current);
+    return () => io.disconnect();
+  }, [rest]);
+  if (rest === 0) return null;
+  const button = (
+    <button type="button" onClick={onMore} className="h-12 w-full text-[15px] font-medium text-accent hover:bg-fill cursor-pointer">
+      Показать ещё {Math.min(step, rest)}
+    </button>
+  );
+  if (colSpan === undefined) return <li ref={rowRef as RefObject<HTMLLIElement>}>{button}</li>;
+  return (
+    <tr ref={rowRef as RefObject<HTMLTableRowElement>}>
+      <td colSpan={colSpan} className="!p-0">
+        {button}
+      </td>
+    </tr>
+  );
+}
+
+export function KpiCard({ label, value, hint, tone = 'default', progress, className = '', onClick, selected }: KpiCardProps) {
   const valueColor =
-    tone === 'accent'
+    selected
+      ? 'text-white'
+      : tone === 'accent'
       ? 'text-accent'
       : tone === 'success'
       ? 'text-success'
@@ -284,27 +634,44 @@ export function KpiCard({ label, value, hint, tone = 'default', progress, classN
       ? 'text-danger'
       : 'text-accent';
 
+  // Очень длинная сумма мельче, но видна целиком: обрезанное число хуже мелкого
+  const valueSize = value.length > 15 ? 'text-[clamp(13px,8.6cqw,26px)]' : 'text-[clamp(17px,11.5cqw,26px)]';
+
+  const Box = onClick ? 'button' : 'div';
   return (
-    <div className={`t-panel @container px-3.5 py-3 sm:px-4 sm:py-3.5 min-w-0 ${className}`}>
-      <div className="flex items-center justify-between gap-2">
-        <div className="text-[13px] font-medium text-muted leading-tight">{label}</div>
-        {progress !== undefined && (
+    <Box
+      {...(onClick ? { type: 'button' as const, onClick, 'aria-pressed': selected } : {})}
+      className={`t-panel @container flex flex-col px-3.5 max-[380px]:px-2.5 py-3 sm:px-4 sm:py-3.5 min-w-0 text-left ${
+        onClick ? 'kpi-filter' : ''
+      } ${selected ? 'is-selected' : ''} ${className}`}
+    >
+      {/* Подпись занимает всё лишнее место: числа в соседних ячейках стоят на одной линии, даже если подпись в две строки */}
+      <div className="flex flex-1 items-start justify-between gap-2 min-h-5">
+        {/* В узкой плитке подпись чуть мельче, но слово видно целиком: «Заканчиваются» не упирается в край */}
+        <div className={`text-[clamp(11px,13.2cqw,13px)] font-medium leading-5 ${selected ? 'text-white/75' : 'text-muted'}`}>{label}</div>
+        {!selected && progress !== undefined && progress > 0 && (
           <CircleProgress
             progress={progress}
             size={20}
             radius={7.5}
             strokeWidth={2.5}
             indicatorClassName={ringColor}
+            className="max-sm:hidden"
           />
         )}
       </div>
       <div
-        className={`text-[clamp(17px,11.5cqw,26px)] font-bold tracking-tight tabular-nums leading-tight mt-1 whitespace-nowrap overflow-hidden text-ellipsis ${valueColor}`}
+        className={`${valueSize} font-bold tracking-tight tabular-nums leading-tight mt-1 whitespace-nowrap overflow-hidden text-ellipsis ${valueColor}`}
         title={typeof value === "string" || typeof value === "number" ? String(value) : undefined}
       >
         {value}
       </div>
-      {hint && <div className="text-[12px] text-muted leading-snug mt-1 max-sm:hidden">{hint}</div>}
-    </div>
+      <div
+        className={`text-[12px] leading-snug mt-1 max-sm:hidden truncate w-full ${selected ? 'text-white/75' : 'text-muted'}`}
+        title={hint}
+      >
+        {hint || '\u00A0'}
+      </div>
+    </Box>
   );
 }

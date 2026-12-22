@@ -68,6 +68,7 @@ export function CreatableSelect({
   return (
     <Select
       id={id}
+      className="w-full"
       ariaLabel={ariaLabel}
       title={title}
       value={value}

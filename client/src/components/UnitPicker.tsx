@@ -1,6 +1,7 @@
-import { Sparkles } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { UNIT_OPTIONS, type UnitSuggestion } from '../lib/units';
 import { CreatableSelect } from './CreatableSelect';
+import { FormRow } from './ui';
 
 const UNIT_HINTS: Record<string, string> = {
   шт: 'штуки',
@@ -13,28 +14,38 @@ const UNIT_HINTS: Record<string, string> = {
   рулон: 'рулоны'
 };
 
-/**
- * Единица измерения — выпадающий список в общем стиле (как категория) + «Своя единица…».
- * Подсказка по названию/категории показывается строкой «Похоже, пара?» и ставится в одно касание.
- */
-export function UnitPicker({
+/** Строка формы «Единица»: список + «Своя единица…». Подсказка по названию товара ставится в одно нажатие */
+export function UnitRow({
+  id,
   value,
   onChange,
   suggestion,
-  autoApplied = false,
-  id
+  autoApplied = false
 }: {
+  id: string;
   value: string;
   onChange: (unit: string) => void;
   suggestion?: UnitSuggestion | null;
-  /** Единицу уже подставили автоматически — показываем, почему */
+  /** Единицу уже подставили сами — показываем, почему */
   autoApplied?: boolean;
-  id?: string;
 }) {
-  const showSuggestion = suggestion && suggestion.unit !== value;
-
+  let note: ReactNode;
+  if (suggestion && suggestion.unit !== value) {
+    note = (
+      <>
+        Похоже, «{suggestion.unit}»: {suggestion.reason}.{' '}
+        <button type="button" onClick={() => onChange(suggestion.unit)} className="font-semibold text-accent cursor-pointer">
+          Поставить
+        </button>
+      </>
+    );
+  } else if (autoApplied && suggestion) {
+    note = `Поставили «${value}»: ${suggestion.reason}.`;
+  } else if (value === 'кг' || value === 'л' || value === 'м') {
+    note = `Количество пишется целым числом: 25 ${value}, не 25,5.`;
+  }
   return (
-    <div className="space-y-1.5">
+    <FormRow label="Единица" htmlFor={id} note={note}>
       <CreatableSelect
         id={id}
         ariaLabel="Единица измерения"
@@ -46,27 +57,6 @@ export function UnitPicker({
         placeholder="Например: мешок, банка, т"
         maxLength={12}
       />
-      {(value === 'кг' || value === 'л' || value === 'м') && (
-        <div className="text-[12px] text-muted">Количество — целым числом: 25 {value}, не 25,5.</div>
-      )}
-      {autoApplied && suggestion && suggestion.unit === value && (
-        <div className="flex items-center gap-1.5 text-[12px] text-accent">
-          <Sparkles className="h-3.5 w-3.5 shrink-0" />
-          <span>Поставили «{value}»: {suggestion.reason}</span>
-        </div>
-      )}
-      {showSuggestion && (
-        <button
-          type="button"
-          onClick={() => onChange(suggestion.unit)}
-          className="inline-flex items-center gap-1.5 rounded-full bg-accent-soft px-3 py-1 text-[12px] font-semibold text-accent hover:bg-accent-soft-2 cursor-pointer text-left"
-        >
-          <Sparkles className="h-3.5 w-3.5 shrink-0" />
-          <span>
-            Похоже, «{suggestion.unit}»? <span className="font-normal">({suggestion.reason})</span>
-          </span>
-        </button>
-      )}
-    </div>
+    </FormRow>
   );
 }

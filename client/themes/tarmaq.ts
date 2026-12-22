@@ -1,8 +1,10 @@
 import { defineTheme } from '@astryxdesign/core/theme';
 import { neutralTheme } from '@astryxdesign/theme-neutral';
 
-const ONEST_STACK =
-  '"Onest Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+const ONEST = {
+  family: 'Onest Variable',
+  fallbacks: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
+};
 
 export const tarmaqTheme = defineTheme({
   name: 'tarmaq',
@@ -11,9 +13,13 @@ export const tarmaqTheme = defineTheme({
     tempo: 0.8,
     character: 'crisp'
   },
+  // Шрифт — здесь, а не токенами: блок Astryx для сенсорных экранов повторяет шрифт темы-родителя
+  // и на телефонах и ТСД перебивал Onest
+  typography: {
+    body: ONEST,
+    heading: ONEST
+  },
   tokens: {
-    '--font-family-body': ONEST_STACK,
-    '--font-family-heading': ONEST_STACK,
     '--color-accent': ['#2F6BEA', '#5B8DEF'],
     '--color-on-accent': ['#FFFFFF', '#FFFFFF'],
     '--color-text-accent': ['#2F6BEA', '#7AA4F4'],
@@ -36,5 +42,21 @@ export const tarmaqTheme = defineTheme({
     '--radius-container': '14px',
     '--size-element-sm': '32px',
     '--size-element-md': '40px'
+  },
+  components: {
+    // Дорожка переключателя — тот же серый, что у .t-tabs, а не нейтральный серый Astryx
+    'segmented-control': { base: { backgroundColor: 'var(--color-fill-2)' } },
+    // Поле даты — серая заливка без тёмной рамки, как у остальных полей (.t-input); рамка только у ошибки
+    'date-input': {
+      base: { backgroundColor: 'var(--color-fill)', borderColor: 'transparent' },
+      'status:error': { borderColor: 'var(--color-error)' },
+      'status:warning': { borderColor: 'var(--color-warning)' }
+    }
+  },
+  adaptations: {
+    rules: [
+      // Телефон и ТСД: переключатели и поля той же высоты, что и кнопки рядом, — под палец
+      { when: { pointer: 'coarse' }, value: { tokens: { '--size-element-sm': '44px', '--size-element-md': '48px' } } }
+    ]
   }
 });

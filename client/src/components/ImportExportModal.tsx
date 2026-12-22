@@ -1,595 +1,668 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
-import { CheckCircle2, ClipboardList, Download, FileSpreadsheet, Upload } from 'lucide-react';
+import { ChevronDown, Download } from 'lucide-react';
 import type { Product } from '../types';
-import { apiFetch, formatTenge, lowStockLimit } from '../lib/api';
+import { apiFetch, formatTenge, goodsCount as goods, lowStockLimit } from '../lib/api';
+import { isValidGtin, prettyCode, sameCodes } from '../lib/codes';
+import {
+  IMPORT_FIELDS,
+  isBrokenCode,
+  mapColumns,
+  readRows,
+  readTable,
+  type ImportField,
+  type ImportMapping,
+  type ImportMode,
+  type ImportRow,
+  type SheetTable
+} from '../lib/excelImport';
 import { saveWorkbook } from '../lib/native';
-import { TarmaqModal } from './ui';
+import { FormGroup, FormRow, TarmaqModal } from './ui';
 import { Select } from './Select';
 import { ExcelIcon } from './ExcelIcon';
 
-type ModalTab = 'import' | 'export';
-type ImportMode = 'full' | 'stock_only' | 'prices_only';
+/** Столько кодов сервер ищет за один запрос */
+const LOOKUP_PART = 500;
+/** Строк в списках окна сразу; остальные — по кнопке */
+const LIST_STEP = 8;
 
-interface FieldSpec {
-  key: string;
-  label: string;
-  required?: boolean;
-  aliases: string[];
-}
-
-const FIELDS: FieldSpec[] = [
-  {
-    key: 'name',
-    label: 'Наименование товара *',
-    required: true,
-    aliases: ['наименование', 'название', 'номенклатура', 'товар', 'имя', 'name', 'title', 'product', 'позиция']
-  },
-  {
-    key: 'wholesale_price',
-    label: 'Цена опт / продажи, ₸',
-    aliases: ['опт', 'цена опт', 'оптовая цена', 'цена продажи', 'цена', 'розничная цена', 'wholesale_price', 'price']
-  },
-  {
-    key: 'purchase_price',
-    label: 'Закупочная / себестоимость, ₸',
-    aliases: ['закуп', 'закупочная', 'закупочная цена', 'себестоимость', 'цена закупа', 'приходная цена', 'purchase_price', 'cost']
-  },
-  {
-    key: 'bulk_price',
-    label: 'Крупный опт, ₸',
-    aliases: ['крупный опт', 'кр. опт', 'цена крупный опт', 'спеццена', 'дилерская цена', 'bulk_price']
-  },
-  {
-    key: 'stock',
-    label: 'Остаток на складе (или Факт)',
-    aliases: ['факт', 'фактический остаток', 'остаток', 'количество', 'доступно', 'кол-во', 'на складе', 'stock', 'qty']
-  },
-  {
-    key: 'barcode',
-    label: 'Штрихкод штуки',
-    aliases: ['штрихкод', 'штрих-код', 'шк', 'код ean', 'ean13', 'ean', 'barcode']
-  },
-  {
-    key: 'sku',
-    label: 'Артикул / Код (1С, UMAG, МойСклад)',
-    aliases: ['артикул', 'код', 'код товара', 'внешний код', 'sku', 'vendor code', 'article']
-  },
-  {
-    key: 'shelf',
-    label: 'Полка / ячейка / стеллаж',
-    aliases: ['полка', 'ячейка', 'стеллаж', 'место хранения', 'ряд', 'адрес хранения', 'shelf', 'location']
-  },
-  {
-    key: 'category',
-    label: 'Категория / группа',
-    aliases: ['категория', 'группа', 'группа товаров', 'раздел', 'вид номенклатуры', 'category', 'group']
-  },
-  {
-    key: 'brand',
-    label: 'Бренд / производитель',
-    aliases: ['бренд', 'производитель', 'торговая марка', 'марка', 'brand']
-  },
-  {
-    key: 'variant',
-    label: 'Вариант (Оригинал / Копия)',
-    aliases: ['вариант', 'модификация', 'характеристика', 'исполнение', 'variant']
-  },
-  {
-    key: 'pack_size',
-    label: 'В коробке / кратность',
-    aliases: ['в коробке', 'в упаковке', 'упаковка', 'кратность', 'фасовка', 'коэффициент', 'pack_size', 'pack']
-  },
-  {
-    key: 'box_barcode',
-    label: 'Штрихкод коробки',
-    aliases: ['штрихкод коробки', 'шк коробки', 'штрихкод упаковки', 'itf14', 'box_barcode']
-  },
-  {
-    key: 'unit',
-    label: 'Единица измерения',
-    aliases: ['ед', 'ед.', 'ед. изм.', 'единица', 'единица измерения', 'unit']
-  },
-  {
-    key: 'min_stock',
-    label: 'Мин. остаток (неснижаемый)',
-    aliases: ['мин. остаток', 'минимальный остаток', 'минимум', 'неснижаемый остаток', 'min_stock']
-  }
+const MODES: { value: ImportMode; label: string }[] = [
+  { value: 'full', label: 'Всё' },
+  { value: 'stock', label: 'Только остатки и полки' },
+  { value: 'prices', label: 'Только цены' }
 ];
 
-function autoDetectHeaderAndRows(aoa: unknown[][]): { headers: string[]; rows: Record<string, unknown>[] } {
-  // В выгрузках 1С и МойСклад сверху часто 3–10 строк шапки отчёта: ищем строку с максимальным числом известных колонок
-  const allAliases = new Set(FIELDS.flatMap((f) => f.aliases));
-  let bestRow = 0;
-  let bestScore = -1;
-
-  for (let r = 0; r < Math.min(15, aoa.length); r++) {
-    const row = aoa[r] || [];
-    let score = 0;
-    let nonEmpty = 0;
-    for (const cell of row) {
-      const text = String(cell ?? '').trim().toLowerCase();
-      if (!text) continue;
-      nonEmpty += 1;
-      if (allAliases.has(text)) score += 3;
-      else if ([...allAliases].some((a) => text.includes(a))) score += 1;
-    }
-    if (score > bestScore || (score === bestScore && nonEmpty > (aoa[bestRow]?.length || 0))) {
-      bestScore = score;
-      bestRow = r;
-    }
-  }
-
-  const rawHeaders = (aoa[bestRow] || []).map((c, idx) => {
-    const s = String(c ?? '').trim();
-    return s || `Колонка ${idx + 1}`;
-  });
-  // Уникальные имена заголовков
-  const seen = new Map<string, number>();
-  const headers = rawHeaders.map((h) => {
-    const cnt = seen.get(h) || 0;
-    seen.set(h, cnt + 1);
-    return cnt > 0 ? `${h} (${cnt + 1})` : h;
-  });
-
-  const rows: Record<string, unknown>[] = [];
-  for (let r = bestRow + 1; r < aoa.length; r++) {
-    const arr = aoa[r] || [];
-    const nonEmpty = arr.some((c) => String(c ?? '').trim() !== '');
-    if (!nonEmpty) continue;
-    const obj: Record<string, unknown> = {};
-    for (let i = 0; i < headers.length; i++) {
-      obj[headers[i]] = arr[i] ?? '';
-    }
-    rows.push(obj);
-  }
-  return { headers, rows };
+interface FoundName {
+  name: string;
+  brand: string;
+  category: string;
+  /** Справочники называют товар по-разному */
+  conflict: boolean;
 }
 
-function autoMapColumns(headers: string[]): Record<string, string> {
-  const mapping: Record<string, string> = {};
-  const used = new Set<string>();
+type RowState = 'new' | 'update' | 'same' | 'no_name' | 'no_price' | 'not_here';
 
-  // Сначала точные совпадения
-  for (const f of FIELDS) {
-    const exact = headers.find((h) => !used.has(h) && f.aliases.includes(h.trim().toLowerCase()));
-    if (exact) {
-      mapping[f.key] = exact;
-      used.add(exact);
-    }
-  }
-  // Затем частичные совпадения
-  for (const f of FIELDS) {
-    if (mapping[f.key]) continue;
-    const partial = headers.find((h) => {
-      if (used.has(h)) return false;
-      const low = h.trim().toLowerCase();
-      return f.aliases.some((a) => a.length >= 4 && low.includes(a));
-    });
-    if (partial) {
-      mapping[f.key] = partial;
-      used.add(partial);
-    }
-  }
-  return mapping;
+interface PlannedRow {
+  row: ImportRow;
+  key: string;
+  state: RowState;
+  title: string;
+  found?: FoundName;
+  /** Название нужно вписать или проверить */
+  ask: 'unknown' | 'conflict' | null;
 }
 
-function parseCellNum(v: unknown): number | null {
-  if (v === null || v === undefined) return null;
-  const s = String(v).replace(/\u00A0/g, '').replace(/\s/g, '').replace(',', '.').replace(/[^\d.-]/g, '');
-  if (!s) return null;
-  const n = Number(s);
-  return Number.isFinite(n) ? n : null;
-}
+/** Колонки, ради которых файл загружают: без них строке нечего сообщить о товаре */
+const VALUE_FIELDS: Record<ImportMode, { keys: ImportField[]; what: string }> = {
+  full: { keys: ['wholesale_price', 'purchase_price', 'bulk_price', 'stock', 'shelf'], what: 'цена' },
+  stock: { keys: ['stock', 'shelf'], what: 'остаток' },
+  prices: { keys: ['wholesale_price', 'purchase_price', 'bulk_price'], what: 'цена' }
+};
+
+const hasData = ({ barcode: _b, sku: _s, ...rest }: ImportRow) => Object.values(rest).some((v) => v !== null && v !== '');
+
+const count = (n: number) => n.toLocaleString('ru-RU');
 
 interface ImportExportModalProps {
   open: boolean;
   products: Product[];
-  initialTab?: ModalTab;
   onClose: () => void;
   onImported: () => Promise<void>;
   onNotify: (type: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
 }
 
-export function ImportExportModal({
-  open,
-  products,
-  initialTab = 'import',
-  onClose,
-  onImported,
-  onNotify
-}: ImportExportModalProps) {
-  const [tab, setTab] = useState<ModalTab>(initialTab);
+export function ImportExportModal({ open, products, onClose, onImported, onNotify }: ImportExportModalProps) {
+  const [tab, setTab] = useState<'import' | 'export'>('import');
   const [mode, setMode] = useState<ImportMode>('full');
-  const [fileName, setFileName] = useState('');
-  const [headers, setHeaders] = useState<string[]>([]);
-  const [rawRows, setRawRows] = useState<Record<string, unknown>[]>([]);
-  const [mapping, setMapping] = useState<Record<string, string>>({});
+  const [file, setFile] = useState<{ name: string; table: SheetTable } | null>(null);
+  const [mapping, setMapping] = useState<ImportMapping>({});
+  const [columnsOpen, setColumnsOpen] = useState(false);
+  const [found, setFound] = useState<Record<string, FoundName>>({});
+  const [typed, setTyped] = useState<Record<string, string>>({});
+  const [searching, setSearching] = useState<{ done: number; total: number } | null>(null);
+  const [offline, setOffline] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [importing, setImporting] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const asked = useRef(new Set<string>());
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const openFile = async (f: File) => {
     try {
-      const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf, { type: 'array' });
+      const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
       const sheet = wb.Sheets[wb.SheetNames[0]];
-      const aoa = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '' });
-      const { headers: h, rows } = autoDetectHeaderAndRows(aoa);
-      if (rows.length === 0) {
-        onNotify('error', 'Файл пуст', 'В таблице не найдено строк с товарами');
+      const table = readTable(XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '' }));
+      if (table.rows.length === 0) {
+        onNotify('error', 'В файле нет товаров', 'Проверьте, что таблица на первом листе');
         return;
       }
-      setFileName(file.name);
-      setHeaders(h);
-      setRawRows(rows);
-      setMapping(autoMapColumns(h));
-    } catch (err) {
-      onNotify('error', 'Не удалось прочитать файл', err instanceof Error ? err.message : undefined);
+      const map = mapColumns(table);
+      setFile({ name: f.name, table });
+      setMapping(map);
+      setTyped({});
+      setOffline(false);
+      setColumnsOpen((!map.barcode && !map.name && !map.sku) || !VALUE_FIELDS.full.keys.some((k) => map[k]));
+    } catch {
+      onNotify('error', 'Файл не открылся', 'Нужна таблица Excel (xlsx, xls) или CSV');
     }
   };
 
-  const preparedRows = useMemo(() => {
-    if (!mapping.name) return [];
-    return rawRows
-      .map((r) => {
-        const str = (key: string) => (mapping[key] ? String(r[mapping[key]] ?? '').trim() : '');
-        const num = (key: string) => (mapping[key] ? parseCellNum(r[mapping[key]]) : null);
-        return {
-          name: str('name'),
-          sku: str('sku'),
-          barcode: str('barcode'),
-          box_barcode: str('box_barcode'),
-          pack_size: mode === 'full' ? num('pack_size') : null,
-          unit: mode === 'full' ? str('unit') : '',
-          category: mode === 'full' ? str('category') : '',
-          brand: mode === 'full' ? str('brand') : '',
-          variant: mode === 'full' ? str('variant') : '',
-          shelf: mode !== 'prices_only' ? str('shelf') : '',
-          purchase_price: mode !== 'stock_only' ? num('purchase_price') : null,
-          wholesale_price: mode !== 'stock_only' ? num('wholesale_price') : null,
-          bulk_price: mode !== 'stock_only' ? num('bulk_price') : null,
-          min_stock: mode === 'full' ? num('min_stock') : null,
-          stock: mode !== 'prices_only' ? num('stock') : null
-        };
-      })
-      .filter((x) => x.name.length > 0 && !/^итого\b/i.test(x.name));
-  }, [rawRows, mapping, mode]);
+  const rows = useMemo(() => (file ? readRows(file.table.rows, mapping, mode) : []), [file, mapping, mode]);
+  const brokenCodes = useMemo(() => {
+    const h = mapping.barcode;
+    return file && h ? file.table.rows.filter((r) => isBrokenCode(r[h])).length : 0;
+  }, [file, mapping.barcode]);
 
-  const handleRunImport = async () => {
-    if (preparedRows.length === 0 || importing) return;
+  /** Какой товар базы стоит за строкой файла: те же правила, что при загрузке на сервере */
+  const findExisting = useMemo(() => {
+    const bySku = new Map<string, Product>();
+    const byCode = new Map<string, Product>();
+    const byName = new Map<string, Product>();
+    for (const p of products) {
+      if (p.sku) bySku.set(p.sku, p);
+      for (const c of p.barcode ? sameCodes(p.barcode) : []) if (!byCode.has(c)) byCode.set(c, p);
+      if (!byName.has(`${p.name}|${p.variant || ''}`)) byName.set(`${p.name}|${p.variant || ''}`, p);
+    }
+    for (const p of products) {
+      for (const e of p.extra_barcodes || []) {
+        if ((e.qty || 1) <= 1) for (const c of sameCodes(e.code)) if (!byCode.has(c)) byCode.set(c, p);
+      }
+    }
+    return (r: ImportRow) =>
+      (r.sku && bySku.get(r.sku)) ||
+      (r.barcode && byCode.get(r.barcode)) ||
+      (!r.sku && !r.barcode && byName.get(`${r.name}|${r.variant}`)) ||
+      undefined;
+  }, [products]);
+
+  /** Коды новых товаров, у которых в файле нет названия */
+  const nameless = useMemo(() => {
+    if (mode !== 'full') return [];
+    const codes = rows.filter((r) => !r.name && isValidGtin(r.barcode) && !findExisting(r)).map((r) => r.barcode);
+    return [...new Set(codes)];
+  }, [rows, mode, findExisting]);
+
+  useEffect(() => {
+    const todo = nameless.filter((c) => !asked.current.has(c));
+    if (!open || todo.length === 0) {
+      setSearching(null);
+      return;
+    }
+    let stopped = false;
+    void (async () => {
+      setOffline(false);
+      setSearching({ done: 0, total: todo.length });
+      for (let i = 0; i < todo.length; i += LOOKUP_PART) {
+        const part = todo.slice(i, i + LOOKUP_PART);
+        try {
+          const res = await apiFetch<{ items: Record<string, FoundName>; offline: boolean }>('/api/barcode-lookup/batch', {
+            method: 'POST',
+            body: JSON.stringify({ codes: part })
+          });
+          if (stopped) return;
+          setFound((f) => ({ ...f, ...res.items }));
+          // Не ответил каталог в интернете — ненайденные спросим ещё раз по кнопке
+          for (const c of part) if (res.items[c] || !res.offline) asked.current.add(c);
+          if (res.offline) setOffline(true);
+        } catch {
+          if (stopped) return;
+          setOffline(true);
+          break;
+        }
+        setSearching({ done: Math.min(todo.length, i + LOOKUP_PART), total: todo.length });
+      }
+      setSearching(null);
+    })();
+    return () => {
+      stopped = true;
+    };
+  }, [nameless, open, attempt]);
+
+  const plan = useMemo<PlannedRow[]>(() => {
+    const created = new Set<string>();
+    return rows.map((row) => {
+      const key = row.barcode || row.sku;
+      const existing = findExisting(row);
+      const hit = row.barcode ? found[row.barcode] : undefined;
+      const title = row.name || existing?.name || (typed[key] ?? hit?.name ?? '').trim();
+      const priced = (row.wholesale_price ?? 0) > 0;
+      let state: RowState;
+      if (existing || (key && created.has(key))) state = hasData(row) ? 'update' : 'same';
+      else if (mode !== 'full') state = 'not_here';
+      else if (!priced) state = 'no_price';
+      else state = title ? 'new' : 'no_name';
+      const ask = !row.name && (state === 'new' || state === 'no_name') ? (!hit ? 'unknown' : hit.conflict ? 'conflict' : null) : null;
+      if (key && (state === 'new' || state === 'no_name')) created.add(key);
+      return { row, key, state, title, found: hit, ask };
+    });
+  }, [rows, found, typed, mode, findExisting]);
+
+  const total = (state: RowState) => plan.filter((p) => p.state === state).length;
+  const created = total('new');
+  const updated = total('update');
+  const ready = created + updated;
+  const noPrice = total('no_price');
+  const notHere = total('not_here');
+  const foundCount = nameless.filter((c) => found[c]).length;
+
+  const runImport = async () => {
+    if (ready === 0 || importing) return;
     setImporting(true);
     try {
-      const res = await apiFetch<{ created: number; updated: number; skipped: number; no_price: number }>(
-        '/api/products/import',
-        {
-          method: 'POST',
-          body: JSON.stringify({ rows: preparedRows })
-        }
-      );
+      const res = await apiFetch<{ created: number; updated: number }>('/api/products/import', {
+        method: 'POST',
+        body: JSON.stringify({
+          rows: plan
+            .filter((p) => p.state === 'new' || p.state === 'update')
+            .map(({ row, state, title, found: hit }) =>
+              state === 'update'
+                ? row
+                : { ...row, name: title, brand: row.brand || hit?.brand || '', category: row.category || hit?.category || '' }
+            )
+        })
+      });
       await onImported();
-      const parts = [`новых: ${res.created}`, `обновлено: ${res.updated}`];
-      if (res.no_price > 0) parts.push(`новых без цены пропущено: ${res.no_price}`);
-      if (res.skipped > 0) parts.push(`пропущено: ${res.skipped}`);
-      onNotify('success', 'Импорт завершён', parts.join(', '));
-      setRawRows([]);
-      setFileName('');
+      onNotify(
+        'success',
+        `Загрузили ${goods(res.created + res.updated)}`,
+        res.created && res.updated
+          ? `Новых ${count(res.created)}, обновили ${count(res.updated)}`
+          : res.created
+          ? 'Все новые'
+          : 'Все уже были в базе, обновили'
+      );
+      setFile(null);
       onClose();
     } catch (err) {
-      onNotify('error', 'Ошибка загрузки', err instanceof Error ? err.message : undefined);
+      onNotify('error', 'Файл не загрузился', err instanceof Error ? err.message : undefined);
     } finally {
       setImporting(false);
     }
   };
 
-  // ---------- Выгрузки ----------
-  const exportFullCatalog = (format: 'xlsx' | 'csv') => {
-    const rows = products.map((p) => ({
-      Наименование: p.name,
-      Бренд: p.brand || '',
-      Вариант: p.variant || '',
-      Артикул: p.sku || '',
-      Штрихкод: p.barcode || '',
-      'Штрихкод коробки': p.box_barcode || '',
-      'В коробке': p.pack_size,
-      'Ед. изм.': p.unit,
-      Категория: p.category,
-      Полка: p.shelf,
-      'Закупочная цена': p.purchase_price || 0,
-      'Цена опт': p.wholesale_price,
-      'Крупный опт': p.bulk_price,
-      'Мин. остаток': lowStockLimit(p),
-      Остаток: p.stock
-    }));
-    const ws = XLSX.utils.json_to_sheet(rows);
+  // ---------- Выгрузка ----------
+  const saveSheet = (rowsOut: Record<string, unknown>[], sheetName: string, fileName: string, csv = false) => {
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Номенклатура');
-    saveWorkbook(wb, format === 'csv' ? 'Tarmaq — номенклатура.csv' : 'Tarmaq — номенклатура.xlsx', {
-      bookType: format === 'csv' ? 'csv' : 'xlsx'
-    });
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rowsOut), sheetName);
+    saveWorkbook(wb, fileName, { bookType: csv ? 'csv' : 'xlsx' });
   };
 
-  const exportWarehouseSheet = () => {
-    const sorted = [...products].sort((a, b) => {
-      const sa = a.shelf || 'ЯЯЯ';
-      const sb = b.shelf || 'ЯЯЯ';
-      if (sa !== sb) return sa.localeCompare(sb, 'ru', { numeric: true });
-      return a.name.localeCompare(b.name, 'ru');
-    });
-    const rows = sorted.map((p) => ({
-      Полка: p.shelf || '',
-      Артикул: p.sku || '',
-      Штрихкод: p.barcode || '',
-      Наименование: p.variant ? `${p.name} (${p.variant})` : p.name,
-      Категория: p.category || '',
-      'В коробке': p.pack_size,
-      'Ед. изм.': p.unit,
-      'Учётный остаток': p.stock,
-      Факт: '',
-      Примечание: ''
-    }));
-    const ws = XLSX.utils.json_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Склад и инвентаризация');
-    saveWorkbook(wb, `Tarmaq — складская ведомость (${new Date().toLocaleDateString('ru-RU')}).xlsx`);
-  };
+  const exportCatalog = (csv: boolean) =>
+    saveSheet(
+      products.map((p) => ({
+        Наименование: p.name,
+        Бренд: p.brand || '',
+        Вариант: p.variant || '',
+        Артикул: p.sku || '',
+        Штрихкод: p.barcode || '',
+        'Штрихкод коробки': p.box_barcode || '',
+        'В коробке': p.pack_size,
+        'Ед. изм.': p.unit,
+        Категория: p.category,
+        Полка: p.shelf,
+        'Закупочная цена': p.purchase_price || 0,
+        'Цена опт': p.wholesale_price,
+        'Крупный опт': p.bulk_price,
+        'Мин. остаток': lowStockLimit(p),
+        Остаток: p.stock
+      })),
+      'Номенклатура',
+      csv ? 'Tarmaq — номенклатура.csv' : 'Tarmaq — номенклатура.xlsx',
+      csv
+    );
 
-  const downloadTemplate = () => {
-    const ws = XLSX.utils.json_to_sheet([
-      {
-        Наименование: 'Чай Пиала Gold 250 г',
-        Бренд: 'RG Brands',
-        Вариант: '',
-        Артикул: 'BAK-001',
-        Штрихкод: '4870200020018',
-        'Штрихкод коробки': '4879200020011',
-        'В коробке': 20,
-        'Ед. изм.': 'шт',
-        Категория: 'Бакалея',
-        Полка: 'Б-01',
-        'Закупочная цена': 940,
-        'Цена опт': 1180,
-        'Крупный опт': 1090,
-        'Мин. остаток': 20,
-        Остаток: 160
-      }
-    ]);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Шаблон');
-    saveWorkbook(wb, 'Tarmaq — шаблон миграции.xlsx');
-  };
+  const exportShelves = () =>
+    saveSheet(
+      [...products]
+        .sort((a, b) => (a.shelf || 'ЯЯЯ').localeCompare(b.shelf || 'ЯЯЯ', 'ru', { numeric: true }) || a.name.localeCompare(b.name, 'ru'))
+        .map((p) => ({
+          Полка: p.shelf || '',
+          Артикул: p.sku || '',
+          Штрихкод: p.barcode || '',
+          Наименование: p.variant ? `${p.name} (${p.variant})` : p.name,
+          Категория: p.category || '',
+          'В коробке': p.pack_size,
+          'Ед. изм.': p.unit,
+          'Учётный остаток': p.stock,
+          Факт: '',
+          Примечание: ''
+        })),
+      'Склад и инвентаризация',
+      `Tarmaq — складская ведомость (${new Date().toLocaleDateString('ru-RU')}).xlsx`
+    );
 
-  const colOptions = [
-    { value: '', label: '— Не загружать —' },
-    ...headers.map((h) => ({ value: h, label: h }))
-  ];
+  const exportTemplate = () =>
+    saveSheet(
+      [
+        {
+          Наименование: 'Чай Пиала Gold 250 г',
+          Бренд: 'RG Brands',
+          Вариант: '',
+          Артикул: 'BAK-001',
+          Штрихкод: '4870200020018',
+          'Штрихкод коробки': '4879200020011',
+          'В коробке': 20,
+          'Ед. изм.': 'шт',
+          Категория: 'Бакалея',
+          Полка: 'Б-01',
+          'Закупочная цена': 940,
+          'Цена опт': 1180,
+          'Крупный опт': 1090,
+          'Мин. остаток': 20,
+          Остаток: 160
+        }
+      ],
+      'Шаблон',
+      'Tarmaq — пустая таблица.xlsx'
+    );
+
+  const fields = IMPORT_FIELDS.filter((f) => f.modes.includes(mode));
+  const mapped = fields.filter((f) => mapping[f.key]);
+  const noKey = !mapping.barcode && !mapping.name && !mapping.sku;
+  const noValue = !VALUE_FIELDS[mode].keys.some((k) => mapping[k]);
+  // Рядом с колонкой — что в ней лежит: по «300, 350, 400» видно, что это цена
+  const columnOptions = useMemo(
+    () => [
+      { value: '', label: 'Нет в файле' },
+      ...(file?.table.headers || []).map((h) => ({
+        value: h,
+        label: h,
+        hint: (file?.table.rows || [])
+          .slice(0, 30)
+          .map((r) => String(r[h] ?? '').trim())
+          .filter(Boolean)
+          .slice(0, 3)
+          .join(', ')
+          .slice(0, 60)
+      }))
+    ],
+    [file]
+  );
 
   return (
     <TarmaqModal
       open={open}
       onClose={onClose}
-      title="Импорт и выгрузка номенклатуры"
-      subtitle="Перенос базы из 1С, МойСклад, UMAG, Kaspi и складские ведомости"
-      icon={<ExcelIcon className="h-5 w-5" />}
-      maxWidthClass="max-w-2xl"
+      grouped
+      dirty={Boolean(file)}
+      title="Excel"
+      maxWidthClass="max-w-xl"
       footer={
-        tab === 'import' && rawRows.length > 0 ? (
+        tab === 'import' && file ? (
           <>
-            <button
-              type="button"
-              onClick={() => {
-                setRawRows([]);
-                setFileName('');
-              }}
-              className="t-btn-secondary mr-auto"
-            >
-              Выбрать другой файл
-            </button>
-            <button type="button" onClick={onClose} className="t-btn-secondary">
+            <button type="button" onClick={onClose} className="t-btn-secondary !bg-fill-2 max-sm:hidden">
               Отмена
             </button>
             <button
               type="button"
-              disabled={importing || preparedRows.length === 0 || !mapping.name}
-              onClick={handleRunImport}
+              disabled={importing || Boolean(searching) || ready === 0}
+              onClick={runImport}
               className="t-btn-primary"
             >
-              {importing ? 'Загружаем…' : `Загрузить (${preparedRows.length} поз.)`}
+              {importing
+                ? 'Загружаем…'
+                : searching
+                ? 'Ищем названия…'
+                : ready > 0
+                ? `Загрузить ${goods(ready)}`
+                : 'Загружать нечего'}
             </button>
           </>
-        ) : (
-          <button type="button" onClick={onClose} className="t-btn-secondary">
-            Закрыть
-          </button>
-        )
+        ) : undefined
       }
     >
-      <div className="space-y-4">
+      <div className="form-stack">
         <SegmentedControl
-          label="Импорт или выгрузка"
-          size="md"
+          label="Загрузить или выгрузить"
           layout="fill"
           value={tab}
-          onChange={(v) => setTab(v as ModalTab)}
+          onChange={(v) => setTab(v as 'import' | 'export')}
         >
-          <SegmentedControlItem value="import" label="Загрузить из файла (1С / UMAG / Excel)" />
-          <SegmentedControlItem value="export" label="Выгрузить базу и склад" />
+          <SegmentedControlItem value="import" label="Загрузить" />
+          <SegmentedControlItem value="export" label="Выгрузить" />
         </SegmentedControl>
 
-        {tab === 'import' ? (
-          <>
-            <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" onChange={handleFileChange} className="hidden" />
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".xlsx,.xls,.csv"
+          aria-label="Файл с товарами"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (f) void openFile(f);
+          }}
+          className="hidden"
+        />
 
-            {rawRows.length === 0 ? (
-              <div className="space-y-3">
+        {tab === 'import' && !file && (
+          <>
+            <FormGroup note="Названия вписывать не обязательно: хватит штрихкодов и цен, остальное подставим сами.">
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragOver(true);
+                }}
+                onDragLeave={() => setDragOver(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragOver(false);
+                  const f = e.dataTransfer.files?.[0];
+                  if (f) void openFile(f);
+                }}
+                className={`flex w-full cursor-pointer flex-col items-center gap-2 px-6 py-9 text-center transition-colors ${
+                  dragOver ? 'bg-accent-soft' : 'hover:bg-row-hover'
+                }`}
+              >
+                <ExcelIcon className="h-11 w-11" />
+                <span className="mt-1 text-[17px] font-semibold text-accent">Выберите файл</span>
+                <span className="text-[14px] text-muted">
+                  <span className="pointer-coarse:hidden">или перетащите его сюда. </span>
+                  Подойдёт Excel или CSV из 1С, МойСклад, UMAG, Kaspi и своя таблица.
+                </span>
+              </button>
+            </FormGroup>
+            <FormGroup>
+              <button type="button" onClick={exportTemplate} className="form-more font-medium text-accent">
+                Скачать пустую таблицу
+              </button>
+            </FormGroup>
+          </>
+        )}
+
+        {tab === 'import' && file && (
+          <>
+            <FormGroup
+              note={
+                noKey ? (
+                  <span className="font-medium text-danger">Укажите, в какой колонке штрихкод или название.</span>
+                ) : noValue ? (
+                  <span className="font-medium text-danger">Укажите, в какой колонке {VALUE_FIELDS[mode].what}.</span>
+                ) : undefined
+              }
+            >
+              <div className="form-item">
+                <ExcelIcon className="h-7 w-7 shrink-0" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[15px] font-medium text-ink">{file.name}</span>
+                  <span className="block text-[13px] text-muted tabular-nums">Строк: {count(file.table.rows.length)}</span>
+                </span>
                 <button
                   type="button"
                   onClick={() => fileRef.current?.click()}
-                  className="w-full rounded-[16px] border-2 border-dashed border-line-strong hover:border-accent bg-fill/50 hover:bg-accent-soft/40 p-8 text-center cursor-pointer transition-colors space-y-2"
+                  className="relative shrink-0 cursor-pointer text-[15px] font-medium text-accent after:absolute after:-inset-3"
                 >
-                  <Upload className="h-8 w-8 text-accent mx-auto" />
-                  <div className="text-[16px] font-bold text-ink">Выберите файл Excel (.xlsx, .xls) или CSV</div>
-                  <div className="text-[13px] text-muted max-w-md mx-auto">
-                    Подойдёт выгрузка из <strong>1С</strong>, <strong>МойСклад</strong>, <strong>UMAG</strong>,{' '}
-                    <strong>Kaspi Магазина</strong> или заполненная складская ведомость — колонки определятся сами
-                  </div>
+                  Другой файл
                 </button>
-
-                <div className="rounded-[12px] bg-sidebar border border-line p-3.5 flex flex-wrap items-center justify-between gap-2 text-[13px]">
-                  <span className="text-muted">Начинаете с нуля и нужна чистая таблица?</span>
-                  <button type="button" onClick={downloadTemplate} className="t-btn-secondary t-btn-sm">
-                    <Download className="h-3.5 w-3.5" />
-                    Скачать шаблон Excel
-                  </button>
-                </div>
               </div>
-            ) : (
-              <div className="space-y-4">
-                <div className="rounded-[12px] bg-success-soft/70 px-3.5 py-2.5 flex items-center justify-between gap-2 text-[13px]">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <CheckCircle2 className="h-4 w-4 text-success shrink-0" />
-                    <span className="font-semibold text-ink truncate">{fileName}</span>
-                  </div>
-                  <span className="text-success font-semibold shrink-0 tabular-nums">
-                    Найдено строк: {preparedRows.length}
-                  </span>
-                </div>
+              <FormRow label="Что загрузить" htmlFor="xl-mode">
+                <Select<ImportMode> id="xl-mode" title="Что загрузить" value={mode} onChange={setMode} options={MODES} />
+              </FormRow>
+              <button type="button" onClick={() => setColumnsOpen(!columnsOpen)} aria-expanded={columnsOpen} className="form-more">
+                <span className="shrink-0 text-ink">Колонки</span>
+                <span className="min-w-0 flex-1 truncate text-right text-muted">
+                  {!columnsOpen && (mapped.map((f) => f.label).join(', ') || 'не указаны')}
+                </span>
+                <ChevronDown className={`h-4 w-4 shrink-0 text-faint transition-transform ${columnsOpen ? 'rotate-180' : ''}`} />
+              </button>
+              {columnsOpen &&
+                fields.map((f) => (
+                  <FormRow key={f.key} label={f.label} htmlFor={`xl-${f.key}`}>
+                    <Select<string>
+                      id={`xl-${f.key}`}
+                      title={`${f.label}: какая колонка`}
+                      value={mapping[f.key] || ''}
+                      onChange={(v) => setMapping((m) => ({ ...m, [f.key as ImportField]: v || undefined }))}
+                      options={columnOptions}
+                    />
+                  </FormRow>
+                ))}
+            </FormGroup>
 
-                <div>
-                  <div className="t-label">Что обновляем в базе</div>
-                  <SegmentedControl
-                    label="Режим импорта"
-                    size="sm"
-                    value={mode}
-                    onChange={(v) => setMode(v as ImportMode)}
-                  >
-                    <SegmentedControlItem value="full" label="Всё (новые + обновление)" />
-                    <SegmentedControlItem value="stock_only" label="Только остатки и полки (склад)" />
-                    <SegmentedControlItem value="prices_only" label="Только цены" />
-                  </SegmentedControl>
-                </div>
-
-                <div className="space-y-2">
-                  <div className="text-[13px] font-semibold text-ink">Сопоставление колонок файла</div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[240px] overflow-y-auto pr-1">
-                    {FIELDS.filter((f) => {
-                      if (mode === 'stock_only') {
-                        return ['name', 'sku', 'barcode', 'stock', 'shelf'].includes(f.key);
-                      }
-                      if (mode === 'prices_only') {
-                        return ['name', 'sku', 'barcode', 'purchase_price', 'wholesale_price', 'bulk_price'].includes(f.key);
-                      }
-                      return true;
-                    }).map((f) => (
-                      <div key={f.key}>
-                        <label className="text-[11px] font-medium text-muted block mb-1">{f.label}</label>
-                        <Select
-                          ariaLabel={f.label}
-                          value={mapping[f.key] || ''}
-                          onChange={(v) => setMapping((m) => ({ ...m, [f.key]: v }))}
-                          options={colOptions}
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {preparedRows.length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="text-[12px] font-semibold text-muted">Предпросмотр первых позиций</div>
-                    <div className="rounded-[10px] border border-line overflow-x-auto">
-                      <table className="t-table !text-[12px]">
-                        <thead>
-                          <tr>
-                            <th className="text-left">Товар</th>
-                            <th className="text-left">Штрихкод / SKU</th>
-                            <th className="text-left">Полка</th>
-                            <th className="text-right">Закуп</th>
-                            <th className="text-right">Опт</th>
-                            <th className="text-right">Остаток</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {preparedRows.slice(0, 4).map((r, i) => (
-                            <tr key={i} className="!h-9">
-                              <td className="font-medium max-w-[180px] truncate">{r.name}</td>
-                              <td className="tabular-nums text-muted">{r.barcode || r.sku || 'авто'}</td>
-                              <td>{r.shelf || '—'}</td>
-                              <td className="text-right tabular-nums">
-                                {r.purchase_price !== null ? formatTenge(r.purchase_price) : '—'}
-                              </td>
-                              <td className="text-right tabular-nums font-semibold">
-                                {r.wholesale_price !== null ? formatTenge(r.wholesale_price) : '—'}
-                              </td>
-                              <td className="text-right tabular-nums">{r.stock !== null ? r.stock : '—'}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
+            {plan.length > 0 && !noKey && !noValue && (
+              <FormGroup title="Что загрузится">
+                {(created > 0 || updated === 0) && <PlanLine label="Новые товары" value={count(created)} />}
+                {updated > 0 && <PlanLine label="Обновим" value={count(updated)} />}
+                {nameless.length > 0 && (
+                  <PlanLine
+                    label="Названия по штрихкодам"
+                    value={searching ? `Ищем, ${count(searching.done)} из ${count(searching.total)}` : `${count(foundCount)} из ${count(nameless.length)}`}
+                    progress={searching ? searching.done / searching.total : undefined}
+                    note={
+                      offline && !searching ? 'Каталог Казахстана не ответил, часть названий не нашли.' : undefined
+                    }
+                  />
                 )}
-              </div>
+                {offline && !searching && nameless.length > 0 && (
+                  <button type="button" onClick={() => setAttempt((n) => n + 1)} className="form-more font-medium text-accent">
+                    Искать названия ещё раз
+                  </button>
+                )}
+                {noPrice > 0 && (
+                  <PlanLine
+                    label="Без цены, не загрузим"
+                    value={count(noPrice)}
+                    note={
+                      mapping.wholesale_price
+                        ? 'Новому товару нужна цена опт.'
+                        : 'Укажите, в какой колонке цена опт: откройте «Колонки».'
+                    }
+                  />
+                )}
+                {notHere > 0 && (
+                  <PlanLine label="Нет в базе, не загрузим" value={count(notHere)} note="Новые товары создаёт режим «Всё»." />
+                )}
+                {brokenCodes > 0 && (
+                  <PlanLine
+                    label="Испорченные штрихкоды"
+                    value={count(brokenCodes)}
+                    note="Excel сократил их до вида 4,87E+12. Сделайте колонку текстовой и сохраните файл ещё раз."
+                  />
+                )}
+              </FormGroup>
+            )}
+
+            {!searching && (
+              <>
+                <NameList
+                  title="Впишите названия"
+                  note="Этих штрихкодов нет в справочниках. Пустые строки не загрузим."
+                  rows={plan.filter((p) => p.ask === 'unknown')}
+                  typed={typed}
+                  onType={(key, value) => setTyped((t) => ({ ...t, [key]: value }))}
+                />
+                <NameList
+                  title="Проверьте названия"
+                  note="Справочники называют эти товары по-разному."
+                  rows={plan.filter((p) => p.ask === 'conflict')}
+                  typed={typed}
+                  onType={(key, value) => setTyped((t) => ({ ...t, [key]: value }))}
+                />
+              </>
+            )}
+
+            {ready > 0 && (
+              <FormGroup title="Первые товары">
+                {plan
+                  .filter((p) => p.state === 'new' || p.state === 'update')
+                  .slice(0, 4)
+                  .map((p, i) => (
+                    <div key={`${p.key}-${i}`} className="form-item">
+                      <span className="min-w-0 flex-1">
+                        <span className="line-clamp-2 text-[15px] font-medium leading-snug text-ink">{p.title}</span>
+                        <span className="block truncate text-[13px] text-muted tabular-nums">
+                          {p.row.barcode ? prettyCode(p.row.barcode) : p.row.sku || 'Штрихкод создадим сами'}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-right tabular-nums">
+                        {p.row.wholesale_price !== null && (
+                          <span className="block text-[15px] font-semibold text-ink">{formatTenge(p.row.wholesale_price)}</span>
+                        )}
+                        {p.row.stock !== null && (
+                          <span className="block text-[13px] text-muted">
+                            {count(p.row.stock)} {p.row.unit || 'шт'}
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  ))}
+              </FormGroup>
             )}
           </>
-        ) : (
-          <div className="space-y-3">
-            <div className="rounded-[14px] border border-line p-4 flex flex-wrap items-center justify-between gap-3">
-              <div className="space-y-0.5 max-w-md">
-                <div className="text-[15px] font-bold text-ink flex items-center gap-2">
-                  <FileSpreadsheet className="h-4 w-4 text-success" />
-                  Полная номенклатура ({products.length} поз.)
-                </div>
-                <div className="text-[13px] text-muted">
-                  Все товары с артикулами, штрихкодами штук и коробок, брендами, закупом, оптом и остатками — для резервной копии, 1С или МойСклад.
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <button type="button" onClick={() => exportFullCatalog('csv')} className="t-btn-secondary t-btn-sm">
-                  CSV
-                </button>
-                <button type="button" onClick={() => exportFullCatalog('xlsx')} className="t-btn-primary t-btn-sm">
-                  <Download className="h-4 w-4" />
-                  Скачать Excel
-                </button>
-              </div>
-            </div>
+        )}
 
-            <div className="rounded-[14px] border border-line p-4 flex flex-wrap items-center justify-between gap-3">
-              <div className="space-y-0.5 max-w-md">
-                <div className="text-[15px] font-bold text-ink flex items-center gap-2">
-                  <ClipboardList className="h-4 w-4 text-accent" />
-                  Складская ведомость и бланк инвентаризации
-                </div>
-                <div className="text-[13px] text-muted">
-                  Отсортировано строго по полкам и стеллажам с колонками «Учётный остаток» и пустой колонкой «Факт». Заполните «Факт» и загрузите обратно во вкладке импорта!
-                </div>
-              </div>
-              <button type="button" onClick={exportWarehouseSheet} className="t-btn-secondary t-btn-sm">
-                <Download className="h-4 w-4" />
-                Ведомость склада
-              </button>
-            </div>
-
-            <div className="rounded-[14px] border border-line p-4 flex flex-wrap items-center justify-between gap-3">
-              <div className="space-y-0.5 max-w-md">
-                <div className="text-[15px] font-bold text-ink">Чистый шаблон для заполнения</div>
-                <div className="text-[13px] text-muted">
-                  Пример файла со всеми поддерживаемыми колонками для быстрого переноса товаров.
-                </div>
-              </div>
-              <button type="button" onClick={downloadTemplate} className="t-btn-secondary t-btn-sm">
-                <Download className="h-4 w-4" />
-                Шаблон .xlsx
-              </button>
-            </div>
-          </div>
+        {tab === 'export' && (
+          <>
+            <FormGroup title={`Все товары, ${count(products.length)}`} note="Цены, остатки и штрихкоды: для 1С, МойСклад или резервной копии.">
+              <ExportRow label="Таблица Excel" onClick={() => exportCatalog(false)} />
+              <ExportRow label="Файл CSV" onClick={() => exportCatalog(true)} />
+            </FormGroup>
+            <FormGroup title="Пересчёт склада" note="Товары по порядку полок и пустая колонка «Факт». Заполните её и загрузите файл обратно: остатки исправятся.">
+              <ExportRow label="Ведомость по полкам" onClick={exportShelves} />
+            </FormGroup>
+            <FormGroup title="Для своей таблицы" note="Все колонки и одна строка для примера.">
+              <ExportRow label="Пустая таблица" onClick={exportTemplate} />
+            </FormGroup>
+          </>
         )}
       </div>
     </TarmaqModal>
   );
 }
 
+function PlanLine({ label, value, note, progress }: { label: string; value: string; note?: string; progress?: number }) {
+  return (
+    <FormRow label={label} note={note}>
+      <span className="text-[15px] font-semibold text-ink tabular-nums">{value}</span>
+      {progress !== undefined && (
+        <span className="absolute inset-x-0 bottom-0 h-0.5 overflow-hidden bg-fill">
+          <span
+            className="block h-full origin-left bg-accent transition-transform duration-500"
+            style={{ transform: `scaleX(${Math.max(0.06, progress)})` }}
+          />
+        </span>
+      )}
+    </FormRow>
+  );
+}
+
+/** Коды, которым нужно имя: подпись — код и цена, поле — название */
+function NameList({
+  title,
+  note,
+  rows,
+  typed,
+  onType
+}: {
+  title: string;
+  note: string;
+  rows: PlannedRow[];
+  typed: Record<string, string>;
+  onType: (key: string, value: string) => void;
+}) {
+  const [shown, setShown] = useState(LIST_STEP);
+  if (rows.length === 0) return null;
+  const rest = rows.length - shown;
+  return (
+    <FormGroup title={`${title}: ${count(rows.length)}`} note={note}>
+      {rows.slice(0, shown).map((p) => (
+        <FormRow
+          key={p.key}
+          stacked
+          htmlFor={`xl-name-${p.key}`}
+          label={
+            <span className="tabular-nums">
+              {p.row.barcode ? prettyCode(p.row.barcode) : p.row.sku}, {formatTenge(p.row.wholesale_price)}
+            </span>
+          }
+        >
+          <input
+            id={`xl-name-${p.key}`}
+            value={typed[p.key] ?? p.found?.name ?? ''}
+            maxLength={200}
+            onChange={(e) => onType(p.key, e.target.value)}
+            placeholder="Название"
+            className="t-input w-full"
+          />
+        </FormRow>
+      ))}
+      {rest > 0 && (
+        <button type="button" onClick={() => setShown(shown + 40)} className="form-more font-medium text-accent">
+          Показать ещё {count(Math.min(40, rest))}
+        </button>
+      )}
+    </FormGroup>
+  );
+}
+
+function ExportRow({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className="form-more">
+      <span className="flex-1 font-medium text-accent">{label}</span>
+      <Download className="h-5 w-5 shrink-0 text-accent" />
+    </button>
+  );
+}

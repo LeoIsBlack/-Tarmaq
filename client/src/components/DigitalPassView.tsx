@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, RefreshCw } from 'lucide-react';
-import { apiFetch, formatDateTime, formatTenge } from '../lib/api';
+import { apiFetch, formatDateTime, formatTenge, showName } from '../lib/api';
 import { QrCodeImg } from './QrCodeImg';
 import { TarmaqLogo } from './TarmaqLogo';
 import { OrderPayBadge } from './PayIcon';
@@ -117,8 +117,8 @@ export function DigitalPassView({ token }: { token: string }) {
               <div className="text-[16px] font-semibold text-ink">Товар получен</div>
               <div className="text-[13px] text-muted mt-0.5 tabular-nums">
                 {formatDateTime(order.issued_at)}
-                {order.issued_by ? ` · выдал ${order.issued_by}` : ''}
               </div>
+              {order.issued_by && <div className="text-[13px] text-muted">Кто выдал: {order.issued_by}</div>}
             </div>
           </div>
         ) : isCancelled ? (
@@ -157,7 +157,7 @@ export function DigitalPassView({ token }: { token: string }) {
               <OrderPayBadge order={order} />
               {order.payment_status === 'partial' && (
                 <span className="text-ink text-[13px]">
-                  Оплачено {formatTenge(order.paid_amount)} · <span className="text-danger">долг {formatTenge(order.debt_amount)}</span>
+                  Оплачено {formatTenge(order.paid_amount)}, <span className="text-danger">долг {formatTenge(order.debt_amount)}</span>
                 </span>
               )}
             </div>
@@ -173,7 +173,7 @@ export function DigitalPassView({ token }: { token: string }) {
             {items.map((item) => (
               <li key={item.id} className="px-4 py-2.5 flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="text-[14px] text-ink leading-snug">{item.product_name}</div>
+                  <div className="text-[14px] text-ink leading-snug">{showName(item.product_name)}</div>
                   <div className="text-[12px] text-muted tabular-nums">
                     {item.qty} {item.unit} × {formatTenge(item.unit_price)}
                   </div>
@@ -187,7 +187,7 @@ export function DigitalPassView({ token }: { token: string }) {
         </section>
 
         <footer className="text-center text-[12px] text-muted px-4 pb-4">
-          {[company.name, company.address, company.phone].filter(Boolean).join(' · ')}
+          {[company.name, company.address, company.phone].filter(Boolean).join(', ')}
         </footer>
       </main>
     </div>

@@ -94,7 +94,7 @@ export function CommandPalette({
               type="button"
               onClick={() => onOpenChange(false)}
               aria-label="Закрыть поиск"
-              className="h-7 w-7 shrink-0 rounded-full bg-fill text-muted hover:bg-fill-2 flex items-center justify-center cursor-pointer"
+              className="relative after:absolute after:-inset-2 h-7 w-7 shrink-0 rounded-full bg-fill text-muted hover:bg-fill-2 flex items-center justify-center cursor-pointer"
             >
               <X className="h-3.5 w-3.5" strokeWidth={2.5} />
             </button>

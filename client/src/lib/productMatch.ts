@@ -1,24 +1,40 @@
 import type { Product } from '../types';
 
+/** Название товара из одного справочника */
+export interface LookupOption {
+  name: string;
+  brand: string;
+  category: string;
+  /** Сколько штук в коробке, если справочник знает; 0 — не знает */
+  pack: number;
+  /** Адрес картинки через наш сервер */
+  image: string;
+  /** Чей это справочник: «Каталог товаров РК» */
+  source_label: string;
+}
+
 /** Ответ /api/barcode-lookup/:code */
-export interface BarcodeLookup {
+export interface BarcodeLookup extends Partial<LookupOption> {
   found: boolean;
   offline?: boolean;
-  /** receipt — тот же новый товар уже вписан в другую приёмку; external — открытая база товаров */
+  /** Почему не нашли: внутренний код магазина, код дочитан не до конца, нет интернета, нет в справочниках */
+  reason?: 'internal' | 'check' | 'offline' | 'unknown';
+  /** receipt — тот же новый товар уже вписан в другую приёмку (source_label — её номер); external — справочники */
   source?: 'receipt' | 'external';
-  source_label?: string;
-  name?: string;
-  brand?: string;
   variant?: string;
   unit?: string;
-  category?: string;
   shelf?: string;
   pack_size?: number;
-  quantity?: string;
   /** Готовое фото строки (/photos/…) — для source=receipt */
   photo?: string;
-  /** Адрес картинки через наш сервер — для source=external */
-  image?: string;
+  /** Как товар назван на упаковке, если не по-русски: 农夫山泉 */
+  original?: string;
+  /** Справочники называют товар по-разному — пусть выберет человек */
+  conflict?: boolean;
+  /** Другие названия из справочников */
+  options?: LookupOption[];
+  /** Кода нет, но по соседним кодам видно, чей это товар и какого рода */
+  maker?: { brand: string; type: string; category: string } | null;
 }
 
 const UNIT_WORDS = new Set(['л', 'мл', 'г', 'гр', 'кг', 'шт', 'м', 'см', 'мм', 'уп', 'кор', 'l', 'ml', 'g', 'kg', 'x', 'х']);

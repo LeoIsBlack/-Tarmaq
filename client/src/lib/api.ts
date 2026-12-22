@@ -14,18 +14,36 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Запрос не дошёл: пропал Wi-Fi или выключен складской компьютер.
+ * Это не ApiError: программа ничего не решала, и накладную можно сохранить на устройстве и отправить позже.
+ */
+export class OfflineError extends Error {
+  constructor() {
+    super('Нет связи с Tarmaq. Проверьте Wi-Fi и повторите');
+  }
+}
+
 export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
   const token = getStaffToken();
-  const res = await fetch(url, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { 'X-Tarmaq-Token': token } : {}),
-      ...(options?.headers || {})
-    }
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { 'X-Tarmaq-Token': token } : {}),
+        ...(options?.headers || {})
+      }
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
+    throw new OfflineError();
+  }
 
-  const data = await res.json().catch(() => ({}));
+  const data = await res.json().catch(() => undefined);
+  // Ответ оборвался на полпути или ответила не наша программа (страница входа в чужой Wi-Fi)
+  if (res.ok && data === undefined) throw new OfflineError();
   if (!res.ok) {
     // Вход сбросили (сменили PIN, отключили сотрудника) — показываем экран входа
     if (res.status === 401 && data?.error === 'AUTH_REQUIRED' && !url.includes('/api/auth/')) {
@@ -34,7 +52,7 @@ export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T
     throw new ApiError(
       res.status,
       data?.error || 'REQUEST_FAILED',
-      data?.message || `Ошибка сервера (${res.status})`,
+      data?.message || `Сбой в программе (${res.status}). Повторите ещё раз`,
       data
     );
   }
@@ -45,6 +63,10 @@ export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T
 export function productLabel(p: { name: string; variant?: string | null }): string {
   return p.variant ? `${p.name} (${p.variant})` : p.name;
 }
+
+/** Название для экрана: число и единица при переносе не расстаются («1.5 л», «450 мл») */
+const NUMBER_AND_UNIT = /(\d)\s+(?=(?:мл|л|кг|гр|г|мг|мм|см|м|шт|пар|таб|кап|рул|вт|ml|cl|l|kg|g|pcs)(?![а-яёa-z]))/gi;
+export const showName = (name: string): string => name.replace(NUMBER_AND_UNIT, '$1\u00A0');
 
 /** Порог «заканчивается»: свой у товара, по умолчанию 10 */
 export const lowStockLimit = (p: { min_stock?: number | null }) => p.min_stock ?? 10;
@@ -57,8 +79,27 @@ export function markupPercent(price: number, cost: number): number | null {
 
 export function formatTenge(value: number | null | undefined): string {
   const num = Math.round(Number(value) || 0);
-  return `${num.toLocaleString('ru-RU')} ₸`;
+  // Настоящий минус, а не дефис: «−58 680 ₸»
+  return `${num.toLocaleString('ru-RU').replace('-', '\u2212')}\u00A0₸`;
 }
+
+/** 1 товар, 2 товара, 5 товаров */
+export function plural(n: number, one: string, few: string, many: string): string {
+  const tens = Math.abs(n) % 100;
+  const last = tens % 10;
+  if (tens > 10 && tens < 20) return many;
+  return last === 1 ? one : last >= 2 && last <= 4 ? few : many;
+}
+
+/** «1 товар», «3 товара»; gen — после «у»: «у 1 товара», «у 3 товаров» */
+export const goodsCount = (n: number, form: 'nom' | 'gen' = 'nom'): string =>
+  `${n.toLocaleString('ru-RU')} ${form === 'gen' ? plural(n, 'товара', 'товаров', 'товаров') : plural(n, 'товар', 'товара', 'товаров')}`;
+
+/** Подсказка под названием, когда выбирают из похожих товаров */
+export const stockHint = (p: { brand?: string | null; stock: number; unit: string }): string => {
+  const stock = p.stock > 0 ? `остаток ${p.stock.toLocaleString('ru-RU')} ${p.unit}` : 'нет на складе';
+  return p.brand ? `${p.brand}, ${stock}` : stock.charAt(0).toUpperCase() + stock.slice(1);
+};
 
 /** Коротко для списков: «Сегодня, 11:44», «Вчера, 09:24», «05.12, 18:10» */
 export function formatWhen(iso: string | null | undefined): string {
@@ -77,6 +118,18 @@ export function formatWhen(iso: string | null | undefined): string {
     ...(d.getFullYear() !== today.getFullYear() ? { year: '2-digit' } : {})
   });
   return `${date}, ${time}`;
+}
+
+/** То же внутри строки: «Kaspi, сегодня, 14:11» */
+export function whenInline(iso: string | null | undefined): string {
+  const s = formatWhen(iso);
+  return s.charAt(0).toLowerCase() + s.slice(1);
+}
+
+/** Дата без времени: «2027-01-31» → «31.01.2027» */
+export function formatDay(isoDate: string): string {
+  const [y, m, d] = isoDate.slice(0, 10).split('-');
+  return d ? `${d}.${m}.${y}` : isoDate;
 }
 
 export function formatDateTime(iso: string | null | undefined): string {

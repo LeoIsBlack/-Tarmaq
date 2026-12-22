@@ -31,12 +31,12 @@ export interface LabelTemplate {
 export const LABEL_ELEMENTS: Record<LabelElementId, { title: string; hint: string }> = {
   logo: { title: 'Лого магазина', hint: 'Ваш логотип или название магазина' },
   name: { title: 'Название товара', hint: 'Переносится на 1–3 строки' },
-  details: { title: 'Бренд и вариант', hint: 'Например: Nestle · Оригинал' },
-  box: { title: 'Коробка', hint: 'Сколько штук в коробке — для штрихкода коробки' },
+  details: { title: 'Бренд и вариант', hint: 'Например: Nestle, Оригинал' },
+  box: { title: 'Коробка', hint: 'Сколько штук внутри. Печатается со штрихкодом коробки' },
   barcode: { title: 'Штрихкод', hint: 'Сканер читает его на кассе и складе' },
   price: { title: 'Цена', hint: 'Опт или крупный опт, за штуку или коробку' },
   sku: { title: 'Артикул', hint: 'Код товара из каталога' },
-  shelf: { title: 'Полка', hint: 'Где лежит на складе — тёмная плашка' }
+  shelf: { title: 'Полка', hint: 'Где товар лежит на складе' }
 };
 
 export const LABEL_SIZE_PRESETS: { id: LabelSizePreset; label: string; w: number; h: number }[] = [
@@ -88,7 +88,7 @@ export const LABEL_PRESETS: { id: string; title: string; hint: string; make: () 
   {
     id: 'price-tag',
     title: 'Ценник',
-    hint: 'Крупная цена — для зала образцов',
+    hint: 'Крупная цена для зала образцов',
     make: () => ({
       ...BASE,
       elements: [
@@ -106,7 +106,7 @@ export const LABEL_PRESETS: { id: string; title: string; hint: string; make: () 
   {
     id: 'warehouse',
     title: 'Склад',
-    hint: 'Полка крупно, без цены — для коробок',
+    hint: 'Полка крупно, без цены. Для коробок',
     make: () => ({
       ...BASE,
       codeType: 'box',

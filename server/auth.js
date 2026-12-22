@@ -151,8 +151,8 @@ const SIMPLE_PASSWORDS = new Set([
 function passwordError(pw, phone) {
   if (typeof pw !== 'string') return 'Введите пароль';
   const chars = [...pw];
-  if (chars.length < 6) return 'Пароль — минимум 6 символов';
-  if (chars.length > 64) return 'Пароль — не длиннее 64 символов';
+  if (chars.length < 6) return 'В пароле нужно минимум 6 символов';
+  if (chars.length > 64) return 'Пароль должен быть не длиннее 64 символов';
   if (!pw.trim()) return 'Пароль не может состоять из пробелов';
   if (/[\u0000-\u001f\u007f]/.test(pw)) return 'В пароле есть недопустимые символы';
   const low = pw.toLowerCase();
@@ -266,18 +266,26 @@ function sessionFromToken(token) {
 
 const tokenOf = (req) => req.get('x-tarmaq-token') || (typeof req.query.token === 'string' ? req.query.token : '');
 
+const onlyLabelTemplate = (body) => {
+  const keys = Object.keys(body && typeof body === 'object' ? body : {});
+  return keys.length === 1 && keys[0] === 'label_template';
+};
+
 // ---- Какой доступ нужен для какого адреса. null — любой вошедший. Не нашли правило — только владелец ----
 const RULES = [
   ['GET', /^\/bootstrap$/, null],
   ['GET', /^\/events$/, null],
   ['GET', /^\/settings$/, null],
-  ['PUT', /^\/settings$/, 'settings'],
+  // Макет этикетки настраивает тот, кто её печатает. Всё остальное — только с доступом к настройкам
+  ['PUT', /^\/settings$/, (body) => (onlyLabelTemplate(body) ? ['labels', 'settings'] : 'settings')],
   ['*', /^\/settings\/logo$/, 'settings'],
 
   ['GET', /^\/products$/, null],
   ['GET', /^\/products\/lookup$/, null],
   ['GET', /^\/products\/\d+\/history$/, null],
   ['GET', /^\/barcode-lookup\/[^/]+(\/image)?$/, null],
+  ['GET', /^\/barcode-base$/, null],
+  ['POST', /^\/barcode-lookup\/batch$/, ['prices', 'catalog', 'receiving']],
   ['POST', /^\/products\/generate-barcode$/, ['catalog', 'receiving', 'prices']],
   ['PUT', /^\/products\/\d+$/, 'catalog'],
   ['POST', /^\/products\/\d+\/(barcodes|stock|photo)$/, 'catalog'],
@@ -310,6 +318,7 @@ const RULES = [
   ['GET', /^\/receipts\/\d+$/, null],
   ['POST', /^\/receipts$/, 'receiving'],
   ['PUT', /^\/receipts\/\d+$/, 'receiving'],
+  ['DELETE', /^\/receipts\/\d+$/, 'receiving'],
   ['POST', /^\/receipts\/\d+\/(scan|items|items\/batch|submit|reopen|cancel)$/, 'receiving'],
   ['PUT', /^\/receipts\/\d+\/items\/\d+$/, 'receiving'],
   ['POST', /^\/receipts\/\d+\/items\/\d+\/photo$/, 'receiving'],
@@ -320,11 +329,11 @@ const RULES = [
 ];
 
 /** Можно ли сотруднику с этими доступами этот запрос. Возвращает нужный доступ, если нельзя */
-export function missingPerm(role, perms, method, p) {
+export function missingPerm(role, perms, method, p, body) {
   if (role === 'owner') return null;
   const rule = RULES.find(([m, re]) => (m === '*' || m === method) && re.test(p));
   if (!rule) return 'owner';
-  const need = rule[2];
+  const need = typeof rule[2] === 'function' ? rule[2](body) : rule[2];
   if (need === null) return null;
   const anyOf = Array.isArray(need) ? need : [need];
   return anyOf.some((x) => perms.includes(x)) ? null : anyOf[0];
@@ -379,7 +388,7 @@ export function authMiddleware(req, res, next) {
   req.staff = staff;
   req.access = staff.access;
   req.perms = perms;
-  const missing = missingPerm(staff.access, perms, req.method, p);
+  const missing = missingPerm(staff.access, perms, req.method, p, req.body);
   if (missing) {
     const what = missing === 'owner' ? 'только у владельца' : `нужен доступ «${PERM_LABEL[missing]}»`;
     return res.status(403).json({
@@ -392,6 +401,13 @@ export function authMiddleware(req, res, next) {
     ...(perms.includes('sales') ? [] : LOCKED_WITHOUT_SALES)
   ]);
   if (locked.size && req.body && typeof req.body === 'object') stripDeep(req.body, locked);
+  // Кто сделал — берём из входа, а не из присланного: в истории товара, приёмки и выдачи имя всегда настоящее
+  if (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) {
+    req.body.user_name = staff.name;
+    req.body.issued_by = staff.name;
+    // Накладную, набранную без сети, мог отправить уже другой сотрудник: имя продавца в ней остаётся
+    if (!String(req.body.seller_name || '').trim()) req.body.seller_name = staff.name;
+  }
   const hidden = new Set([
     ...(perms.includes('costs') ? [] : HIDDEN_WITHOUT_COSTS),
     ...(perms.includes('sales') || perms.includes('costs') ? [] : ['debt'])
@@ -648,7 +664,7 @@ export function createAuthRoutes() {
     const phone = readPhone(body.phone);
     const role = ROLES.includes(body.access) ? body.access : 'warehouse';
     if (mgr.setup && role !== 'owner') {
-      throw new HttpError(400, 'OWNER_FIRST', 'Сначала задайте вход владельца — иначе склад сможет открыть всё');
+      throw new HttpError(400, 'OWNER_FIRST', 'Сначала задайте вход владельца, иначе склад сможет открыть всё');
     }
     const perms = normalizePerms(role, Array.isArray(body.perms) ? body.perms : ROLE_PRESETS[role]);
     checkGrant(mgr, role, perms);

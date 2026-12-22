@@ -1,13 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Minus, Package, PackagePlus, Plus, Search, X } from 'lucide-react';
+import { Package, PackagePlus, Plus, Search } from 'lucide-react';
 import type { Product } from '../types';
-import { formatTenge, hasPhysicalKeyboard, productLabel } from '../lib/api';
+import { formatTenge, goodsCount, hasPhysicalKeyboard, productLabel, showName } from '../lib/api';
+import { feedbackError, feedbackOk } from '../lib/feedback';
 import { normalizeBarcode } from '../lib/limits';
-import { TarmaqModal } from './ui';
-import { useBarcodeWedge } from '../hooks/useBarcodeWedge';
+import { matchCode, prettyCode } from '../lib/codes';
+import { matchesProduct, searchTokens } from '../lib/search';
+import { MoreRow, Stepper, TarmaqModal, useListPart } from './ui';
+import { Select } from './Select';
+import { useFormScan } from '../hooks/useFormScan';
 
-const SHOW_LIMIT = 80;
+const ALL = '';
 const LOW = '__low';
+const MAX_QTY = 99_999;
 
 interface CatalogPickerModalProps {
   open: boolean;
@@ -23,47 +28,35 @@ interface CatalogPickerModalProps {
 
 const isLow = (p: Product) => p.stock <= Math.max(0, p.min_stock || 0);
 
-/** Какие товары и сколько штук означает этот код: штука, коробка или доп. штрихкод */
-function matchCode(products: Product[], code: string): { product: Product; units: number }[] {
-  const out: { product: Product; units: number }[] = [];
-  for (const p of products) {
-    if (p.barcode === code) out.push({ product: p, units: 1 });
-    else if (p.box_barcode === code) out.push({ product: p, units: Math.max(1, p.pack_size || 1) });
-    else {
-      const ex = (p.extra_barcodes || []).find((e) => e.code === code);
-      if (ex) out.push({ product: p, units: Math.max(1, ex.qty || 1) });
-    }
-  }
-  return out;
-}
-
 /** Окно «Из каталога»: найти товары (поиском, категорией или сканом), отметить количество и добавить разом */
 export function CatalogPickerModal({ open, products, inReceipt, onClose, onAdd, onCreateNew }: CatalogPickerModalProps) {
   const [query, setQuery] = useState('');
-  const [category, setCategory] = useState('');
-  const [picked, setPicked] = useState<Record<number, number>>({});
+  const [category, setCategory] = useState(ALL);
+  /** Отмеченное: productId → что стоит в поле количества. Пустое поле — человек стёр число и сейчас наберёт новое */
+  const [picked, setPicked] = useState<Record<number, string>>({});
   const [adding, setAdding] = useState(false);
   const [notice, setNotice] = useState<{ text: string; code?: string } | null>(null);
-  const [bumpId, setBumpId] = useState<{ id: number; n: number } | null>(null);
+  const [scanned, setScanned] = useState<{ id: number; n: number } | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLUListElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setQuery('');
-    setCategory('');
+    setCategory(ALL);
     setPicked({});
     setNotice(null);
-    setBumpId(null);
+    setScanned(null);
     if (hasPhysicalKeyboard()) window.setTimeout(() => searchRef.current?.focus(), 50);
   }, [open]);
 
   const categories = useMemo(() => {
-    const m = new Map<string, number>();
+    const names = new Set<string>();
     for (const p of products) {
       const c = (p.category || '').trim();
-      if (c) m.set(c, (m.get(c) || 0) + 1);
+      if (c) names.add(c);
     }
-    return Array.from(m.entries()).sort((a, b) => a[0].localeCompare(b[0], 'ru'));
+    return Array.from(names).sort((a, b) => a.localeCompare(b, 'ru'));
   }, [products]);
   const lowCount = useMemo(() => products.filter(isLow).length, [products]);
 
@@ -82,28 +75,26 @@ export function CatalogPickerModal({ open, products, inReceipt, onClose, onAdd, 
             (p.extra_barcodes || []).some((e) => e.code.includes(digits))
         );
       } else {
-        const tokens = q.split(/\s+/).filter(Boolean);
-        list = list.filter((p) => {
-          const hay = [p.name, p.brand, p.variant, p.sku, p.barcode, p.shelf].filter(Boolean).join(' ').toLowerCase();
-          return tokens.every((t) => hay.includes(t));
-        });
+        const tokens = searchTokens(q);
+        list = list.filter((p) => matchesProduct(p, tokens));
       }
     }
     return [...list].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
   }, [products, query, category]);
+  const page = useListPart(filtered, `${category}|${query}`);
 
-  const setQty = (p: Product, qty: number) => {
+  const setQty = (p: Product, raw: string) => {
     setPicked((prev) => {
       const next = { ...prev };
-      const q = Math.max(0, Math.min(99999, Math.floor(qty) || 0));
-      if (q > 0) next[p.id] = q;
+      const n = Math.min(MAX_QTY, Math.floor(Number(raw)) || 0);
+      if (raw === '') next[p.id] = '';
+      else if (n > 0) next[p.id] = String(n);
       else delete next[p.id];
       return next;
     });
   };
-  const bump = (p: Product, by: number) => {
-    setPicked((prev) => ({ ...prev, [p.id]: Math.min(99999, (prev[p.id] || 0) + by) }));
-    setBumpId((prev) => ({ id: p.id, n: (prev?.n || 0) + 1 }));
+  const add = (p: Product, units: number) => {
+    setPicked((prev) => ({ ...prev, [p.id]: String(Math.min(MAX_QTY, (Number(prev[p.id]) || 0) + units)) }));
   };
 
   // Скан внутри окна: товар отмечается (+1 штука или +коробка), а не уходит сразу в приёмку
@@ -112,51 +103,54 @@ export function CatalogPickerModal({ open, products, inReceipt, onClose, onAdd, 
     if (!/^\d{6,}$/.test(code)) return false;
     const hits = matchCode(products, code);
     if (hits.length === 1) {
-      bump(hits[0].product, hits[0].units);
-      setNotice({ text: `+${hits[0].units} ${hits[0].product.unit} · ${productLabel(hits[0].product)}` });
-      try {
-        navigator.vibrate?.(25);
-      } catch {
-        /* нет вибро */
-      }
+      const { product, units } = hits[0];
+      add(product, units);
+      setScanned((prev) => ({ id: product.id, n: (prev?.n || 0) + 1 }));
+      setNotice({ text: `+${units} ${product.unit}: ${productLabel(product)}` });
+      feedbackOk();
       return true;
     }
+    feedbackError();
     if (hits.length > 1) {
-      setCategory('');
+      setCategory(ALL);
       setQuery(code);
-      setNotice({ text: `У штрихкода ${code} несколько товаров — отметьте нужный` });
+      setNotice({ text: 'Такой штрихкод у нескольких товаров. Отметьте нужный' });
       return true;
     }
-    setNotice({ text: `Штрихкода ${code} нет в каталоге`, code });
-    try {
-      navigator.vibrate?.([60, 40, 60]);
-    } catch {
-      /* нет вибро */
-    }
+    setNotice({ text: `Штрихкода ${prettyCode(code)} нет в каталоге`, code });
     return true;
   };
-  useBarcodeWedge((code) => void handleCode(code), open);
+  useFormScan((code) => void handleCode(code), open);
+  // Отсканировали — показываем строку: видно, что и сколько отметилось
+  useEffect(() => {
+    if (scanned) listRef.current?.querySelector(`[data-id="${scanned.id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [scanned]);
 
   const pickedLines = useMemo(
     () =>
       Object.entries(picked)
-        .map(([id, qty]) => ({ product: products.find((p) => p.id === Number(id)), qty }))
+        .map(([id, qty]) => ({ product: products.find((p) => p.id === Number(id)), qty: Number(qty) || 0 }))
         .filter((l): l is { product: Product; qty: number } => Boolean(l.product) && l.qty > 0),
     [picked, products]
   );
   const pickedCount = pickedLines.length;
 
-  const submit = async () => {
-    if (pickedCount === 0 || adding) return;
+  const submit = async (): Promise<boolean> => {
+    if (adding) return false;
     setAdding(true);
     try {
-      if (await onAdd(pickedLines)) onClose();
+      return await onAdd(pickedLines);
     } finally {
       setAdding(false);
     }
   };
 
-  const shown = filtered.slice(0, SHOW_LIMIT);
+  /** Отмеченное сначала уходит в приёмку: иначе окно нового товара закрыло бы его без следа */
+  const createNew = async (prefill: { name?: string; code?: string }) => {
+    if (pickedCount > 0 && !(await submit())) return;
+    onCreateNew(prefill);
+  };
+
   const trimmedQuery = query.trim();
   const queryIsCode = /^\d{6,}$/.test(normalizeBarcode(trimmedQuery));
 
@@ -164,9 +158,8 @@ export function CatalogPickerModal({ open, products, inReceipt, onClose, onAdd, 
     <TarmaqModal
       open={open}
       onClose={onClose}
-      title="Добавить из каталога"
-      subtitle="Найдите или отсканируйте товары, отметьте количество и добавьте разом"
-      icon={<BookOpen className="h-5 w-5" />}
+      title="Из каталога"
+      subtitle="Отметьте, что привезли. Можно сканировать"
       maxWidthClass="max-w-2xl"
       dirty={pickedCount > 0}
       onEscape={() => {
@@ -179,107 +172,80 @@ export function CatalogPickerModal({ open, products, inReceipt, onClose, onAdd, 
       }}
       footer={
         <>
-          <span className="mr-auto text-[13px] text-muted tabular-nums">
-            {pickedCount > 0 ? (
-              <>
-                Выбрано: <span className="font-semibold text-ink">{pickedCount} поз.</span>
-              </>
-            ) : (
-              'Ничего не выбрано'
-            )}
-          </span>
-          <button type="button" onClick={onClose} className="t-btn-secondary hidden sm:inline-flex">
+          <button type="button" onClick={onClose} className="t-btn-secondary !bg-fill-2 max-sm:hidden">
             Отмена
           </button>
-          <button type="button" onClick={() => void submit()} disabled={pickedCount === 0 || adding} className="t-btn-primary">
-            {adding ? 'Добавляем…' : pickedCount > 0 ? `Добавить ${pickedCount} поз.` : 'Добавить'}
+          <button
+            type="button"
+            onClick={() => void submit().then((ok) => ok && onClose())}
+            disabled={pickedCount === 0 || adding}
+            className="t-btn-primary"
+          >
+            {adding ? 'Добавляем…' : pickedCount > 0 ? `Добавить ${goodsCount(pickedCount)}` : 'Добавить'}
           </button>
         </>
       }
     >
       <div className="min-h-[52vh]">
         <div className="sticky top-0 z-10 -mx-5 px-5 pb-2 bg-white space-y-2">
-          <div className="relative">
-            <Search className="h-4 w-4 text-muted absolute left-3 top-3.5 pointer-events-none" />
-            <input
-              ref={searchRef}
-              type="search"
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setNotice(null);
-              }}
-              onKeyDown={(e) => {
-                if (e.key !== 'Enter') return;
-                e.preventDefault();
-                // Штрихкод в поле поиска (сканер или набрали руками): отмечаем товар и очищаем поле
-                if (queryIsCode && matchCode(products, normalizeBarcode(trimmedQuery)).length === 1) {
-                  handleCode(trimmedQuery);
-                  setQuery('');
-                } else if (filtered.length === 1) {
-                  bump(filtered[0], 1);
-                }
-              }}
-              placeholder="Название, бренд, артикул или штрихкод"
-              aria-label="Поиск по каталогу"
-              className="t-input w-full !pl-9 !pr-9"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => {
-                  setQuery('');
-                  searchRef.current?.focus();
+          <div className="flex flex-wrap gap-2">
+            <div className="relative min-w-[220px] flex-1">
+              <Search className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                ref={searchRef}
+                type="search"
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setNotice(null);
                 }}
-                aria-label="Очистить поиск"
-                className="absolute right-2 top-2.5 h-6 w-6 rounded-full bg-fill text-muted hover:bg-fill-2 flex items-center justify-center cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-          <div className="flex gap-1.5 overflow-x-auto no-scrollbar -mx-5 px-5 sm:mx-0 sm:px-0 sm:flex-wrap sm:overflow-visible">
-            <button type="button" onClick={() => setCategory('')} className={`t-chip shrink-0 ${category === '' ? 't-chip-active' : ''}`}>
-              Все · {products.length}
-            </button>
-            {lowCount > 0 && (
-              <button
-                type="button"
-                onClick={() => setCategory(category === LOW ? '' : LOW)}
-                title="Остаток на минимуме или ниже — их обычно и привозят"
-                className={`t-chip shrink-0 ${category === LOW ? 't-chip-active' : ''}`}
-              >
-                Заканчиваются · {lowCount}
-              </button>
-            )}
-            {categories.map(([c, n]) => (
-              <button
-                key={c}
-                type="button"
-                onClick={() => setCategory(category === c ? '' : c)}
-                className={`t-chip shrink-0 ${category === c ? 't-chip-active' : ''}`}
-              >
-                {c} · {n}
-              </button>
-            ))}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter') return;
+                  e.preventDefault();
+                  // Штрихкод набрали руками: отмечаем товар и очищаем поле
+                  if (queryIsCode && matchCode(products, normalizeBarcode(trimmedQuery)).length === 1) {
+                    handleCode(trimmedQuery);
+                    setQuery('');
+                  } else if (filtered.length === 1) {
+                    add(filtered[0], 1);
+                  }
+                }}
+                placeholder="Название, бренд или штрихкод"
+                aria-label="Поиск по каталогу"
+                className="t-input w-full !pl-9"
+              />
+            </div>
+            <Select
+              ariaLabel="Категория"
+              title="Категория"
+              value={category}
+              onChange={setCategory}
+              className="w-full sm:w-[190px]"
+              options={[
+                { value: ALL, label: 'Все категории' },
+                ...(lowCount > 0 ? [{ value: LOW, label: 'Заканчиваются', hint: goodsCount(lowCount) }] : []),
+                ...categories.map((c) => ({ value: c, label: c }))
+              ]}
+            />
           </div>
           {notice && (
-            <div className="flex items-center gap-2 rounded-[10px] bg-accent-soft/70 px-3 py-2 text-[13px] text-ink">
-              <span className="min-w-0 flex-1 truncate">{notice.text}</span>
+            <div className="flex min-h-11 items-center gap-3 rounded-[10px] bg-accent-soft/70 px-3 py-1.5 text-[14px] text-ink" role="status">
+              <span className="min-w-0 flex-1 leading-snug">{notice.text}</span>
               {notice.code && (
                 <button
                   type="button"
-                  onClick={() => onCreateNew({ code: notice.code })}
-                  className="shrink-0 font-semibold text-accent hover:underline cursor-pointer"
+                  disabled={adding}
+                  onClick={() => void createNew({ code: notice.code })}
+                  className="relative shrink-0 font-semibold text-accent cursor-pointer after:absolute after:-inset-3"
                 >
-                  Завести новый →
+                  Завести товар
                 </button>
               )}
             </div>
           )}
         </div>
 
-        {shown.length === 0 ? (
+        {filtered.length === 0 ? (
           <div className="py-12 text-center space-y-3">
             <div className="text-[14px] text-muted">
               {products.length === 0 ? 'Каталог пока пуст' : 'Ничего не нашли'}
@@ -287,111 +253,75 @@ export function CatalogPickerModal({ open, products, inReceipt, onClose, onAdd, 
             </div>
             <button
               type="button"
-              onClick={() => onCreateNew(queryIsCode ? { code: normalizeBarcode(trimmedQuery) } : { name: trimmedQuery })}
-              className="t-btn-secondary"
+              disabled={adding}
+              onClick={() => void createNew(queryIsCode ? { code: normalizeBarcode(trimmedQuery) } : { name: trimmedQuery })}
+              className="t-btn-secondary max-w-full"
             >
-              <PackagePlus className="h-4 w-4" />
-              {trimmedQuery && !queryIsCode ? `Завести «${trimmedQuery.slice(0, 40)}»` : 'Завести новый товар'}
+              <PackagePlus className="h-4 w-4 shrink-0" />
+              <span className="truncate">{trimmedQuery && !queryIsCode ? `Завести «${trimmedQuery.slice(0, 40)}»` : 'Завести новый товар'}</span>
             </button>
           </div>
         ) : (
-          <ul className="divide-y divide-line">
-            {shown.map((p) => {
-              const qty = picked[p.id] || 0;
+          <ul ref={listRef} className="-mx-5 divide-y divide-line">
+            {page.shown.map((p) => {
+              const qty = picked[p.id];
+              const isPicked = qty !== undefined;
               const already = inReceipt[p.id] || 0;
-              const low = isLow(p);
+              const label = productLabel(p);
               return (
                 <li
                   key={p.id}
-                  className={`flex items-center gap-3 py-2.5 -mx-2 px-2 rounded-[10px] transition-colors ${qty > 0 ? 'bg-accent-soft/50' : ''}`}
+                  data-id={p.id}
+                  className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 px-5 py-2.5 transition-colors ${isPicked ? 'bg-accent-soft/50' : ''}`}
                 >
                   <button
                     type="button"
-                    onClick={() => (qty > 0 ? setQty(p, 0) : bump(p, 1))}
+                    onClick={() => (isPicked ? setQty(p, '0') : add(p, 1))}
                     className="flex min-w-0 flex-1 items-center gap-3 text-left cursor-pointer"
-                    aria-label={qty > 0 ? `Убрать: ${productLabel(p)}` : `Выбрать: ${productLabel(p)}`}
+                    aria-label={isPicked ? `Убрать: ${label}` : `Выбрать: ${label}`}
                   >
-                    <span className="h-10 w-10 shrink-0 rounded-[8px] bg-fill border border-line/60 overflow-hidden flex items-center justify-center">
-                      {p.photo ? <img src={p.photo} alt="" className="h-full w-full object-cover" /> : <Package className="h-4 w-4 text-faint" />}
+                    <span className="h-11 w-11 shrink-0 rounded-[10px] bg-fill overflow-hidden flex items-center justify-center">
+                      {p.photo ? <img src={p.photo} alt="" className="h-full w-full object-cover" /> : <Package className="h-5 w-5 text-faint" />}
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="flex items-center gap-1.5 min-w-0">
-                        <span className="line-clamp-2 sm:truncate text-[14px] font-semibold leading-snug text-ink">{productLabel(p)}</span>
-                        {already > 0 && (
-                          <span className="t-badge badge-info shrink-0" title="Уже есть в этой приёмке">
-                            в приёмке {already}
-                          </span>
-                        )}
-                      </span>
-                      <span className="block truncate text-[12px] text-muted tabular-nums">
-                        <span className={low ? 'text-warning font-semibold' : ''}>
-                          остаток {p.stock} {p.unit}
+                      <span className="block line-clamp-2 text-[15px] font-semibold leading-snug text-ink">{showName(label)}</span>
+                      <span className="block truncate text-[13px] text-muted tabular-nums">
+                        <span className={isLow(p) ? 'font-medium text-warning' : ''}>
+                          {p.stock > 0 ? `Остаток ${p.stock.toLocaleString('ru-RU')} ${p.unit}` : 'Нет на складе'}
                         </span>
-                        {p.shelf ? ` · полка ${p.shelf}` : ''}
-                        {p.purchase_price > 0 ? ` · закуп ${formatTenge(p.purchase_price)}` : ''}
-                        {p.pack_size > 1 ? ` · в кор. ${p.pack_size}` : ''}
+                        {p.purchase_price > 0 && `, закуп ${formatTenge(p.purchase_price)}`}
                       </span>
+                      {already > 0 && (
+                        <span className="block text-[13px] text-accent tabular-nums">
+                          Уже в приёмке: {already.toLocaleString('ru-RU')} {p.unit}
+                        </span>
+                      )}
                     </span>
                   </button>
 
-                  {qty > 0 ? (
-                    <span key={bumpId?.id === p.id ? bumpId.n : 0} className="cart-item-enter flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => setQty(p, qty - 1)}
-                        aria-label="Меньше"
-                        className="h-9 w-9 rounded-[8px] bg-white border border-line flex items-center justify-center text-ink hover:bg-fill cursor-pointer"
-                      >
-                        <Minus className="h-4 w-4" />
-                      </button>
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        min={0}
-                        value={qty}
-                        onChange={(e) => setQty(p, Number(e.target.value))}
-                        aria-label={`Количество: ${productLabel(p)}`}
-                        className="t-input !h-9 !w-12 sm:!w-16 !px-1 text-center tabular-nums font-semibold"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => bump(p, 1)}
-                        aria-label="Больше"
-                        className="h-9 w-9 rounded-[8px] bg-white border border-line flex items-center justify-center text-ink hover:bg-fill cursor-pointer"
-                      >
-                        <Plus className="h-4 w-4" />
-                      </button>
+                  {isPicked ? (
+                    // Телефон: количество отдельной строкой под названием, чтобы попадать пальцем и видеть товар целиком
+                    <span
+                      key={scanned?.id === p.id ? scanned.n : 0}
+                      className="cart-item-enter flex shrink-0 items-center gap-2 max-sm:w-full max-sm:flex-row-reverse max-sm:justify-end max-sm:pl-[56px]"
+                    >
                       {p.pack_size > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => bump(p, p.pack_size)}
-                          title={`+1 коробка (${p.pack_size} ${p.unit})`}
-                          className="hidden sm:inline-flex h-9 px-2 rounded-[8px] bg-white border border-line items-center text-[12px] font-semibold tabular-nums text-ink hover:bg-fill cursor-pointer"
-                        >
-                          +{p.pack_size}
+                        <button type="button" onClick={() => add(p, p.pack_size)} className="t-btn-secondary t-btn-sm is-tint tabular-nums">
+                          + коробка {p.pack_size}
                         </button>
                       )}
+                      <Stepper label={`Количество: ${label}`} value={qty} onChange={(v) => setQty(p, v)} min={0} max={MAX_QTY} />
                     </span>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => bump(p, 1)}
-                      aria-label={`Выбрать: ${productLabel(p)}`}
-                      className="h-9 w-9 shrink-0 rounded-full bg-fill text-accent hover:bg-accent-soft flex items-center justify-center cursor-pointer"
-                    >
-                      <Plus className="h-4 w-4" strokeWidth={2.5} />
+                    <button type="button" onClick={() => add(p, 1)} aria-label={`Выбрать: ${label}`} className="round-step">
+                      <Plus className="h-5 w-5" strokeWidth={2.5} />
                     </button>
                   )}
                 </li>
               );
             })}
+            <MoreRow rest={page.rest} onMore={page.more} />
           </ul>
-        )}
-
-        {filtered.length > SHOW_LIMIT && (
-          <div className="pt-3 text-center text-[12px] text-muted">
-            Показано {SHOW_LIMIT} из {filtered.length} — уточните поиск или выберите категорию
-          </div>
         )}
       </div>
     </TarmaqModal>

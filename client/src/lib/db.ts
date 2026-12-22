@@ -1,6 +1,8 @@
 import Dexie, { type Table } from 'dexie';
 import type { Client, ClientPrice, OfflineOrderPayload, Product, Settings } from '../types';
 import { apiFetch } from './api';
+import { sameCodes } from './codes';
+import { matchesProduct, searchTokens } from './search';
 
 interface SettingEntry {
   key: string;
@@ -65,8 +67,10 @@ export function rebuildProductIndexes(products: Product[]): void {
 export function lookupAllFast(rawCode: string): CodeMatch[] {
   const code = rawCode.trim();
   if (!code) return [];
-  const list = codeIndex.get(code);
-  if (list && list.length > 0) return list;
+  for (const c of sameCodes(code)) {
+    const list = codeIndex.get(c);
+    if (list && list.length > 0) return list;
+  }
   const bySku = skuIndex.get(code.toLowerCase());
   return bySku ? [{ product: bySku, matchType: 'unit', suggestedQty: 1 }] : [];
 }
@@ -177,23 +181,12 @@ export function searchProductsFast(
   onlyLowStock = false
 ): { items: Product[]; elapsedMs: number } {
   const t0 = performance.now();
-  const q = query.trim().toLowerCase();
+  const tokens = searchTokens(query);
 
   const items = products.filter((p) => {
     if (category !== 'Все' && p.category !== category) return false;
     if (onlyLowStock && p.stock > (p.min_stock ?? 10)) return false;
-    if (!q) return true;
-    return (
-      p.name.toLowerCase().includes(q) ||
-      (p.brand && p.brand.toLowerCase().includes(q)) ||
-      (p.variant && p.variant.toLowerCase().includes(q)) ||
-      (p.extra_barcodes || []).some((e) => e.code.includes(q)) ||
-      (p.sku && p.sku.toLowerCase().includes(q)) ||
-      (p.barcode && p.barcode.includes(q)) ||
-      (p.box_barcode && p.box_barcode.includes(q)) ||
-      (p.shelf && p.shelf.toLowerCase().includes(q)) ||
-      (p.category && p.category.toLowerCase().includes(q))
-    );
+    return matchesProduct(p, tokens);
   });
 
   const elapsedMs = Math.max(0.1, Math.round((performance.now() - t0) * 10) / 10);

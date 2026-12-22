@@ -100,7 +100,7 @@ export const PERM_INFO: Record<Perm, { label: string; hint: string }> = {
   prices: { label: 'Цены и проведение приёмки', hint: 'Менять цены, проводить приёмку, заводить и удалять товары. Включает «Закуп»' },
   reports: { label: 'Отчёты', hint: 'Все отчёты и аналитика' },
   settings: { label: 'Настройки магазина', hint: 'Реквизиты, чек, логотип' },
-  staff: { label: 'Сотрудники и доступы', hint: 'Добавлять сотрудников и выдавать им доступы — не больше своих' }
+  staff: { label: 'Сотрудники и доступы', hint: 'Добавлять сотрудников и выдавать им доступы, но не больше своих' }
 };
 
 export const ROLE_PRESETS: Record<AccessLevel, Perm[]> = {
@@ -132,16 +132,17 @@ export const ACCESS_LABELS: Record<AccessLevel, string> = {
 
 export const ACCESS_HINTS: Record<AccessLevel, string> = {
   owner: 'Всё без ограничений. Только владелец назначает владельцев и администраторов',
-  admin: 'Добавляет сотрудников офиса и склада и выдаёт им доступы — не больше своих',
+  admin: 'Добавляет сотрудников офиса и склада и выдаёт им доступы, но не больше своих',
   office: 'Продажи, заказы, долги, приёмка с ценами',
   warehouse: 'Выдача, приёмка, этикетки, остатки. Без закупа и прибыли'
 };
 
-/** +7 707 123 45 67 */
+/** Казахстанский и российский номер в привычном виде: +7 707 123 45 67. Чужие коды (Китай +86) не трогаем */
 export function formatPhone(d: string | null | undefined): string {
   if (!d) return '';
-  const x = d.replace(/\D/g, '');
-  if (x.length !== 11) return d;
+  let x = d.replace(/\D/g, '');
+  if (x.length === 10 && !d.trim().startsWith('+')) x = `7${x}`;
+  if (x.length !== 11 || (x[0] !== '7' && x[0] !== '8')) return d;
   return `+7 ${x.slice(1, 4)} ${x.slice(4, 7)} ${x.slice(7, 9)} ${x.slice(9)}`;
 }
 

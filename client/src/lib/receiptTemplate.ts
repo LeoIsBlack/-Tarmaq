@@ -23,7 +23,7 @@ export interface ReceiptTemplate {
   widthMm: number;
   marginMm: number;
   fontSizePx: number;
-  logoMode: 'custom' | 'tarmaq' | 'none';
+  logoMode: 'custom' | 'tarmaq';
   logoHeightPx: number;
   /** На широком листе (A4/A5) объединить логотип, реквизиты и QR в компактную шапку; если выкл — каждый блок стоит строго на своём месте в списке */
   compactHeaderRow: boolean;
@@ -42,23 +42,23 @@ export interface ReceiptTemplate {
 }
 
 export const BLOCK_LABELS: Record<ReceiptBlockId, string> = {
-  logo: 'Логотип магазина',
+  logo: 'Логотип',
   company: 'Название и реквизиты',
-  title: 'Заголовок и номер чека',
+  title: 'Заголовок и номер',
   buyer: 'Покупатель и продавец',
-  pay: 'Оплата и значок оплаты',
-  items: 'Список товаров',
-  totals: 'Итого и сумма долга',
+  pay: 'Оплата',
+  items: 'Товары',
+  totals: 'Итог и долг',
   qr: 'QR-код для склада',
   signatures: 'Строки для подписей',
-  note: 'Подвал / примечание'
+  note: 'Текст внизу чека'
 };
 
 export const PAPER_PRESETS: { id: PaperPreset; label: string; widthMm: number; marginMm: number; fontPx: number }[] = [
   { id: '58mm', label: 'Чек 58 мм', widthMm: 58, marginMm: 2, fontPx: 11 },
   { id: '80mm', label: 'Чек 80 мм', widthMm: 80, marginMm: 3, fontPx: 12 },
-  { id: 'a5', label: 'A5 (148 мм)', widthMm: 148, marginMm: 8, fontPx: 12 },
-  { id: 'a4', label: 'A4 (210 мм)', widthMm: 210, marginMm: 12, fontPx: 12 },
+  { id: 'a5', label: 'A5', widthMm: 148, marginMm: 8, fontPx: 12 },
+  { id: 'a4', label: 'A4', widthMm: 210, marginMm: 12, fontPx: 12 },
   { id: 'custom', label: 'Свой размер', widthMm: 80, marginMm: 4, fontPx: 12 }
 ];
 
@@ -124,9 +124,13 @@ export function parseReceiptTemplate(raw?: string | null, hasStoreLogo = false):
     for (const def of DEFAULT_BLOCKS) {
       if (!map.has(def.id)) map.set(def.id, { ...def });
     }
+    // Раньше «без логотипа» было отдельным режимом, теперь это выключенная строка «Логотип»
+    const noLogo = parsed.logoMode === ('none' as string);
+    if (noLogo) map.get('logo')!.visible = false;
     return {
       ...DEFAULT_RECEIPT_TEMPLATE,
       ...parsed,
+      logoMode: noLogo ? (hasStoreLogo ? 'custom' : 'tarmaq') : parsed.logoMode === 'custom' ? 'custom' : 'tarmaq',
       widthMm: Math.max(42, Math.min(297, Number(parsed.widthMm) || 210)),
       marginMm: Number.isFinite(Number(parsed.marginMm)) && parsed.marginMm !== null && parsed.marginMm !== undefined
         ? Math.max(0, Math.min(25, Number(parsed.marginMm)))
@@ -142,6 +146,41 @@ export function parseReceiptTemplate(raw?: string | null, hasStoreLogo = false):
       logoMode: hasStoreLogo ? 'custom' : 'tarmaq',
       blocks: DEFAULT_BLOCKS.map((b) => ({ ...b }))
     };
+  }
+}
+
+/** Обычный вид на той же бумаге: порядок, размеры и переключатели — как в начале */
+export function defaultReceiptTemplate(current: ReceiptTemplate, hasStoreLogo: boolean): ReceiptTemplate {
+  const base: ReceiptTemplate = {
+    ...DEFAULT_RECEIPT_TEMPLATE,
+    logoMode: hasStoreLogo ? 'custom' : 'tarmaq',
+    blocks: DEFAULT_BLOCKS.map((b) => ({ ...b }))
+  };
+  if (current.paper !== 'custom') return applyPaperPreset(base, current.paper);
+  const tape = current.widthMm <= 95;
+  return { ...applyPaperPreset(base, tape ? '80mm' : 'a4'), paper: 'custom', widthMm: current.widthMm };
+}
+
+/* ───── Бумага этого устройства ───── */
+
+const PAPER_KEY = 'tarmaq.paper';
+
+/** У кассы лента 80 мм, у офиса A4: выбранное в окне печати помнит само устройство. null — как в общем виде чека */
+export function devicePaper(): PaperPreset | null {
+  try {
+    const saved = localStorage.getItem(PAPER_KEY);
+    return PAPER_PRESETS.some((p) => p.id === saved && p.id !== 'custom') ? (saved as PaperPreset) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setDevicePaper(paper: PaperPreset | null): void {
+  try {
+    if (paper) localStorage.setItem(PAPER_KEY, paper);
+    else localStorage.removeItem(PAPER_KEY);
+  } catch {
+    /* хранилище недоступно */
   }
 }
 

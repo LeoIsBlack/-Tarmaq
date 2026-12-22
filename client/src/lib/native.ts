@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx';
+import { closeTop } from './back';
 
 /**
  * Связь с приложением Tarmaq для Android и ТСД (папка android/).
@@ -84,14 +85,14 @@ export function isEchoOfNativeScan(code: string): boolean {
 
 const TEXT_INPUT_TYPES = new Set(['text', 'search', 'tel', 'url', 'email', 'number', '']);
 
-function editableField(el: Element | null): HTMLInputElement | HTMLTextAreaElement | null {
+export function editableField(el: Element | null): HTMLInputElement | HTMLTextAreaElement | null {
   if (el instanceof HTMLTextAreaElement) return el.readOnly || el.disabled ? null : el;
   if (el instanceof HTMLInputElement && !el.readOnly && !el.disabled && TEXT_INPUT_TYPES.has(el.type)) return el;
   return null;
 }
 
 /** Значение поля так, чтобы React увидел изменение (onChange), как при наборе с клавиатуры */
-function setFieldValue(el: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+export function setFieldValue(el: HTMLInputElement | HTMLTextAreaElement, value: string): void {
   const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
   if (setter) setter.call(el, value);
@@ -170,6 +171,19 @@ function onKeyDownCapture(e: KeyboardEvent): void {
   }
 }
 
+/*
+ * Открытая форма («Новый товар») забирает скан себе, где бы ни стоял курсор: иначе цифры следующего товара
+ * впечатаются в название. Поле, которое само ждёт код, помечено data-scan — в него печатаем как обычно.
+ */
+const formScanHandlers: ((code: string) => void)[] = [];
+export function catchScans(handler: (code: string) => void): () => void {
+  formScanHandlers.push(handler);
+  return () => {
+    const i = formScanHandlers.lastIndexOf(handler);
+    if (i >= 0) formScanHandlers.splice(i, 1);
+  };
+}
+
 function deliverScan(code: string, source: string): void {
   const now = Date.now();
   // Этот код только что пришёл нажатиями клавиш — он уже обработан
@@ -177,6 +191,11 @@ function deliverScan(code: string, source: string): void {
   lastNativeScan = { code, at: now };
   echo = { code, pos: 0, until: now + 1000 };
   const field = editableField(document.activeElement);
+  const handler = formScanHandlers[formScanHandlers.length - 1];
+  if (handler && !field?.hasAttribute('data-scan')) {
+    handler(code);
+    return;
+  }
   if (field) {
     void typeIntoField(field, code);
     return;
@@ -294,32 +313,6 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
-/* ---------------- Кнопка «Назад» Android ---------------- */
-
-let lastBackDialog: Element | null = null;
-
-/** true — «Назад» закрыл окно; false — пусть приложение решает (выйти по второму нажатию) */
-function handleBack(): boolean {
-  const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
-  const top = dialogs.length ? dialogs[dialogs.length - 1] : null;
-  if (!top) {
-    lastBackDialog = null;
-    return false;
-  }
-  // Окно не закрылось от прошлого «Назад» (не слушает Esc) — не держим человека внутри
-  if (top === lastBackDialog && top.isConnected) {
-    lastBackDialog = null;
-    return false;
-  }
-  lastBackDialog = top;
-  const active = document.activeElement;
-  const target = active && top.contains(active) ? active : top;
-  target.dispatchEvent(
-    new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true })
-  );
-  return true;
-}
-
 /** Подключить события приложения. Вызывается один раз при запуске (main.tsx) */
 export function installNativeHooks(): void {
   if (!isNativeApp()) return;
@@ -335,6 +328,7 @@ export function installNativeHooks(): void {
         onCameraResult(p as { id?: string; code?: string; manual?: boolean; error?: string });
       }
     },
-    back: handleBack
+    // true — «Назад» что-то закрыл; false — пусть приложение решает (выйти по второму нажатию)
+    back: closeTop
   };
 }

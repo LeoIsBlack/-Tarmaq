@@ -1,11 +1,14 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search } from 'lucide-react';
+import { matchesPhone } from '../lib/search';
 
 export interface SelectOption<T extends string | number> {
   value: T;
   label: string;
   hint?: string;
+  /** По чему ещё искать, кроме видимого: например, телефон цифрами подряд */
+  search?: string;
 }
 
 interface SelectProps<T extends string | number> {
@@ -52,7 +55,12 @@ export function Select<T extends string | number>({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return options;
-    return options.filter((o) => o.label.toLowerCase().includes(q) || o.hint?.toLowerCase().includes(q));
+    return options.filter(
+      (o) =>
+        o.label.toLowerCase().includes(q) ||
+        o.hint?.toLowerCase().includes(q) ||
+        (o.search !== undefined && (o.search.toLowerCase().includes(q) || matchesPhone(o.search, q)))
+    );
   }, [options, query]);
 
   const place = () => {
@@ -210,7 +218,7 @@ export function Select<T extends string | number>({
           }
         }}
         className={`t-select inline-flex items-center justify-between gap-2 text-left cursor-pointer ${
-          open ? '!bg-white !border-accent shadow-[0_0_0_4px_rgba(47,107,234,0.15)]' : ''
+          open ? 'is-open' : ''
         } ${className}`}
       >
         <span className={`truncate ${muted ? 'text-muted' : ''}`}>{selected?.label ?? '—'}</span>
@@ -228,6 +236,9 @@ export function Select<T extends string | number>({
               role="presentation"
             >
               <div
+                role="dialog"
+                aria-modal="true"
+                aria-label={title || ariaLabel || 'Выберите'}
                 className="ios-sheet w-full rounded-t-[22px] bg-white safe-bottom pb-2"
                 onClick={(e) => e.stopPropagation()}
               >
@@ -237,7 +248,7 @@ export function Select<T extends string | number>({
                   <button
                     type="button"
                     onClick={() => close()}
-                    className="text-[17px] font-semibold text-accent cursor-pointer"
+                    className="min-h-11 -my-2 text-[17px] font-semibold text-accent cursor-pointer"
                   >
                     Готово
                   </button>
@@ -258,40 +269,5 @@ export function Select<T extends string | number>({
           document.body
         )}
     </>
-  );
-}
-
-/** Переключатель для 2–4 вариантов: всё видно сразу, без списка */
-export function Segmented<T extends string | number>({
-  value,
-  options,
-  onChange,
-  ariaLabel
-}: {
-  value: T;
-  options: SelectOption<T>[];
-  onChange: (value: T) => void;
-  ariaLabel?: string;
-}) {
-  return (
-    <div
-      role="radiogroup"
-      aria-label={ariaLabel}
-      className="grid gap-0.5 rounded-[12px] bg-fill-2 p-0.5"
-      style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
-    >
-      {options.map((o) => (
-        <button
-          key={String(o.value)}
-          type="button"
-          role="radio"
-          aria-checked={o.value === value}
-          onClick={() => onChange(o.value)}
-          className={`t-tab justify-center !h-10 ${o.value === value ? 't-tab-active' : ''}`}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
   );
 }

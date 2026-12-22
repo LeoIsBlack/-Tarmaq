@@ -4,22 +4,18 @@ import { Package, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { ExcelIcon } from '../components/ExcelIcon';
 import { barcodeError, normalizeBarcode } from '../lib/limits';
 import type { Product } from '../types';
-import { apiFetch, formatTenge, hasPhysicalKeyboard, lowStockLimit, markupPercent } from '../lib/api';
+import { apiFetch, formatTenge, goodsCount, hasPhysicalKeyboard, lowStockLimit, markupPercent, productLabel, stockHint, showName } from '../lib/api';
 import { lookupAllFast, searchProductsFast } from '../lib/db';
-import { KpiCard } from '../components/ui';
+import { KpiCard, MoreRow, useIsPhone, useListPart } from '../components/ui';
 import { Select } from '../components/Select';
-import { confirmDialog } from '../components/ConfirmDialog';
+import { chooseDialog, confirmDialog } from '../components/ConfirmDialog';
 import { ScanButton } from '../components/ScanButton';
 import { useBarcodeWedge } from '../hooks/useBarcodeWedge';
-import { BarcodePickerModal, type BarcodeCandidate } from '../components/BarcodePickerModal';
 import { ImportExportModal } from '../components/ImportExportModal';
 import { useAccess } from '../lib/auth';
-import {
-  ProductCardModal,
-  emptyProductDraft,
-  productToDraft,
-  type ProductCardDraft
-} from '../components/ProductCardModal';
+import { ProductCardModal } from '../components/ProductCardModal';
+import { NewProductSheet } from '../components/NewProductSheet';
+import { emptyProductDraft, productToDraft, type ProductCardDraft } from '../lib/productDraft';
 
 interface ProductsViewProps {
   products: Product[];
@@ -27,12 +23,15 @@ interface ProductsViewProps {
   onNotify: (type: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
 }
 
-type StockFilter = 'all' | 'low' | 'zero' | 'nobarcode';
+type StockFilter = 'all' | 'low' | 'zero';
+/** Пункт в списке категорий: товары, которые сканером не найти */
+const NO_BARCODE = '__nobarcode__';
 
 export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewProps) {
   const acc = useAccess();
   // Склад: остатки, полки, штрихкоды и инвентаризация. Без закупа, наценки, импорта и удаления
   const isAdmin = acc.canPrice;
+  const isPhone = useIsPhone();
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('Все');
   const [stockFilter, setStockFilter] = useState<StockFilter>('all');
@@ -40,7 +39,6 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
   const [navigated, setNavigated] = useState(false);
 
   const [draft, setDraft] = useState<ProductCardDraft | null>(null);
-  const [pickerState, setPickerState] = useState<{ code: string; candidates: BarcodeCandidate[] } | null>(null);
   const [importModalOpen, setImportModalOpen] = useState(false);
 
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -52,7 +50,7 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (draft || pickerState) return;
+      if (draft) return;
       const target = e.target as HTMLElement | null;
       const isInput = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT';
       if (e.key === '/' && !isInput) {
@@ -62,7 +60,7 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [draft, pickerState]);
+  }, [draft]);
 
   const categoryNames = useMemo(() => {
     const set = new Set<string>();
@@ -90,11 +88,11 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
   }, [products]);
 
   const filteredProducts = useMemo(() => {
-    const { items } = searchProductsFast(products, search, category, stockFilter === 'low');
-    if (stockFilter === 'zero') return items.filter((p) => p.stock <= 0);
-    if (stockFilter === 'nobarcode') return items.filter((p) => !p.barcode);
-    return items;
+    const { items } = searchProductsFast(products, search, category === NO_BARCODE ? 'Все' : category, stockFilter === 'low');
+    return items.filter((p) => (stockFilter !== 'zero' || p.stock <= 0) && (category !== NO_BARCODE || !p.barcode));
   }, [products, search, category, stockFilter]);
+
+  const page = useListPart(filteredProducts, `${category}|${stockFilter}|${search}`);
 
   useEffect(() => {
     setActiveIndex((prev) => (filteredProducts.length === 0 ? 0 : Math.min(prev, filteredProducts.length - 1)));
@@ -117,20 +115,18 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
       return;
     }
     if (matches.length > 1) {
-      setPickerState({
-        code,
-        candidates: matches.map((m) => ({
-          id: m.product.id,
-          name: m.product.name,
-          variant: m.product.variant,
-          brand: m.product.brand,
-          shelf: m.product.shelf,
-          photo: m.product.photo,
-          price: m.product.wholesale_price,
-          stock: m.product.stock,
-          unit: m.product.unit,
-          suggestedQty: m.suggestedQty
+      void chooseDialog<Product>({
+        title: 'Какой товар открыть?',
+        message: `Штрихкод ${code} у ${goodsCount(matches.length, 'gen')}`,
+        options: matches.map((m) => ({
+          value: m.product,
+          label: productLabel(m.product),
+          hint: stockHint(m.product),
+          side: formatTenge(m.product.wholesale_price),
+          image: m.product.photo || ''
         }))
+      }).then((p) => {
+        if (p) setDraft(productToDraft(p));
       });
       return;
     }
@@ -142,11 +138,10 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
       onNotify('info', 'Такого товара нет в каталоге', `Штрихкод ${code}. Новый товар заводится через «Приёмку»`);
       return;
     }
-    setDraft({ ...emptyProductDraft(category === 'Все' ? '' : category), barcode: code });
-    onNotify('info', 'Новый товар', `Штрихкода ${code} ещё нет в каталоге`);
+    setDraft({ ...emptyProductDraft(), barcode: code });
   };
 
-  useBarcodeWedge(openByBarcode, !draft && !pickerState);
+  useBarcodeWedge(openByBarcode, !draft);
 
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' && /^\d{8,}$/.test(normalizeBarcode(search.trim()))) {
@@ -164,7 +159,7 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       if (highlightIdx < 0) setNavigated(true);
-      else setActiveIndex((i) => Math.min(filteredProducts.length - 1, i + 1));
+      else setActiveIndex((i) => Math.min(page.shown.length - 1, i + 1));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       if (highlightIdx < 0) setNavigated(true);
@@ -174,6 +169,17 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
       const target = highlightIdx >= 0 ? filteredProducts[highlightIdx] : undefined;
       if (target) setDraft(productToDraft(target));
     }
+  };
+
+  const showOnly = (filter: StockFilter) => {
+    setStockFilter(filter);
+    setActiveIndex(0);
+    setNavigated(false);
+  };
+
+  const closeDraft = () => {
+    setDraft(null);
+    if (hasPhysicalKeyboard()) searchRef.current?.focus();
   };
 
   const deleteProduct = async (p: Product) => {
@@ -195,28 +201,38 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
 
   return (
     <div className="space-y-3">
-      <div className={`kpi-strip grid-cols-2 ${isAdmin ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`} data-tour="prod-kpi">
-        <KpiCard label="Товаров" value={String(products.length)} hint={`Категорий: ${categoryNames.length}`} />
-        {isAdmin && (
+      <div className="kpi-strip grid-cols-3 lg:grid-cols-[repeat(3,minmax(0,1fr))_minmax(0,1.5fr)]" data-tour="prod-kpi">
+        {(
+          [
+            { id: 'all', label: 'Все товары', count: products.length, hint: `Категорий: ${categoryNames.length}`, tone: 'default' },
+            { id: 'low', label: 'Заканчиваются', count: stats.low, hint: 'Меньше нужного остатка', tone: 'warning' },
+            { id: 'zero', label: 'Нет в наличии', count: stats.zero, hint: undefined, tone: 'danger' }
+          ] as const
+        ).map((k) => (
+          <KpiCard
+            key={k.id}
+            label={k.label}
+            value={k.count.toLocaleString('ru-RU')}
+            hint={k.hint}
+            tone={k.count > 0 ? k.tone : 'default'}
+            selected={stockFilter === k.id}
+            onClick={() => showOnly(k.id)}
+          />
+        ))}
         <KpiCard
-          label="Склад по закупу"
-          value={stats.purchaseValue > 0 ? formatTenge(stats.purchaseValue) : '—'}
-          hint={`Штук: ${stats.units.toLocaleString('ru-RU')}`}
-          className="max-sm:hidden"
-        />
-        )}
-        <KpiCard label="Склад по опту" value={formatTenge(stats.wholesaleValue)} className="max-sm:hidden" />
-        <KpiCard
-          label="Ниже минимума"
-          value={String(stats.low)}
-          hint={stats.zero > 0 ? `Нет в наличии: ${stats.zero}` : 'По порогу каждого товара'}
-          tone={stats.low > 0 ? 'warning' : 'default'}
-          progress={products.length > 0 ? (products.length - stats.low) / products.length : 1}
+          label="Товара на складе по опту"
+          value={formatTenge(stats.wholesaleValue)}
+          hint={
+            isAdmin && stats.purchaseValue > 0
+              ? `По закупу ${formatTenge(stats.purchaseValue)}`
+              : `Штук: ${stats.units.toLocaleString('ru-RU')}`
+          }
+          className="max-lg:hidden"
         />
       </div>
 
       <div className="t-toolbar">
-        <div className="relative flex-1 min-w-0 sm:min-w-[220px] sm:max-w-md" data-tour="prod-search">
+        <div className="relative flex-1 min-w-0 sm:min-w-[220px]" data-tour="prod-search">
           <Search className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             ref={searchRef}
@@ -229,13 +245,13 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
             }}
             onKeyDown={handleSearchKeyDown}
             aria-label="Поиск товара"
-            placeholder="Название, бренд, вариант или код"
+            placeholder={isPhone ? 'Поиск' : 'Название или код'}
             className="t-input w-full !pl-9"
           />
         </div>
         <ScanButton onCode={openByBarcode} title="Найти товар по штрихкоду" />
 
-        <div className="order-3 sm:order-none w-full sm:w-auto flex flex-wrap items-center gap-2">
+        <div className="max-sm:order-3 max-sm:w-full flex items-center gap-2">
           <Select
             ariaLabel="Категория"
             title="Категория"
@@ -245,55 +261,40 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
               setActiveIndex(0);
               setNavigated(false);
             }}
-            className="flex-1 min-w-[160px] sm:flex-none sm:min-w-[175px]"
+            className="flex-1 min-w-0 sm:flex-none sm:w-[175px]"
             options={[
               { value: 'Все', label: 'Все категории' },
-              ...categoryNames.map((c) => ({ value: c, label: c }))
+              ...categoryNames.map((c) => ({ value: c, label: c })),
+              ...(stats.noBarcode > 0 ? [{ value: NO_BARCODE, label: 'Без штрихкода', hint: String(stats.noBarcode) }] : [])
             ]}
           />
-
-          <Select
-            ariaLabel="Фильтр остатков"
-            title="Фильтр остатков"
-            value={stockFilter}
-            onChange={(v) => {
-              setStockFilter(v as StockFilter);
-              setActiveIndex(0);
-              setNavigated(false);
-            }}
-            className="flex-1 min-w-[160px] sm:flex-none sm:min-w-[185px]"
-            options={[
-              { value: 'all', label: 'Все товары' },
-              { value: 'low', label: `Ниже минимума (${stats.low})` },
-              { value: 'zero', label: `Нет в наличии (${stats.zero})` },
-              { value: 'nobarcode', label: `Без штрихкода (${stats.noBarcode})` }
-            ]}
-          />
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setImportModalOpen(true)}
+              className="t-btn-secondary shrink-0"
+              title="Загрузить каталог из Excel, 1С, МойСклад, UMAG или выгрузить его"
+            >
+              <ExcelIcon className="h-5 w-5" />
+              Excel
+            </button>
+          )}
         </div>
 
         {isAdmin && (
-        <div className="ml-auto flex items-center gap-2" data-tour="prod-actions">
-          <button
-            type="button"
-            onClick={() => setImportModalOpen(true)}
-            className="t-btn-secondary max-sm:!px-3"
-            title="Импорт из 1С, МойСклад, UMAG и выгрузка складской ведомости"
-          >
-            <ExcelIcon className="h-5 w-5" />
-            <span className="hidden sm:inline">Импорт / Выгрузка</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setDraft(emptyProductDraft(category === 'Все' ? '' : category))}
-            className="t-btn-primary max-sm:!w-12 max-sm:!px-0"
-            aria-label="Новый товар"
-            title="Новый товар"
-            data-tour="prod-add"
-          >
-            <Plus className="h-5 w-5 sm:h-4 sm:w-4" />
-            <span className="hidden sm:inline">Товар</span>
-          </button>
-        </div>
+          <div className="flex items-center" data-tour="prod-actions">
+            <button
+              type="button"
+              onClick={() => setDraft(emptyProductDraft(categoryNames.includes(category) ? category : ''))}
+              className="t-btn-primary max-lg:!w-12 max-lg:!px-0"
+              aria-label="Новый товар"
+              title="Новый товар"
+              data-tour="prod-add"
+            >
+              <Plus className="h-5 w-5 lg:h-4 lg:w-4" />
+              <span className="max-lg:hidden">Новый товар</span>
+            </button>
+          </div>
         )}
       </div>
 
@@ -305,22 +306,28 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
                 <th className="text-left">Товар</th>
                 <th className="text-left max-sm:hidden">Штрихкод</th>
                 <th className="text-left max-lg:hidden">Полка</th>
-                {isAdmin && <th className="text-right max-xl:hidden">Закуп</th>}
+                {isAdmin && <th className="text-right max-[1440px]:hidden">Закуп</th>}
                 <th className="text-right max-sm:hidden">{isAdmin ? 'Опт / наценка' : 'Опт'}</th>
-                <th className="text-right max-xl:hidden">Кр. опт</th>
-                <th className="text-right">Остаток</th>
-                <th className="w-px max-xl:hidden" />
+                <th className="text-right max-[1440px]:hidden">Кр. опт</th>
+                <th className="text-right max-sm:!pr-4 max-[1440px]:!pr-5">Остаток</th>
+                <th className="w-px max-[1440px]:hidden" />
               </tr>
             </thead>
             <tbody>
               {filteredProducts.length === 0 ? (
                 <tr>
                   <td colSpan={isAdmin ? 8 : 7} className="text-center !py-10 text-[14px] text-muted">
-                    {products.length === 0 ? 'Каталог пуст. Добавьте товар или загрузите Excel' : 'Ничего не найдено'}
+                    {products.length === 0
+                      ? 'Каталог пуст. Отсканируйте первый товар или загрузите Excel'
+                      : search.trim() || category !== 'Все'
+                      ? 'Ничего не найдено'
+                      : stockFilter === 'low'
+                      ? 'Всего хватает'
+                      : 'Всё в наличии'}
                   </td>
                 </tr>
               ) : (
-                filteredProducts.map((p, idx) => {
+                page.shown.map((p, idx) => {
                   const mk = isAdmin ? markupPercent(p.wholesale_price, p.purchase_price) : null;
                   const limit = lowStockLimit(p);
                   return (
@@ -335,7 +342,7 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
                       }}
                       className={`cursor-pointer ${idx === highlightIdx ? 't-row-active' : ''}`}
                     >
-                      <td className="min-w-0 max-sm:w-full max-sm:max-w-0 max-sm:!py-2.5">
+                      <td className="w-full max-w-0 lg:min-w-56 max-sm:!py-2.5">
                         <div className="flex items-center gap-2.5 min-w-0">
                           <div className="h-9 w-9 rounded-[8px] bg-fill border border-line/60 overflow-hidden shrink-0 hidden sm:flex items-center justify-center">
                             {p.photo ? (
@@ -346,13 +353,13 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
                           </div>
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="font-semibold text-ink leading-snug max-sm:line-clamp-2">{p.name}</span>
+                              <span className="font-semibold text-ink leading-snug max-sm:line-clamp-2">{showName(p.name)}</span>
                               {p.variant && <span className="t-badge badge-info !text-[11px]">{p.variant}</span>}
                             </div>
                             <div className="text-[12px] text-muted font-normal max-sm:hidden truncate">
-                              {[p.brand, p.sku, p.category, p.pack_size > 1 ? `кор. ×${p.pack_size}` : '']
+                              {[p.brand, p.sku, p.category, p.pack_size > 1 ? `в коробке ${p.pack_size}` : '']
                                 .filter(Boolean)
-                                .join(' · ')}
+                                .join(', ')}
                             </div>
                             <div className="sm:hidden text-[13px] text-muted tabular-nums truncate">
                               {p.shelf && (
@@ -360,7 +367,7 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
                               )}
                               <span className="font-semibold text-ink">{formatTenge(p.wholesale_price)}</span>
                               {mk !== null && (
-                                <span className={mk < 0 ? 'text-danger' : 'text-success'}> · {mk > 0 ? `+${mk}%` : `${mk}%`}</span>
+                                <span className={`ml-2 ${mk < 0 ? 'text-danger' : 'text-success'}`}>{mk > 0 ? `+${mk}%` : `${mk}%`}</span>
                               )}
                             </div>
                           </div>
@@ -385,7 +392,7 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
                         {p.shelf && <span className="t-shelf">{p.shelf}</span>}
                       </td>
                       {isAdmin && (
-                        <td data-l="Закуп" className="text-right tabular-nums text-[13px] text-muted whitespace-nowrap max-xl:hidden">
+                        <td data-l="Закуп" className="text-right tabular-nums text-[13px] text-muted whitespace-nowrap max-[1440px]:hidden">
                           {p.purchase_price > 0 ? formatTenge(p.purchase_price) : '—'}
                         </td>
                       )}
@@ -397,19 +404,19 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
                           </div>
                         )}
                       </td>
-                      <td data-l="Кр. опт" className="text-right tabular-nums text-ink whitespace-nowrap max-xl:hidden">
+                      <td data-l="Кр. опт" className="text-right tabular-nums text-ink whitespace-nowrap max-[1440px]:hidden">
                         {formatTenge(p.bulk_price)}
                       </td>
                       <td
                         data-l="Остаток"
-                        className={`text-right tabular-nums font-semibold whitespace-nowrap ${
+                        className={`text-right tabular-nums font-semibold whitespace-nowrap max-sm:!pr-4 max-[1440px]:!pr-5 ${
                           p.stock <= 0 ? 'text-danger' : p.stock <= limit ? 'text-warning' : 'text-ink'
                         }`}
                       >
                         <div>{p.stock === 0 ? 'Нет' : `${p.stock.toLocaleString('ru-RU')} ${p.unit}`}</div>
                         <div className="text-[11px] font-normal text-muted max-sm:hidden">мин. {limit}</div>
                       </td>
-                      <td className="text-right whitespace-nowrap max-xl:hidden">
+                      <td className="text-right whitespace-nowrap max-[1440px]:hidden">
                         <div className="inline-flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                           <Tooltip content="Открыть карточку" hasHoverIndication={false}>
                             <button
@@ -439,38 +446,35 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
                   );
                 })
               )}
+              <MoreRow rest={page.rest} onMore={page.more} colSpan={8} />
             </tbody>
           </table>
         </div>
       </div>
 
-      <ProductCardModal
-        draft={draft}
+      <NewProductSheet
+        start={draft && !draft.id ? draft : null}
+        products={products}
         categoryNames={categoryNames}
-        onClose={() => {
-          setDraft(null);
-          if (hasPhysicalKeyboard()) searchRef.current?.focus();
-        }}
+        onClose={closeDraft}
         onSaved={onRefreshAll}
+        onOpenExisting={(p) => setDraft(productToDraft(p))}
+        onNextScan={openByBarcode}
+        onNotify={onNotify}
+      />
+
+      <ProductCardModal
+        draft={draft?.id ? draft : null}
+        categoryNames={categoryNames}
+        onClose={closeDraft}
+        onSaved={onRefreshAll}
+        onNextScan={openByBarcode}
         onDelete={(id) => {
           const p = products.find((x) => x.id === id);
           setDraft(null);
           if (p) void deleteProduct(p);
         }}
         onNotify={onNotify}
-      />
-
-      <BarcodePickerModal
-        open={Boolean(pickerState)}
-        code={pickerState?.code || ''}
-        subtitle="Выберите карточку товара, которую нужно открыть"
-        candidates={pickerState?.candidates || []}
-        onPick={(cand) => {
-          const found = products.find((p) => p.id === cand.id);
-          setPickerState(null);
-          if (found) setDraft(productToDraft(found));
-        }}
-        onClose={() => setPickerState(null)}
       />
 
       <ImportExportModal

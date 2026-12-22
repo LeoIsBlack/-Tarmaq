@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, Lock, LogIn, RefreshCw } from 'lucide-react';
-import { ApiError, apiFetch } from '../lib/api';
+import { ChevronLeft } from 'lucide-react';
+import { apiFetch } from '../lib/api';
 import { ACCESS_LABELS, type StaffMember } from '../lib/auth';
 import { TarmaqLogo } from './TarmaqLogo';
-import { PasswordInput, PhoneInput } from './CredentialsForm';
+import { PasswordInput, PhoneInput, phoneProblem } from './CredentialsForm';
+import { FormGroup, FormRow } from './ui';
 
 interface LoginScreenProps {
   onLoggedIn: (token: string, staff: StaffMember) => void;
@@ -63,13 +64,13 @@ export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
 
   const fail = (err: unknown) => {
     setShake((n) => n + 1);
-    setError(err instanceof ApiError ? err.message : 'Нет связи с сервером');
+    setError(err instanceof Error ? err.message : 'Войти не получилось. Повторите ещё раз');
   };
 
   const submit = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (busy) return;
-    if (phone.length !== 10) return setError('Введите номер телефона: 10 цифр после +7');
+    if (phone.length !== 10) return setError('В номере нужно 10 цифр после +7');
     if (!password) {
       passwordRef.current?.focus();
       return setError('Введите пароль');
@@ -99,7 +100,7 @@ export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
   const submitPin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!pinStaff || busy) return;
-    if (pin.length < 4) return setError('PIN — минимум 4 цифры');
+    if (pin.length < 4) return setError('В PIN не меньше 4 цифр');
     setBusy(true);
     setError('');
     try {
@@ -136,37 +137,39 @@ export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
     if (e.key.length === 1) burst.current = fast ? burst.current + 1 : 0;
   };
 
+  const errorLine = (
+    <div key={shake} className={`min-h-5 px-4 text-center text-[14px] font-medium text-danger ${shake ? 'pin-shake' : ''}`} role="alert">
+      {error}
+    </div>
+  );
+
   return (
     <div className="min-h-screen bg-fill flex flex-col items-center justify-center px-4 py-8 safe-top safe-bottom">
       <div className="w-full max-w-sm">
-        <div className="flex flex-col items-center gap-1.5 mb-6">
-          <TarmaqLogo variant="light" height={40} />
-          {companyName && <div className="text-[13px] text-muted text-center">{companyName}</div>}
+        <div className="mb-7 flex flex-col items-center gap-2 text-center">
+          <TarmaqLogo variant="light" height={44} />
+          {companyName && <div className="text-[15px] text-muted">{companyName}</div>}
+          <h1 className="sr-only">Вход в Tarmaq</h1>
         </div>
 
-        <div className="t-panel p-4 sm:p-5">
-          {!loaded && !loadError && <div className="py-10 text-center text-[15px] text-muted">Загрузка…</div>}
+        {!loaded && !loadError && <div className="py-10 text-center text-[15px] text-muted">Загружаем…</div>}
 
-          {loadError && (
-            <div className="py-6 text-center space-y-3">
-              <div className="text-[15px] font-semibold text-ink">Нет связи с сервером</div>
-              <div className="text-[13px] text-muted">Проверьте Wi-Fi: устройство должно быть в одной сети со складским компьютером.</div>
-              <button type="button" onClick={load} className="t-btn-primary">
-                <RefreshCw className="h-4 w-4" />
-                Повторить
-              </button>
-            </div>
-          )}
+        {loadError && (
+          <div className="flex flex-col items-center gap-3 py-6 text-center">
+            <div className="text-[17px] font-semibold text-ink">Нет связи с Tarmaq</div>
+            <div className="text-[15px] text-muted">Включите Wi-Fi: устройство должно быть в одной сети со складским компьютером.</div>
+            <button type="button" onClick={load} className="t-btn-primary">
+              Повторить
+            </button>
+          </div>
+        )}
 
-          {loaded && mode === 'phone' && (
-            <form onSubmit={submit} className="space-y-3" noValidate>
-              <div>
-                <h1 className="text-[20px] font-bold text-ink">Вход</h1>
-                <div className="text-[13px] text-muted">Ваш номер телефона и пароль</div>
-              </div>
-              <label className="block">
-                <span className="t-label">Номер телефона</span>
+        {loaded && mode === 'phone' && (
+          <form onSubmit={submit} noValidate>
+            <FormGroup>
+              <FormRow label="Телефон" htmlFor="login-phone" note={phoneProblem(phone)} noteTone="danger">
                 <PhoneInput
+                  id="login-phone"
                   value={phone}
                   onChange={(v) => {
                     setPhone(v);
@@ -175,10 +178,10 @@ export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
                   autoFocus={phone.length !== 10}
                   onEnter={() => passwordRef.current?.focus()}
                 />
-              </label>
-              <label className="block pt-1">
-                <span className="t-label">Пароль</span>
+              </FormRow>
+              <FormRow label="Пароль" htmlFor="login-password">
                 <PasswordInput
+                  id="login-password"
                   inputRef={passwordRef}
                   value={password}
                   onChange={(v) => {
@@ -186,114 +189,104 @@ export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
                     setError('');
                   }}
                   onKeyDown={onPasswordKey}
-                  placeholder="Пароль"
+                  placeholder="Ваш пароль"
                 />
-              </label>
-              <div key={shake} className={`min-h-5 text-[13px] font-medium text-danger ${shake ? 'pin-shake' : ''}`} role="alert">
-                {error}
-              </div>
-              <button type="submit" disabled={busy} className="t-btn-primary w-full !h-12 !text-[16px]">
-                <LogIn className="h-4 w-4" />
-                {busy ? 'Входим…' : 'Войти'}
+              </FormRow>
+            </FormGroup>
+            <div className="py-2">{errorLine}</div>
+            <button type="submit" disabled={busy} className="t-btn-primary !h-12 w-full !text-[17px]">
+              {busy ? 'Входим…' : 'Войти'}
+            </button>
+            {legacy.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('pin');
+                  setError('');
+                  setPinStaff(legacy.length === 1 ? legacy[0] : null);
+                }}
+                className="mt-2 min-h-11 w-full cursor-pointer text-center text-[15px] font-medium text-accent"
+              >
+                Войти по старому PIN
               </button>
-              {legacy.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('pin');
-                    setError('');
-                    setPinStaff(legacy.length === 1 ? legacy[0] : null);
-                  }}
-                  className="w-full text-center text-[13px] font-medium text-accent hover:underline cursor-pointer py-1"
-                >
-                  Мне ещё не выдали пароль — войти по старому PIN
-                </button>
-              )}
-            </form>
-          )}
+            )}
+            <div className="mt-4 px-4 text-center text-[13px] text-muted text-balance">
+              Забыли пароль? Новый задаст владелец или администратор.
+            </div>
+          </form>
+        )}
 
-          {loaded && mode === 'pin' && (
-            <div className="space-y-3">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (pinStaff && legacy.length > 1) setPinStaff(null);
-                    else setMode('phone');
-                    setPin('');
-                    setError('');
-                  }}
-                  className="h-10 w-10 -ml-1 rounded-full hover:bg-fill flex items-center justify-center cursor-pointer"
-                  aria-label="Назад"
-                >
-                  <ChevronLeft className="h-5 w-5 text-ink" />
-                </button>
-                <div className="min-w-0">
-                  <div className="text-[18px] font-bold text-ink truncate">{pinStaff ? pinStaff.name : 'Старый вход по PIN'}</div>
-                  <div className="text-[13px] text-muted">
-                    {pinStaff ? ACCESS_LABELS[pinStaff.access] : 'Один раз — потом зададите номер и пароль'}
-                  </div>
-                </div>
+        {loaded && mode === 'pin' && (
+          <div className="form-stack">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  if (pinStaff && legacy.length > 1) setPinStaff(null);
+                  else setMode('phone');
+                  setPin('');
+                  setError('');
+                }}
+                className="bar-btn shrink-0"
+                aria-label="Назад"
+              >
+                <ChevronLeft className="h-6 w-6 -translate-x-px" />
+              </button>
+              <div className="min-w-0">
+                <div className="truncate text-[20px] font-bold leading-tight text-ink">{pinStaff ? pinStaff.name : 'Вход по PIN'}</div>
+                <div className="text-[14px] text-muted">{pinStaff ? ACCESS_LABELS[pinStaff.access] : 'Последний раз: потом зададите пароль'}</div>
               </div>
+            </div>
 
-              {!pinStaff && (
-                <ul className="space-y-1.5">
-                  {legacy.map((s) => (
-                    <li key={s.id}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPinStaff(s);
-                          setPin('');
-                          setError('');
-                        }}
-                        className="w-full min-h-14 rounded-[12px] bg-fill hover:bg-fill-2 px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer transition-colors"
-                      >
-                        <span className="h-10 w-10 rounded-full bg-accent-soft text-accent font-bold text-[16px] flex items-center justify-center shrink-0">
-                          {s.name.trim().charAt(0).toUpperCase()}
-                        </span>
-                        <span className="min-w-0">
-                          <span className="block text-[16px] font-semibold text-ink truncate">{s.name}</span>
-                          <span className="block text-[13px] text-muted">{ACCESS_LABELS[s.access] || s.access_label}</span>
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-
-              {pinStaff && (
-                <form onSubmit={submitPin} className="space-y-3">
-                  <input
-                    autoFocus
-                    value={pin}
-                    onChange={(e) => {
-                      setPin(e.target.value.replace(/\D/g, '').slice(0, 8));
+            {!pinStaff && (
+              <FormGroup>
+                {legacy.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => {
+                      setPinStaff(s);
+                      setPin('');
                       setError('');
                     }}
-                    inputMode="numeric"
-                    type="password"
-                    autoComplete="off"
-                    placeholder="PIN"
-                    aria-label="PIN"
-                    className="t-input w-full text-center text-[22px] tabular-nums tracking-[0.4em]"
-                  />
-                  <div key={shake} className={`min-h-5 text-center text-[13px] font-medium text-danger ${shake ? 'pin-shake' : ''}`} role="alert">
-                    {error}
-                  </div>
-                  <button type="submit" disabled={busy || pin.length < 4} className="t-btn-primary w-full !h-12">
-                    {busy ? 'Входим…' : 'Войти по PIN'}
+                    className="form-choice"
+                  >
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-[15px] font-bold text-accent">
+                      {s.name.trim().charAt(0).toUpperCase()}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[16px] text-ink">{s.name}</span>
+                      <span className="block text-[13px] text-muted">{ACCESS_LABELS[s.access] || s.access_label}</span>
+                    </span>
                   </button>
-                </form>
-              )}
-            </div>
-          )}
-        </div>
+                ))}
+              </FormGroup>
+            )}
 
-        <div className="mt-4 flex items-center justify-center gap-1.5 text-[12px] text-muted text-center">
-          <Lock className="h-3.5 w-3.5 shrink-0" />
-          Забыли пароль — владелец или администратор задаст новый в «Сотрудники и доступ»
-        </div>
+            {pinStaff && (
+              <form onSubmit={submitPin}>
+                <input
+                  autoFocus
+                  value={pin}
+                  onChange={(e) => {
+                    setPin(e.target.value.replace(/\D/g, '').slice(0, 8));
+                    setError('');
+                  }}
+                  inputMode="numeric"
+                  type="password"
+                  autoComplete="off"
+                  placeholder="PIN"
+                  aria-label="PIN"
+                  className="t-input !h-14 w-full !bg-surface text-center !text-[24px] tabular-nums tracking-[0.4em]"
+                />
+                <div className="py-2">{errorLine}</div>
+                <button type="submit" disabled={busy || pin.length < 4} className="t-btn-primary !h-12 w-full !text-[17px]">
+                  {busy ? 'Входим…' : 'Войти'}
+                </button>
+              </form>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

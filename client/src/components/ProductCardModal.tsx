@@ -1,451 +1,246 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Switch } from '@astryxdesign/core/Switch';
-import {
-  AlertTriangle,
-  Barcode,
-  Calendar,
-  Camera,
-  History,
-  Package,
-  Plus,
-  Trash2,
-  TrendingUp,
-  X
-} from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import type { Product, ProductBatch, StockMove } from '../types';
-import { ApiError, apiFetch, formatDateTime, formatTenge, markupPercent } from '../lib/api';
+import { ApiError, apiFetch, formatDay, formatTenge, formatWhen, markupPercent, whenInline } from '../lib/api';
 import { MAX_PACK, MAX_PRICE, MAX_STOCK, barcodeError, cleanBarcodeInput, normalizeBarcode } from '../lib/limits';
-import { TarmaqModal } from './ui';
+import { isSameCode, prettyCode } from '../lib/codes';
+import { draftNumbers, draftProblem, isSharedCodeError, saveProductDraft, type ProductCardDraft } from '../lib/productDraft';
+import { useAccess } from '../lib/auth';
+import { useFormScan } from '../hooks/useFormScan';
+import { FormGroup, FormMore, FormRow, Stepper, TarmaqModal } from './ui';
+import { CodeStrip, NameField, PhotoTile } from './ProductIntake';
+import { CreatableSelect } from './CreatableSelect';
 import { Select } from './Select';
 import { ScanButton } from './ScanButton';
-import { confirmDialog } from './ConfirmDialog';
-import { Banner } from './ui21st/Banner';
-import { UnitPicker } from './UnitPicker';
+import { UnitRow } from './UnitPicker';
 import { VariantPicker } from './VariantPicker';
-import { compressImageFile } from '../lib/photo';
-import { suggestUnit } from '../lib/units';
-import { useAccess } from '../lib/auth';
+import { confirmDialog } from './ConfirmDialog';
 
-type CardTab = 'main' | 'codes' | 'prices' | 'stock' | 'history';
+type CardTab = 'about' | 'stock' | 'history';
 
-export interface ProductCardDraft {
-  id?: number;
-  name: string;
-  brand: string;
-  variant: string;
-  sku: string;
-  barcode: string;
-  box_barcode: string;
-  extra_barcodes: { code: string; qty: number }[];
-  pack_size: string;
-  unit: string;
-  category: string;
-  shelf: string;
-  purchase_price: string;
-  wholesale_price: string;
-  bulk_price: string;
-  stock: string;
-  min_stock: string;
-  track_expiry: boolean;
-  note: string;
-  photo: string;
-}
-
-export function productToDraft(p: Product): ProductCardDraft {
-  return {
-    id: p.id,
-    name: p.name,
-    brand: p.brand || '',
-    variant: p.variant || '',
-    sku: p.sku || '',
-    barcode: p.barcode || '',
-    box_barcode: p.box_barcode || '',
-    extra_barcodes: Array.isArray(p.extra_barcodes) ? p.extra_barcodes.map((e) => ({ ...e })) : [],
-    pack_size: String(p.pack_size || 1),
-    unit: p.unit || 'шт',
-    category: p.category || '',
-    shelf: p.shelf || '',
-    purchase_price: p.purchase_price > 0 ? String(p.purchase_price) : '',
-    wholesale_price: String(p.wholesale_price),
-    bulk_price: p.bulk_price && p.bulk_price !== p.wholesale_price ? String(p.bulk_price) : '',
-    stock: String(p.stock),
-    min_stock: String(p.min_stock ?? 10),
-    track_expiry: Boolean(p.track_expiry),
-    note: p.note || '',
-    photo: p.photo || ''
-  };
-}
-
-export function emptyProductDraft(category = ''): ProductCardDraft {
-  return {
-    name: '',
-    brand: '',
-    variant: '',
-    sku: '',
-    barcode: '',
-    box_barcode: '',
-    extra_barcodes: [],
-    pack_size: '1',
-    unit: 'шт',
-    category,
-    shelf: '',
-    purchase_price: '',
-    wholesale_price: '',
-    bulk_price: '',
-    stock: '',
-    min_stock: '10',
-    track_expiry: false,
-    note: '',
-    photo: ''
-  };
-}
-
-const NEW_CATEGORY = '__new__';
-
-const MOVE_META: Record<StockMove['type'], { label: string; badge: string }> = {
-  receipt: { label: 'Приёмка', badge: 'badge-success' },
-  issue: { label: 'Выдача', badge: 'badge-info' },
-  adjust: { label: 'Корректировка', badge: 'badge-warning' },
-  writeoff: { label: 'Списание', badge: 'badge-danger' },
-  initial: { label: 'Нач. остаток', badge: 'badge-neutral' }
+const MOVE_LABELS: Record<StockMove['type'], string> = {
+  receipt: 'Приёмка',
+  issue: 'Выдача',
+  adjust: 'Пересчёт',
+  writeoff: 'Списание',
+  initial: 'Ввод остатка'
 };
 
-const ADJUST_REASONS = [
-  { value: 'inventory', label: 'Инвентаризация' },
-  { value: 'found', label: 'Излишек' },
-  { value: 'lost', label: 'Недостача' },
-  { value: 'other', label: 'Другое' }
-];
+const REASONS = {
+  set: [
+    { value: 'inventory', label: 'Инвентаризация' },
+    { value: 'found', label: 'Излишек' },
+    { value: 'lost', label: 'Недостача' },
+    { value: 'other', label: 'Другое' }
+  ],
+  writeoff: [
+    { value: 'defect', label: 'Брак' },
+    { value: 'expired', label: 'Просрочка' },
+    { value: 'lost', label: 'Недостача' },
+    { value: 'other', label: 'Другое' }
+  ]
+};
 
-const WRITEOFF_REASONS = [
-  { value: 'defect', label: 'Брак / повреждение' },
-  { value: 'expired', label: 'Просрочка' },
-  { value: 'lost', label: 'Недостача / потеря' },
-  { value: 'other', label: 'Другое' }
-];
-
-
-
-function expiryTone(isoDate: string): 'expired' | 'soon' | 'ok' | null {
-  if (!isoDate) return null;
-  const target = new Date(`${isoDate}T00:00:00`).getTime();
-  if (Number.isNaN(target)) return null;
-  const days = Math.ceil((target - Date.now()) / 86400000);
-  if (days < 0) return 'expired';
-  if (days <= 30) return 'soon';
-  return 'ok';
+const DAY_MS = 86_400_000;
+/** Сколько дней до конца срока; меньше нуля — просрочен */
+function daysLeft(isoDate: string): number | null {
+  const end = new Date(`${isoDate}T00:00:00`).getTime();
+  return Number.isNaN(end) ? null : Math.ceil((end - Date.now()) / DAY_MS);
 }
 
-interface ProductCardModalProps {
-  draft: ProductCardDraft | null;
+const num = (n: number) => n.toLocaleString('ru-RU');
+
+interface ProductCardProps {
   categoryNames: string[];
   onClose: () => void;
   onSaved: () => Promise<void>;
   onDelete?: (productId: number) => void;
+  /** Отсканировали другой товар, а в этом ничего не меняли */
+  onNextScan?: (code: string) => void;
   onNotify: (type: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
 }
 
-export function ProductCardModal({
-  draft: initialDraft,
+/** Карточка товара из каталога. Новый товар заводится в NewProductSheet */
+export function ProductCardModal({ draft, ...rest }: ProductCardProps & { draft: ProductCardDraft | null }) {
+  // Пока окно уезжает, в нём остаётся тот же товар; новый товар — новая карточка с нуля
+  const last = useRef<{ draft: ProductCardDraft; key: number } | null>(null);
+  if (draft && draft !== last.current?.draft) last.current = { draft, key: (last.current?.key ?? 0) + 1 };
+  if (!last.current) return null;
+  return <ProductCard key={last.current.key} open={Boolean(draft)} start={last.current.draft} {...rest} />;
+}
+
+function ProductCard({
+  open,
+  start,
   categoryNames,
   onClose,
   onSaved,
   onDelete,
+  onNextScan,
   onNotify
-}: ProductCardModalProps) {
-  const [draft, setDraft] = useState<ProductCardDraft | null>(initialDraft);
+}: ProductCardProps & { open: boolean; start: ProductCardDraft }) {
   const acc = useAccess();
-  // Менять карточку — доступ «Товары и остатки»; заводить новый товар — «Цены»
-  const canEdit = draft?.id ? acc.can('catalog') : acc.canPrice;
-  const [tab, setTab] = useState<CardTab>('main');
+  const canEdit = acc.can('catalog');
+  const productId = start.id!;
+  const [draft, setDraft] = useState(start);
+  const [tab, setTab] = useState<CardTab>('about');
   const [saving, setSaving] = useState(false);
-  const [newCategory, setNewCategory] = useState(false);
-  const [pendingPhotoDataUrl, setPendingPhotoDataUrl] = useState<string | null>(null);
-  const [uploadingPhoto, setUploadingPhoto] = useState(false);
-  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const [revealMore, setRevealMore] = useState(0);
+  const nameRef = useRef<HTMLTextAreaElement | null>(null);
+  const patch = (p: Partial<ProductCardDraft>) => setDraft((d) => ({ ...d, ...p }));
+  /** Остаток меняется отдельно, с причиной, — в «несохранённое» он не входит */
+  const changed = useMemo(
+    () => JSON.stringify({ ...draft, stock: '' }) !== JSON.stringify({ ...start, stock: '' }),
+    [draft, start]
+  );
 
-  // Единица: у нового товара подставляем по явным словам в названии («развес», «метраж»), пока её не выбрали вручную
-  // Если карточку открыли уже с единицей (импорт, копия товара) — её не трогаем
-  const [unitTouched, setUnitTouched] = useState(Boolean(initialDraft?.unit && initialDraft.unit !== 'шт'));
-  const draftName = draft?.name ?? '';
-  const draftCategory = draft?.category ?? '';
-  const draftIsNew = Boolean(draft) && !draft?.id;
-  useEffect(() => {
-    if (!draftIsNew || unitTouched) return;
-    const s = suggestUnit(draftName, draftCategory, []);
-    const next = s?.strong ? s.unit : 'шт';
-    setDraft((d) => (d && d.unit !== next ? { ...d, unit: next } : d));
-  }, [draftName, draftCategory, draftIsNew, unitTouched]);
+  const n = draftNumbers(draft);
+  const unit = draft.unit.trim() || 'шт';
+  const code = normalizeBarcode(draft.barcode);
+  const stock = Math.floor(Number(draft.stock) || 0);
 
-  // Доп. штрихкод
+  // Ещё один штрихкод
+  const [addingCode, setAddingCode] = useState(false);
   const [extraCode, setExtraCode] = useState('');
   const [extraQty, setExtraQty] = useState('1');
 
-  // Двусторонняя наценка %
-  const [markupDraft, setMarkupDraft] = useState<string | null>(null);
-
-  // Корректировка / списание остатка (для существующего товара)
-  const [adjustOpen, setAdjustOpen] = useState(false);
-  const [adjustMode, setAdjustMode] = useState<'set' | 'writeoff'>('set');
-  const [adjustQty, setAdjustQty] = useState('');
-  const [adjustReason, setAdjustReason] = useState('inventory');
-  const [adjustComment, setAdjustComment] = useState('');
-  const [savingAdjust, setSavingAdjust] = useState(false);
-
-  // История и партии
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [moves, setMoves] = useState<StockMove[]>([]);
-  const [batches, setBatches] = useState<ProductBatch[]>([]);
-  const [recentReceipts, setRecentReceipts] = useState<
-    { receipt_number: string; supplier_name: string; posted_at: string; cost_price: number; qty: number }[]
-  >([]);
-
-  useEffect(() => {
-    setDraft(initialDraft);
-    setTab('main');
-    setNewCategory(false);
-    setPendingPhotoDataUrl(null);
-    setExtraCode('');
-    setExtraQty('1');
-    setMarkupDraft(null);
-    setAdjustOpen(false);
-    setAdjustComment('');
-    setMoves([]);
-    setBatches([]);
-    setRecentReceipts([]);
-  }, [initialDraft]);
-
-  const productId = draft?.id;
-
-  const loadHistory = async (id: number) => {
-    setHistoryLoading(true);
-    try {
-      const res = await apiFetch<{
-        product: Product;
-        moves: StockMove[];
-        batches: ProductBatch[];
-        receipts: { receipt_number: string; supplier_name: string; posted_at: string; cost_price: number; qty: number }[];
-      }>(`/api/products/${id}/history`);
-      setMoves(res.moves || []);
-      setBatches(res.batches || []);
-      setRecentReceipts(res.receipts || []);
-      setDraft((d) => (d && d.id === id ? { ...d, stock: String(res.product.stock) } : d));
-    } catch {
-      /* тихо */
-    } finally {
-      setHistoryLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (productId && (tab === 'history' || tab === 'stock')) {
-      loadHistory(productId);
-    }
-  }, [productId, tab]);
-
-  if (!draft) return null;
-
-  const isEdit = Boolean(draft.id);
-  const purchaseNum = Number(draft.purchase_price) || 0;
-  const wholesaleNum = Number(draft.wholesale_price) || 0;
-  const bulkNum = draft.bulk_price.trim() ? Number(draft.bulk_price) || 0 : 0;
-  const packNum = Math.max(1, Math.floor(Number(draft.pack_size) || 1));
-  const stockNum = Math.floor(Number(draft.stock) || 0);
-  const minStockNum = Math.max(0, Math.floor(Number(draft.min_stock) || 0));
-
-  const computedMarkup = markupPercent(wholesaleNum, purchaseNum);
-  const bulkMarkup = markupPercent(bulkNum > 0 ? bulkNum : wholesaleNum, purchaseNum);
-  const profitPerUnit = purchaseNum > 0 && wholesaleNum > 0 ? wholesaleNum - purchaseNum : null;
-
-  const setField = (key: keyof ProductCardDraft) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-    const val = e.target.value;
-    setDraft((d) => (d ? { ...d, [key]: val } : d));
-    if (key === 'wholesale_price' || key === 'purchase_price') setMarkupDraft(null);
-  };
-
-  const handleMarkupChange = (raw: string) => {
-    setMarkupDraft(raw);
-    const pct = Number(raw);
-    if (purchaseNum > 0 && Number.isFinite(pct) && pct >= -99 && pct <= 5000) {
-      const nextWholesale = Math.max(1, Math.round(purchaseNum * (1 + pct / 100)));
-      setDraft((d) => (d ? { ...d, wholesale_price: String(nextWholesale) } : d));
-    }
-  };
-
-  const generateBarcode = async () => {
-    try {
-      const res = await apiFetch<{ barcode: string }>('/api/products/generate-barcode', { method: 'POST' });
-      setDraft((d) => (d ? { ...d, barcode: res.barcode } : d));
-    } catch (err) {
-      onNotify('error', 'Штрихкод не создан', err instanceof Error ? err.message : undefined);
-    }
-  };
-
-  const addExtraBarcode = (rawCode?: string) => {
-    const code = normalizeBarcode((rawCode ?? extraCode).trim());
-    if (!code) return;
-    const err = barcodeError(code, 'Доп. штрихкод');
-    if (err) {
-      onNotify('error', err);
-      return;
-    }
-    const qty = Math.max(1, Math.min(MAX_PACK, Math.floor(Number(extraQty) || 1)));
-    if (
-      code === normalizeBarcode(draft.barcode) ||
-      code === normalizeBarcode(draft.box_barcode) ||
-      draft.extra_barcodes.some((x) => x.code === code)
-    ) {
-      onNotify('warning', `Штрихкод ${code} уже есть у этого товара`);
-      return;
-    }
-    setDraft((d) => (d ? { ...d, extra_barcodes: [...d.extra_barcodes, { code, qty }] } : d));
-    setExtraCode('');
-    setExtraQty('1');
-  };
-
-  const removeExtraBarcode = (code: string) => {
-    setDraft((d) => (d ? { ...d, extra_barcodes: d.extra_barcodes.filter((x) => x.code !== code) } : d));
-  };
-
-  const handlePhotoPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    try {
-      const dataUrl = await compressImageFile(file);
-      if (draft.id) {
-        setUploadingPhoto(true);
-        const res = await apiFetch<{ product: Product }>(`/api/products/${draft.id}/photo`, {
-          method: 'POST',
-          body: JSON.stringify({ data: dataUrl })
-        });
-        setDraft((d) => (d ? { ...d, photo: res.product.photo } : d));
-        await onSaved();
-        onNotify('success', 'Фото обновлено');
-      } else {
-        setPendingPhotoDataUrl(dataUrl);
-      }
-    } catch (err) {
-      onNotify('error', 'Не удалось загрузить фото', err instanceof Error ? err.message : undefined);
-    } finally {
-      setUploadingPhoto(false);
-    }
-  };
-
-  const handlePhotoRemove = async () => {
-    if (draft.id && draft.photo) {
-      try {
-        setUploadingPhoto(true);
-        await apiFetch(`/api/products/${draft.id}/photo`, { method: 'DELETE' });
-        setDraft((d) => (d ? { ...d, photo: '' } : d));
-        await onSaved();
-        onNotify('info', 'Фото удалено');
-      } catch (err) {
-        onNotify('error', 'Не удалось удалить фото', err instanceof Error ? err.message : undefined);
-      } finally {
-        setUploadingPhoto(false);
-      }
-    } else {
-      setPendingPhotoDataUrl(null);
-    }
-  };
-
-  const submitSave = async (allowShared = false) => {
-    if (!draft.name.trim() || saving) return;
-    if (wholesaleNum <= 0) {
-      setTab('prices');
-      onNotify('error', 'Укажите оптовую цену');
-      return;
-    }
-    const unitCode = normalizeBarcode(draft.barcode);
-    const boxCode = normalizeBarcode(draft.box_barcode);
-    const problem =
-      wholesaleNum > MAX_PRICE || bulkNum > MAX_PRICE || purchaseNum > MAX_PRICE
-        ? `Цена не больше ${formatTenge(MAX_PRICE)}`
-        : bulkNum > wholesaleNum
-        ? 'Крупный опт не может быть дороже опта'
-        : packNum > MAX_PACK
-        ? `В коробке не больше ${MAX_PACK.toLocaleString('ru-RU')} шт`
-        : !isEdit && (stockNum < 0 || stockNum > MAX_STOCK)
-        ? `Начальный остаток от 0 до ${MAX_STOCK.toLocaleString('ru-RU')}`
-        : barcodeError(unitCode) || barcodeError(boxCode, 'Штрихкод коробки');
+  /** Карточка вместе с кодом, который ввели, но не нажали «Добавить»; null — с кодом что-то не так */
+  const withExtraCode = (raw: string): ProductCardDraft | null => {
+    const extra = normalizeBarcode(raw);
+    if (!extra) return draft;
+    const problem = barcodeError(extra);
     if (problem) {
       onNotify('error', problem);
-      return;
+      return null;
     }
-
-    const payload: Record<string, unknown> = {
-      name: draft.name.trim(),
-      brand: draft.brand.trim(),
-      variant: draft.variant.trim(),
-      sku: draft.sku.trim(),
-      barcode: unitCode,
-      box_barcode: boxCode,
-      extra_barcodes: draft.extra_barcodes,
-      pack_size: packNum,
-      unit: draft.unit.trim() || 'шт',
-      category: draft.category.trim(),
-      shelf: draft.shelf.trim(),
-      purchase_price: Math.max(0, purchaseNum),
-      wholesale_price: wholesaleNum,
-      bulk_price: bulkNum > 0 ? bulkNum : wholesaleNum,
-      min_stock: minStockNum,
-      track_expiry: draft.track_expiry,
-      note: draft.note.trim(),
-      allow_shared_barcode: allowShared
-    };
-    if (!isEdit) {
-      payload.stock = Math.max(0, stockNum);
+    if ([draft.barcode, draft.box_barcode, ...draft.extra_barcodes.map((x) => x.code)].some((c) => c && isSameCode(normalizeBarcode(c), extra))) {
+      onNotify('warning', 'Этот код уже есть у товара', prettyCode(extra));
+      return null;
     }
+    const qty = Math.max(1, Math.min(MAX_PACK, Math.floor(Number(extraQty) || 1)));
+    return { ...draft, extra_barcodes: [...draft.extra_barcodes, { code: extra, qty }] };
+  };
+  const addExtraCode = (raw = extraCode) => {
+    const next = withExtraCode(raw);
+    if (!next || next === draft) return;
+    setDraft(next);
+    setExtraCode('');
+    setExtraQty('1');
+    setAddingCode(false);
+  };
 
+  // Наценка и цена пересчитывают друг друга; пока печатают наценку, показываем её как набрали
+  const [markupText, setMarkupText] = useState<string | null>(null);
+  const markup = markupPercent(n.wholesale, n.purchase);
+  const changeMarkup = (raw: string) => {
+    setMarkupText(raw);
+    const pct = Number(raw);
+    if (raw.trim() && n.purchase > 0 && Number.isFinite(pct) && pct >= -99 && pct <= 5000) {
+      patch({ wholesale_price: String(Math.max(1, Math.round(n.purchase * (1 + pct / 100)))) });
+    }
+  };
+
+  // ---------- История и партии ----------
+  const [history, setHistory] = useState<{
+    moves: StockMove[];
+    batches: ProductBatch[];
+    receipts: { receipt_number: string; supplier_name: string; posted_at: string; cost_price: number; qty: number }[];
+  } | null>(null);
+  const [historyFailed, setHistoryFailed] = useState(false);
+  const loadHistory = useCallback(async () => {
+    setHistoryFailed(false);
+    try {
+      const res = await apiFetch<NonNullable<typeof history> & { product: Product }>(`/api/products/${productId}/history`);
+      setHistory({ moves: res.moves || [], batches: res.batches || [], receipts: res.receipts || [] });
+      setDraft((d) => ({ ...d, stock: String(res.product.stock) }));
+    } catch {
+      setHistoryFailed(true);
+    }
+  }, [productId]);
+  useEffect(() => {
+    if (open && tab !== 'about') void loadHistory();
+  }, [open, tab, loadHistory]);
+
+  // ---------- Пересчёт и списание ----------
+  const [adjust, setAdjust] = useState<{ mode: 'set' | 'writeoff'; qty: string; reason: string; comment: string } | null>(null);
+  const adjustRef = useRef<HTMLInputElement | null>(null);
+  const adjustQty = Math.max(0, Math.floor(Number(adjust?.qty) || 0));
+  const startAdjust = (mode: 'set' | 'writeoff') => {
+    setAdjust({ mode, qty: mode === 'set' ? String(Math.max(0, stock)) : '1', reason: REASONS[mode][0].value, comment: '' });
+    window.setTimeout(() => adjustRef.current?.focus(), 60);
+  };
+  const submitAdjust = async () => {
+    if (!adjust || saving) return;
     setSaving(true);
     try {
-      let savedProduct: Product;
-      if (draft.id) {
-        const res = await apiFetch<{ product: Product }>(`/api/products/${draft.id}`, {
-          method: 'PUT',
-          body: JSON.stringify(payload)
-        });
-        savedProduct = res.product;
-        onNotify('success', 'Карточка сохранена', savedProduct.name);
-      } else {
-        const res = await apiFetch<{ product: Product }>('/api/products', {
-          method: 'POST',
-          body: JSON.stringify(payload)
-        });
-        savedProduct = res.product;
-        if (pendingPhotoDataUrl) {
-          await apiFetch(`/api/products/${savedProduct.id}/photo`, {
-            method: 'POST',
-            body: JSON.stringify({ data: pendingPhotoDataUrl })
-          }).catch(() => undefined);
-        }
-        onNotify('success', 'Товар добавлен', savedProduct.name);
+      const { product } = await apiFetch<{ product: Product }>(`/api/products/${productId}/stock`, {
+        method: 'POST',
+        body: JSON.stringify({ mode: adjust.mode, qty: adjustQty, reason: adjust.reason, comment: adjust.comment.trim() })
+      });
+      patch({ stock: String(product.stock) });
+      setAdjust(null);
+      await Promise.all([onSaved(), loadHistory()]);
+      onNotify('success', adjust.mode === 'writeoff' ? 'Списано' : 'Остаток записан', `На складе ${num(product.stock)} ${product.unit}`);
+    } catch (err) {
+      onNotify('error', 'Остаток не изменился', err instanceof Error ? err.message : undefined);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // ---------- Сохранение ----------
+  const save = async (allowShared = false) => {
+    if (saving) return;
+    const next = withExtraCode(extraCode);
+    if (!next) return;
+    if (!changed && next === draft) {
+      onClose();
+      return;
+    }
+    const problem = draftProblem(next);
+    if (problem) {
+      setTab('about');
+      onNotify('error', problem.message);
+      if (problem.field === 'name') nameRef.current?.focus();
+      return;
+    }
+    setSaving(true);
+    try {
+      const product = await saveProductDraft(next, allowShared);
+      if (draft.photo !== start.photo) {
+        await apiFetch(`/api/products/${productId}/photo`, {
+          ...(draft.photo ? { method: 'POST', body: JSON.stringify({ data: draft.photo }) } : { method: 'DELETE' })
+        }).catch((err) =>
+          onNotify('warning', 'Карточка сохранена, но фото не загрузилось', err instanceof Error ? err.message : undefined)
+        );
       }
       await onSaved();
+      onNotify('success', 'Сохранено', product.name);
       onClose();
     } catch (err) {
-      if (err instanceof ApiError && err.code === 'SHARED_BARCODE' && !allowShared) {
+      if (isSharedCodeError(err) && !allowShared) {
         setSaving(false);
         const ok = await confirmDialog({
           title: 'Такой штрихкод уже есть в каталоге',
-          message: `${err.message}. Если это другой вариант (например «Оригинал» и «Копия» с одинаковым штрихкодом), подтвердите — при сканировании продавец и кладовщик смогут выбрать нужный.`,
+          message: `${err.message}. Если это другой вариант того же товара, например «Оригинал» и «Копия», подтвердите: при скане продавец выберет нужный.`,
           confirmLabel: 'Да, это другой вариант',
           cancelLabel: 'Изменить код'
         });
-        if (ok) {
-          if (!draft.variant.trim()) {
-            setTab('main');
-            onNotify('warning', 'Укажите поле «Вариант»', 'Например «Оригинал» или «Копия», чтобы отличать товары');
-            return;
-          }
-          await submitSave(true);
+        if (!ok) return;
+        if (!draft.variant.trim()) {
+          setTab('about');
+          setRevealMore((x) => x + 1);
+          onNotify('warning', 'Укажите вариант', 'Например «Оригинал» или «Копия», чтобы отличать товары');
+          return;
         }
+        await save(true);
         return;
       }
       if (err instanceof ApiError && err.code === 'VARIANT_REQUIRED') {
-        setTab('main');
+        setTab('about');
+        setRevealMore((x) => x + 1);
       }
       onNotify('error', 'Не сохранилось', err instanceof Error ? err.message : undefined);
     } finally {
@@ -453,368 +248,267 @@ export function ProductCardModal({
     }
   };
 
-  const handleAdjustStock = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!draft.id || savingAdjust) return;
-    const qty = Math.floor(Number(adjustQty));
-    if (!Number.isFinite(qty) || qty < 0) {
-      onNotify('error', 'Укажите корректное количество');
-      return;
-    }
-    setSavingAdjust(true);
-    try {
-      const res = await apiFetch<{ product: Product }>(`/api/products/${draft.id}/stock`, {
-        method: 'POST',
-        body: JSON.stringify({
-          mode: adjustMode,
-          qty,
-          reason: adjustReason,
-          comment: adjustComment.trim()
-        })
-      });
-      setDraft((d) => (d ? { ...d, stock: String(res.product.stock) } : d));
-      setAdjustOpen(false);
-      setAdjustComment('');
-      await Promise.all([onSaved(), loadHistory(draft.id)]);
-      onNotify(
-        'success',
-        adjustMode === 'writeoff' ? 'Списание оформлено' : 'Остаток скорректирован',
-        `Теперь на складе: ${res.product.stock} ${res.product.unit}`
-      );
-    } catch (err) {
-      onNotify('error', 'Не удалось изменить остаток', err instanceof Error ? err.message : undefined);
-    } finally {
-      setSavingAdjust(false);
-    }
-  };
+  useFormScan((scanned) => {
+    if (saving || isOwnCode(draft, scanned)) return;
+    if (!code && tab === 'about') patch({ barcode: scanned });
+    else if (changed || adjust) onNotify('warning', 'Сначала сохраните этот товар', 'Потом сканируйте следующий');
+    else onNextScan?.(scanned);
+  }, open);
 
-  const photoSrc = pendingPhotoDataUrl || draft.photo;
+  const stopEnter = (e: React.KeyboardEvent) => {
+    // Сканер в конце жмёт Enter — карточку он сохранять не должен
+    if (e.key === 'Enter') e.preventDefault();
+  };
+  const stockTone = stock <= 0 ? 'text-danger' : stock <= n.minStock ? 'text-warning' : 'text-ink';
+  const more =
+    [draft.brand, draft.variant, unit !== 'шт' && unit, draft.sku].filter(Boolean).join(', ') || 'бренд, вариант, артикул';
 
   return (
     <TarmaqModal
-      open={Boolean(draft)}
+      open={open}
       onClose={onClose}
-      title={isEdit ? draft.name || 'Карточка товара' : 'Новый товар'}
-      subtitle={
-        isEdit
-          ? [draft.sku, draft.variant, draft.shelf ? `полка ${draft.shelf}` : ''].filter(Boolean).join(' · ')
-          : 'Заполните основные поля и цены. Начальный остаток попадёт в историю движения.'
-      }
-      maxWidthClass="max-w-2xl"
-      icon={<Package className="h-5 w-5" />}
+      grouped
+      title="Товар"
+      maxWidthClass="max-w-xl"
+      dirty={changed || Boolean(adjust)}
       footer={
-        <>
-          {isEdit && onDelete && draft.id && acc.canPrice && (
-            <button
-              type="button"
-              onClick={() => onDelete(draft.id!)}
-              className="t-btn-danger mr-auto"
-            >
-              Удалить
+        adjust ? (
+          <>
+            <button type="button" onClick={() => setAdjust(null)} className="t-btn-secondary !bg-fill-2">
+              Отмена
             </button>
-          )}
-          <button type="button" onClick={onClose} className="t-btn-secondary">
-            {tab === 'history' ? 'Закрыть' : 'Отмена'}
-          </button>
-          {tab !== 'history' && !canEdit && (
-            <span className="text-[13px] text-muted">Только просмотр: нет доступа «Товары и остатки»</span>
-          )}
-          {tab !== 'history' && canEdit && (
             <button
               type="submit"
               form="product-card-form"
-              disabled={saving || !draft.name.trim()}
-              className="t-btn-primary"
+              disabled={saving || (adjust.mode === 'writeoff' && adjustQty < 1)}
+              className={adjust.mode === 'writeoff' ? 't-btn-danger' : 't-btn-primary'}
             >
-              {saving ? 'Сохраняем…' : isEdit ? 'Сохранить изменения' : 'Создать товар'}
+              {saving
+                ? 'Записываем…'
+                : `${adjust.mode === 'writeoff' ? 'Списать' : 'Записать'} ${num(adjustQty)} ${unit}`}
             </button>
-          )}
-        </>
+          </>
+        ) : (
+          <>
+            {!canEdit && <span className="mr-auto text-[13px] text-muted">Только просмотр: нет доступа «Товары и остатки»</span>}
+            <button type="button" onClick={onClose} className={`t-btn-secondary !bg-fill-2 ${canEdit ? 'max-sm:hidden' : ''}`}>
+              {canEdit ? 'Отмена' : 'Закрыть'}
+            </button>
+            {canEdit && (
+              <button type="submit" form="product-card-form" disabled={saving || !draft.name.trim()} className="t-btn-primary">
+                {saving ? 'Сохраняем…' : 'Сохранить'}
+              </button>
+            )}
+          </>
+        )
       }
     >
-      <div className="pb-3 mb-3 border-b border-line">
-        <div className="max-w-full overflow-x-auto no-scrollbar">
-          <div className="w-max">
-            <SegmentedControl
-              label="Вкладки карточки товара"
-              size="sm"
-              value={tab}
-              onChange={(v) => setTab(v as CardTab)}
-            >
-              <SegmentedControlItem value="main" label="Основное" />
-              <SegmentedControlItem value="codes" label="Коды и упаковка" />
-              {acc.canPrice && <SegmentedControlItem value="prices" label="Цены и наценка" />}
-              <SegmentedControlItem value="stock" label="Склад" />
-              {isEdit && <SegmentedControlItem value="history" label="История и партии" />}
-            </SegmentedControl>
-          </div>
-        </div>
-      </div>
-
       <form
         id="product-card-form"
+        noValidate
         onSubmit={(e) => {
           e.preventDefault();
-          submitSave(false);
+          if (adjust) void submitAdjust();
+          else void save();
         }}
-        className="space-y-4"
       >
-          {/* ---------- ОСНОВНОЕ ---------- */}
-          {tab === 'main' && (
-            <>
-              <div className="flex flex-col sm:flex-row gap-4 items-start">
-                {/* Фото */}
-                <div className="shrink-0 flex sm:flex-col items-center gap-2.5">
-                  <div className="relative h-24 w-24 rounded-[14px] border border-line bg-fill overflow-hidden flex items-center justify-center">
-                    {photoSrc ? (
-                      <img src={photoSrc} alt="" className="h-full w-full object-cover" />
-                    ) : (
-                      <Package className="h-8 w-8 text-faint" />
-                    )}
-                    {photoSrc && (
-                      <button
-                        type="button"
-                        onClick={handlePhotoRemove}
-                        disabled={uploadingPhoto || !canEdit}
-                        aria-label="Удалить фото"
-                        className="absolute top-1 right-1 h-6 w-6 rounded-full bg-black/60 text-white flex items-center justify-center hover:bg-black/80 cursor-pointer"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-                  <input
-                    ref={photoInputRef}
-                    type="file"
-                    accept="image/*"
-                    onChange={handlePhotoPick}
-                    className="hidden"
-                  />
-                  <button
-                    type="button"
-                    disabled={uploadingPhoto || !canEdit}
-                    onClick={() => photoInputRef.current?.click()}
-                    className="t-btn-secondary t-btn-sm"
-                  >
-                    <Camera className="h-3.5 w-3.5" />
-                    {uploadingPhoto ? 'Загрузка…' : photoSrc ? 'Заменить' : 'Фото'}
-                  </button>
-                </div>
-
-                <div className="flex-1 w-full space-y-3">
-                  <div>
-                    <label htmlFor="pc-name" className="t-label">
-                      Название товара *
-                    </label>
-                    <input
-                      id="pc-name"
-                      required
-                      autoFocus={!isEdit}
-                      value={draft.name}
-                      onChange={setField('name')}
-                      placeholder="Например: Чай Пиала Gold 250 г"
-                      className="t-input w-full"
-                    />
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label htmlFor="pc-brand" className="t-label">
-                        Бренд / производитель
-                      </label>
-                      <input
-                        id="pc-brand"
-                        value={draft.brand}
-                        onChange={setField('brand')}
-                        placeholder="RG Brands, Nestle…"
-                        className="t-input w-full"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="pc-variant" className="t-label">
-                        Вариант (если код общий)
-                      </label>
-                      <VariantPicker
-                        id="pc-variant"
-                        value={draft.variant}
-                        onChange={(v) => setDraft((d) => (d ? { ...d, variant: v } : d))}
-                      />
-                    </div>
-                  </div>
+        <div className="form-stack">
+          <div className="form-box">
+            <div className="flex items-start gap-3.5 px-4 pt-4 pb-3.5">
+              <PhotoTile
+                photo={draft.photo}
+                loading={false}
+                disabled={!canEdit}
+                onPhoto={(v) => patch({ photo: v })}
+                onError={(m) => onNotify('error', 'Фото не подходит', m)}
+              />
+              <div className="min-w-0 flex-1">
+                <NameField
+                  id="pc-name"
+                  value={draft.name}
+                  onChange={(v) => patch({ name: v })}
+                  placeholder="Название товара"
+                  inputRef={nameRef}
+                  readOnly={!canEdit}
+                />
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[15px] tabular-nums">
+                  <span className={`font-semibold ${stockTone}`}>{stock === 0 ? 'Нет в наличии' : `${num(stock)} ${unit}`}</span>
+                  {draft.shelf && <span className="t-shelf">{draft.shelf}</span>}
+                  {draft.variant && <span className="text-muted">{draft.variant}</span>}
                 </div>
               </div>
+            </div>
+            {code && (
+              <div className="border-t border-line px-4 py-2.5">
+                <CodeStrip code={code} />
+              </div>
+            )}
+          </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label htmlFor="pc-cat" className="t-label">
-                    Категория
-                  </label>
-                  {newCategory ? (
-                    <div className="flex gap-1.5">
-                      <input
-                        id="pc-cat"
-                        autoFocus
-                        value={draft.category}
-                        onChange={setField('category')}
-                        placeholder="Название"
-                        className="t-input w-full min-w-0"
-                      />
-                      {categoryNames.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setNewCategory(false);
-                            setDraft((d) => (d ? { ...d, category: '' } : d));
-                          }}
-                          className="t-btn-secondary !px-2.5 shrink-0"
-                        >
-                          <X className="h-4 w-4" />
-                        </button>
-                      )}
-                    </div>
-                  ) : (
-                    <Select
-                      id="pc-cat"
-                      ariaLabel="Категория"
-                      value={draft.category}
-                      onChange={(v) => {
-                        if (v === NEW_CATEGORY) {
-                          setNewCategory(true);
-                          setDraft((d) => (d ? { ...d, category: '' } : d));
-                        } else {
-                          setDraft((d) => (d ? { ...d, category: v } : d));
-                        }
+          <SegmentedControl
+            label="Разделы карточки"
+            layout="fill"
+            value={tab}
+            onChange={(v) => {
+              setTab(v as CardTab);
+              setAdjust(null);
+            }}
+          >
+            <SegmentedControlItem value="about" label="О товаре" />
+            <SegmentedControlItem value="stock" label="Остаток" />
+            <SegmentedControlItem value="history" label="История" />
+          </SegmentedControl>
+
+          {tab === 'about' && (
+            <fieldset disabled={!canEdit} className="form-stack">
+              {acc.canPrice && (
+                <FormGroup
+                  title="Цены"
+                  note={
+                    n.purchase > 0 && n.wholesale > 0 ? (
+                      n.wholesale < n.purchase ? (
+                        <span className="font-medium text-danger">Опт ниже закупа: продажа в убыток.</span>
+                      ) : (
+                        `Прибыль ${formatTenge(n.wholesale - n.purchase)} с 1 ${unit}${
+                          n.pack > 1 ? `, коробка стоит ${formatTenge(n.wholesale * n.pack)}` : ''
+                        }`
+                      )
+                    ) : undefined
+                  }
+                >
+                  <FormRow label={`Опт за 1 ${unit}, ₸`} htmlFor="pc-wholesale">
+                    <input
+                      id="pc-wholesale"
+                      type="number"
+                      inputMode="decimal"
+                      min={0}
+                      max={MAX_PRICE}
+                      step="any"
+                      value={draft.wholesale_price}
+                      onChange={(e) => {
+                        setMarkupText(null);
+                        patch({ wholesale_price: e.target.value });
                       }}
-                      options={[
-                        { value: '', label: 'Без категории' },
-                        ...categoryNames.map((c) => ({ value: c, label: c })),
-                        { value: NEW_CATEGORY, label: '+ Новая категория…' }
-                      ]}
+                      placeholder="Обязательно"
+                      className="t-input w-full tabular-nums !font-semibold"
                     />
+                  </FormRow>
+                  <FormRow label="Закуп, ₸" htmlFor="pc-purchase">
+                    <input
+                      id="pc-purchase"
+                      type="number"
+                      inputMode="decimal"
+                      min={0}
+                      max={MAX_PRICE}
+                      step="any"
+                      value={draft.purchase_price}
+                      onChange={(e) => {
+                        setMarkupText(null);
+                        patch({ purchase_price: e.target.value });
+                      }}
+                      placeholder="Придёт из приёмки"
+                      className="t-input w-full tabular-nums"
+                    />
+                  </FormRow>
+                  {n.purchase > 0 && (
+                    <FormRow label="Наценка, %" htmlFor="pc-markup">
+                      <input
+                        id="pc-markup"
+                        type="number"
+                        inputMode="decimal"
+                        step="any"
+                        value={markupText ?? (markup !== null ? String(markup) : '')}
+                        onChange={(e) => changeMarkup(e.target.value)}
+                        onBlur={() => setMarkupText(null)}
+                        className="t-input w-full tabular-nums"
+                      />
+                    </FormRow>
                   )}
-                </div>
+                  <FormRow label="Крупный опт, ₸" htmlFor="pc-bulk">
+                    <input
+                      id="pc-bulk"
+                      type="number"
+                      inputMode="decimal"
+                      min={0}
+                      max={MAX_PRICE}
+                      step="any"
+                      value={draft.bulk_price}
+                      onChange={(e) => patch({ bulk_price: e.target.value })}
+                      placeholder="Как опт"
+                      className="t-input w-full tabular-nums"
+                    />
+                  </FormRow>
+                </FormGroup>
+              )}
 
-                <div>
-                  <label htmlFor="pc-shelf" className="t-label">
-                    Полка / ряд
-                  </label>
+              <FormGroup>
+                <FormRow label="Полка" htmlFor="pc-shelf">
                   <input
                     id="pc-shelf"
                     value={draft.shelf}
-                    onChange={setField('shelf')}
+                    maxLength={40}
+                    onChange={(e) => patch({ shelf: e.target.value })}
                     placeholder="А-01"
                     className="t-input w-full"
                   />
-                </div>
-
-                <div>
-                  <label htmlFor="pc-unit" className="t-label">
-                    Единица
-                  </label>
-                  <UnitPicker
-                    id="pc-unit"
-                    value={draft.unit}
-                    // У существующего товара с остатком подсказку не показываем: смена единицы поменяет смысл остатка
-                    suggestion={isEdit ? null : suggestUnit(draft.name, draft.category, [])}
-                    autoApplied={!isEdit && !unitTouched}
-                    onChange={(u) => {
-                      setUnitTouched(true);
-                      setDraft((d) => (d ? { ...d, unit: u } : d));
-                    }}
+                </FormRow>
+                <FormRow label="Категория" htmlFor="pc-cat">
+                  <CreatableSelect
+                    id="pc-cat"
+                    ariaLabel="Категория"
+                    title="Категория"
+                    value={draft.category}
+                    onChange={(v) => patch({ category: v })}
+                    options={categoryNames.map((c) => ({ value: c }))}
+                    emptyLabel="Без категории"
+                    newLabel="+ Новая категория…"
                   />
-                </div>
-              </div>
+                </FormRow>
+              </FormGroup>
 
-              <div>
-                <label htmlFor="pc-note" className="t-label">
-                  Примечание
-                </label>
-                <textarea
-                  id="pc-note"
-                  rows={2}
-                  value={draft.note}
-                  onChange={setField('note')}
-                  placeholder="Условия хранения, поставщик по умолчанию, особенности товара…"
-                  className="t-input w-full !h-auto py-2 leading-snug resize-none"
-                />
-              </div>
-
-              <div className="rounded-[12px] bg-fill/70 px-3.5 py-2.5 flex items-center justify-between gap-3">
-                <div>
-                  <div className="text-[14px] font-medium text-ink">Требовать срок годности при приёмке</div>
-                  <div className="text-[12px] text-muted">
-                    Офис не сможет провести приход этого товара без даты годности
-                  </div>
-                </div>
-                <Switch
-                  size="sm"
-                  label="Срок годности"
-                  isLabelHidden
-                  value={draft.track_expiry}
-                  onChange={(checked) => setDraft((d) => (d ? { ...d, track_expiry: checked } : d))}
-                />
-              </div>
-            </>
-          )}
-
-          {/* ---------- КОДЫ И УПАКОВКА ---------- */}
-          {tab === 'codes' && (
-            <>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="pc-bc" className="t-label">
-                    Штрихкод штуки
-                  </label>
-                  <div className="flex gap-1.5">
-                    <input
-                      id="pc-bc"
-                      inputMode="numeric"
-                      value={draft.barcode}
-                      onChange={(e) => setDraft((d) => (d ? { ...d, barcode: cleanBarcodeInput(e.target.value) } : d))}
-                      placeholder="Пусто — создастся EAN-13"
-                      className="t-input w-full min-w-0 tabular-nums"
-                    />
+              <FormGroup
+                title="Штрихкоды"
+                note={code ? undefined : 'Без штрихкода товар не найти сканером. Оставите пустым, программа создаст свой код.'}
+              >
+                <FormRow label="Штука" htmlFor="pc-bc">
+                  <input
+                    id="pc-bc"
+                    data-scan
+                    inputMode="numeric"
+                    value={draft.barcode}
+                    onChange={(e) => patch({ barcode: cleanBarcodeInput(e.target.value) })}
+                    onKeyDown={stopEnter}
+                    placeholder="Отсканируйте"
+                    className="t-input w-full tabular-nums"
+                  />
+                  {canEdit && (
                     <ScanButton
-                      onCode={(code) => setDraft((d) => (d ? { ...d, barcode: normalizeBarcode(code) } : d))}
-                      title="Отсканировать штрихкод штуки"
+                      onCode={(c) => patch({ barcode: c })}
+                      title="Отсканировать код штуки"
+                      className="t-btn-secondary t-btn-sm"
                     />
-                    <button
-                      type="button"
-                      onClick={generateBarcode}
-                      className="t-btn-secondary !px-3 shrink-0"
-                      title="Сгенерировать казахстанский EAN-13"
-                      aria-label="Сгенерировать штрихкод"
-                    >
-                      <Barcode className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <label htmlFor="pc-box-bc" className="t-label">
-                    Штрихкод коробки
-                  </label>
-                  <div className="flex gap-1.5">
-                    <input
-                      id="pc-box-bc"
-                      inputMode="numeric"
-                      value={draft.box_barcode}
-                      onChange={(e) =>
-                        setDraft((d) => (d ? { ...d, box_barcode: cleanBarcodeInput(e.target.value) } : d))
-                      }
-                      placeholder="Скан добавит всю коробку"
-                      className="t-input w-full min-w-0 tabular-nums"
-                    />
+                  )}
+                </FormRow>
+                <FormRow label="Коробка" htmlFor="pc-box-bc">
+                  <input
+                    id="pc-box-bc"
+                    data-scan
+                    inputMode="numeric"
+                    value={draft.box_barcode}
+                    onChange={(e) => patch({ box_barcode: cleanBarcodeInput(e.target.value) })}
+                    onKeyDown={stopEnter}
+                    placeholder="Если есть"
+                    className="t-input w-full tabular-nums"
+                  />
+                  {canEdit && (
                     <ScanButton
-                      onCode={(code) => setDraft((d) => (d ? { ...d, box_barcode: normalizeBarcode(code) } : d))}
-                      title="Отсканировать штрихкод коробки"
+                      onCode={(c) => patch({ box_barcode: c })}
+                      title="Отсканировать код коробки"
+                      className="t-btn-secondary t-btn-sm"
                     />
-                  </div>
-                </div>
-
-                <div>
-                  <label htmlFor="pc-pack" className="t-label">
-                    Штук в коробке / упаковке
-                  </label>
+                  )}
+                </FormRow>
+                <FormRow label={`В коробке, ${unit}`} htmlFor="pc-pack">
                   <input
                     id="pc-pack"
                     type="number"
@@ -822,515 +516,337 @@ export function ProductCardModal({
                     min={1}
                     max={MAX_PACK}
                     value={draft.pack_size}
-                    onChange={setField('pack_size')}
+                    onFocus={(e) => e.target.select()}
+                    onChange={(e) => patch({ pack_size: e.target.value })}
                     className="t-input w-full tabular-nums"
                   />
-                </div>
+                </FormRow>
+                {draft.extra_barcodes.map((eb) => (
+                  <div key={eb.code} className="form-item">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[15px] tabular-nums text-ink">{prettyCode(eb.code)}</span>
+                      <span className="block text-[13px] text-muted">
+                        Один скан добавляет {num(eb.qty)} {unit}
+                      </span>
+                    </span>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => patch({ extra_barcodes: draft.extra_barcodes.filter((x) => x.code !== eb.code) })}
+                        aria-label={`Убрать код ${eb.code}`}
+                        className="-mr-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted cursor-pointer hover:bg-danger-soft hover:text-danger"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {addingCode && (
+                  <>
+                    <FormRow label="Новый код" htmlFor="pc-extra">
+                      <input
+                        id="pc-extra"
+                        data-scan
+                        autoFocus
+                        inputMode="numeric"
+                        value={extraCode}
+                        onChange={(e) => setExtraCode(cleanBarcodeInput(e.target.value))}
+                        onKeyDown={(e) => {
+                          if (e.key !== 'Enter') return;
+                          e.preventDefault();
+                          addExtraCode();
+                        }}
+                        placeholder="Отсканируйте"
+                        className="t-input w-full tabular-nums"
+                      />
+                      <ScanButton onCode={(c) => addExtraCode(c)} title="Отсканировать ещё один код" className="t-btn-secondary t-btn-sm" />
+                    </FormRow>
+                    <FormRow label={`Один скан добавляет, ${unit}`} htmlFor="pc-extra-qty">
+                      <input
+                        id="pc-extra-qty"
+                        type="number"
+                        inputMode="numeric"
+                        min={1}
+                        max={MAX_PACK}
+                        value={extraQty}
+                        onFocus={(e) => e.target.select()}
+                        onChange={(e) => setExtraQty(e.target.value)}
+                        className="t-input w-full tabular-nums"
+                      />
+                    </FormRow>
+                  </>
+                )}
+                {canEdit && draft.extra_barcodes.length < 20 && (
+                  <button
+                    type="button"
+                    onClick={() => (addingCode && extraCode ? addExtraCode() : setAddingCode(!addingCode))}
+                    className="form-more font-medium text-accent"
+                  >
+                    {!addingCode ? 'Добавить ещё один код' : extraCode ? 'Добавить этот код' : 'Не добавлять'}
+                  </button>
+                )}
+              </FormGroup>
 
-                <div>
-                  <label htmlFor="pc-sku" className="t-label">
-                    Артикул (SKU)
-                  </label>
+              <FormMore storageKey="product-card" summary={more} reveal={revealMore}>
+                <FormRow label="Бренд" htmlFor="pc-brand">
+                  <input
+                    id="pc-brand"
+                    value={draft.brand}
+                    maxLength={80}
+                    onChange={(e) => patch({ brand: e.target.value })}
+                    placeholder="Не указан"
+                    className="t-input w-full"
+                  />
+                </FormRow>
+                <FormRow label="Вариант" htmlFor="pc-variant">
+                  <VariantPicker id="pc-variant" value={draft.variant} onChange={(v) => patch({ variant: v })} />
+                </FormRow>
+                <UnitRow id="pc-unit" value={draft.unit} onChange={(u) => patch({ unit: u })} />
+                <FormRow label="Артикул" htmlFor="pc-sku">
                   <input
                     id="pc-sku"
                     value={draft.sku}
-                    onChange={setField('sku')}
-                    placeholder="Пусто — создастся SKU-0001"
+                    maxLength={60}
+                    onChange={(e) => patch({ sku: e.target.value })}
+                    placeholder="Не указан"
                     className="t-input w-full"
                   />
-                </div>
-              </div>
-
-              {/* Дополнительные штрихкоды */}
-              <div className="rounded-[12px] border border-line p-3.5 space-y-2.5">
-                <div>
-                  <div className="text-[14px] font-semibold text-ink">Дополнительные штрихкоды</div>
-                  <div className="text-[12px] text-muted">
-                    У разных партий, спаек или поставщиков может быть свой код — добавьте их сюда (до 20 шт.)
-                  </div>
-                </div>
-
-                {draft.extra_barcodes.length > 0 && (
-                  <div className="divide-y divide-line border border-line rounded-[10px] overflow-hidden">
-                    {draft.extra_barcodes.map((eb) => (
-                      <div key={eb.code} className="flex items-center justify-between gap-2 px-3 py-2 bg-white text-[13px]">
-                        <span className="font-mono font-medium text-ink tabular-nums">{eb.code}</span>
-                        <div className="flex items-center gap-2">
-                          <span className="t-badge badge-neutral">×{eb.qty} {draft.unit || 'шт'}</span>
-                          <button
-                            type="button"
-                            onClick={() => removeExtraBarcode(eb.code)}
-                            aria-label={`Удалить код ${eb.code}`}
-                            className="h-7 w-7 rounded-[8px] text-muted hover:text-danger hover:bg-danger-soft flex items-center justify-center cursor-pointer"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    inputMode="numeric"
-                    value={extraCode}
-                    onChange={(e) => setExtraCode(cleanBarcodeInput(e.target.value))}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        addExtraBarcode();
-                      }
-                    }}
-                    placeholder="Штрихкод (8–14 цифр)"
-                    className="t-input flex-1 min-w-[160px] tabular-nums"
+                </FormRow>
+                <FormRow label="Спрашивать срок годности при приёмке">
+                  <Switch
+                    size="sm"
+                    label="Срок годности"
+                    isLabelHidden
+                    isDisabled={!canEdit}
+                    value={draft.track_expiry}
+                    onChange={(checked) => patch({ track_expiry: checked })}
                   />
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[12px] text-muted">×шт:</span>
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      min={1}
-                      max={MAX_PACK}
-                      value={extraQty}
-                      onChange={(e) => setExtraQty(e.target.value)}
-                      aria-label="Штук за один скан"
-                      className="t-input w-20 text-center tabular-nums"
-                    />
-                  </div>
-                  <ScanButton onCode={(code) => addExtraBarcode(code)} title="Сканировать доп. штрихкод" />
-                  <button type="button" onClick={() => addExtraBarcode()} className="t-btn-secondary">
-                    <Plus className="h-4 w-4" />
-                    Добавить
+                </FormRow>
+                <FormRow label="Примечание" htmlFor="pc-note" stacked>
+                  <textarea
+                    id="pc-note"
+                    rows={2}
+                    maxLength={500}
+                    value={draft.note}
+                    onChange={(e) => patch({ note: e.target.value })}
+                    placeholder="Условия хранения, поставщик, особенности"
+                    className="t-input w-full resize-none leading-snug"
+                  />
+                </FormRow>
+              </FormMore>
+
+              {onDelete && acc.canPrice && (
+                <div className="form-box">
+                  <button type="button" onClick={() => onDelete(productId)} className="form-more !justify-center font-medium text-danger">
+                    Удалить товар
                   </button>
                 </div>
-              </div>
-            </>
-          )}
-
-          {/* ---------- ЦЕНЫ И НАЦЕНКА ---------- */}
-          {tab === 'prices' && acc.canPrice && (
-            <>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="pc-purchase" className="t-label">
-                    Закупочная цена, ₸
-                  </label>
-                  <input
-                    id="pc-purchase"
-                    type="number"
-                    inputMode="decimal"
-                    min={0}
-                    max={MAX_PRICE}
-                    value={draft.purchase_price}
-                    onChange={setField('purchase_price')}
-                    placeholder="Обновляется из приёмки"
-                    className="t-input w-full tabular-nums"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="pc-markup" className="t-label">
-                    Наценка на опт, %
-                  </label>
-                  <input
-                    id="pc-markup"
-                    type="number"
-                    inputMode="decimal"
-                    disabled={purchaseNum <= 0}
-                    value={markupDraft !== null ? markupDraft : computedMarkup !== null ? String(computedMarkup) : ''}
-                    onChange={(e) => handleMarkupChange(e.target.value)}
-                    placeholder={purchaseNum > 0 ? 'Например: 25' : 'Сначала укажите закуп'}
-                    className="t-input w-full tabular-nums disabled:opacity-60"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="pc-wholesale" className="t-label">
-                    Цена опт, ₸ *
-                  </label>
-                  <input
-                    id="pc-wholesale"
-                    type="number"
-                    inputMode="decimal"
-                    min={1}
-                    max={MAX_PRICE}
-                    required
-                    value={draft.wholesale_price}
-                    onChange={setField('wholesale_price')}
-                    placeholder="0"
-                    className="t-input w-full tabular-nums font-semibold"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="pc-bulk" className="t-label">
-                    Крупный опт, ₸
-                  </label>
-                  <input
-                    id="pc-bulk"
-                    type="number"
-                    inputMode="decimal"
-                    min={0}
-                    max={MAX_PRICE}
-                    value={draft.bulk_price}
-                    onChange={setField('bulk_price')}
-                    placeholder={wholesaleNum > 0 ? `Как опт (${wholesaleNum})` : 'Необязательно'}
-                    className="t-input w-full tabular-nums"
-                  />
-                </div>
-              </div>
-
-              {/* Сводка экономики товара */}
-              <div className="rounded-[12px] bg-fill/75 p-3.5 grid grid-cols-2 sm:grid-cols-4 gap-3 text-[13px]">
-                <div>
-                  <div className="text-muted text-[12px]">Прибыль с 1 {draft.unit || 'шт'}</div>
-                  <div
-                    className={`font-bold tabular-nums mt-0.5 ${
-                      profitPerUnit === null
-                        ? 'text-muted'
-                        : profitPerUnit > 0
-                        ? 'text-success'
-                        : 'text-danger'
-                    }`}
-                  >
-                    {profitPerUnit !== null ? formatTenge(profitPerUnit) : '—'}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-muted text-[12px]">Наценка опт</div>
-                  <div className="font-bold tabular-nums mt-0.5 text-ink">
-                    {computedMarkup !== null ? `${computedMarkup > 0 ? '+' : ''}${computedMarkup}%` : '—'}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-muted text-[12px]">Наценка кр. опт</div>
-                  <div className="font-bold tabular-nums mt-0.5 text-ink">
-                    {bulkMarkup !== null ? `${bulkMarkup > 0 ? '+' : ''}${bulkMarkup}%` : '—'}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-muted text-[12px]">Коробка (×{packNum})</div>
-                  <div className="font-bold tabular-nums mt-0.5 text-ink">
-                    {wholesaleNum > 0 ? formatTenge(wholesaleNum * packNum) : '—'}
-                  </div>
-                </div>
-              </div>
-
-              {purchaseNum > 0 && wholesaleNum > 0 && wholesaleNum < purchaseNum && (
-                <Banner variant="danger" size="sm" icon={<AlertTriangle className="h-4 w-4 text-danger" />}>
-                  Цена опта ({formatTenge(wholesaleNum)}) ниже закупочной ({formatTenge(purchaseNum)}) — продажа в убыток!
-                </Banner>
               )}
-            </>
+            </fieldset>
           )}
 
-          {/* ---------- СКЛАД ---------- */}
           {tab === 'stock' && (
-            <>
-              {isEdit ? (
-                <>
-                  <div className="rounded-[14px] border border-line bg-white p-4 flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <div className="text-[12px] text-muted">Текущий остаток на складе</div>
-                      <div className="text-[28px] font-bold tabular-nums leading-tight mt-0.5">
-                        {stockNum.toLocaleString('ru-RU')}{' '}
-                        <span className="text-[16px] font-medium text-muted">{draft.unit || 'шт'}</span>
-                      </div>
-                      <div className="text-[12px] text-muted mt-1 tabular-nums">
-                        {packNum > 1 && `${Math.floor(Math.max(0, stockNum) / packNum)} кор. · `}
-                        По опту: {formatTenge(Math.max(0, stockNum) * wholesaleNum)}
-                        {acc.seesCosts && purchaseNum > 0 && ` · По закупу: ${formatTenge(Math.max(0, stockNum) * purchaseNum)}`}
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAdjustMode('set');
-                          setAdjustReason('inventory');
-                          setAdjustQty(String(Math.max(0, stockNum)));
-                          setAdjustOpen(true);
-                        }}
-                        className="t-btn-secondary"
-                      >
-                        Инвентаризация
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAdjustMode('writeoff');
-                          setAdjustReason('defect');
-                          setAdjustQty('1');
-                          setAdjustOpen(true);
-                        }}
-                        className="t-btn-danger"
-                      >
-                        Списание
-                      </button>
-                    </div>
+            <fieldset disabled={!canEdit} className="form-stack">
+              <FormGroup note="Приход оформляется в «Приёмке», а здесь правят расхождения. Каждая правка попадёт в историю.">
+                <div className="px-4 pt-3.5 pb-3">
+                  <div className="text-[13px] text-muted">На складе</div>
+                  <div className={`text-[30px] font-bold leading-9 tracking-tight tabular-nums ${stockTone}`}>
+                    {num(stock)} {unit}
                   </div>
-
-                  {adjustOpen && (
-                    <div className="rounded-[14px] border border-accent/30 bg-accent-soft/35 p-4 space-y-3">
-                      <div className="flex items-center justify-between">
-                        <div className="text-[14px] font-semibold text-ink">
-                          {adjustMode === 'writeoff' ? 'Списание со склада' : 'Корректировка остатка (инвентаризация)'}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setAdjustOpen(false)}
-                          className="text-[13px] text-muted hover:text-ink cursor-pointer"
-                        >
-                          Отмена
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                          <label className="t-label">
-                            {adjustMode === 'writeoff' ? `Сколько списать (${draft.unit || 'шт'})` : `Фактический остаток (${draft.unit || 'шт'})`}
-                          </label>
-                          <input
-                            type="number"
-                            inputMode="numeric"
-                            min={adjustMode === 'writeoff' ? 1 : 0}
-                            max={MAX_STOCK}
-                            value={adjustQty}
-                            onChange={(e) => setAdjustQty(e.target.value)}
-                            className="t-input w-full !bg-white tabular-nums font-semibold"
-                          />
-                        </div>
-                        <div>
-                          <label className="t-label">Причина</label>
-                          <Select
-                            ariaLabel="Причина изменения остатка"
-                            value={adjustReason}
-                            onChange={setAdjustReason}
-                            options={adjustMode === 'writeoff' ? WRITEOFF_REASONS : ADJUST_REASONS}
-                          />
-                        </div>
-                      </div>
-                      <div>
-                        <label className="t-label">Комментарий (необязательно)</label>
-                        <input
-                          value={adjustComment}
-                          onChange={(e) => setAdjustComment(e.target.value)}
-                          placeholder="Например: пересчёт стеллажа Б-02 или порвана коробка"
-                          className="t-input w-full !bg-white"
-                        />
-                      </div>
-                      <div className="flex justify-end">
-                        <button
-                          type="button"
-                          disabled={savingAdjust || !canEdit}
-                          onClick={handleAdjustStock}
-                          className={adjustMode === 'writeoff' ? 't-btn-danger' : 't-btn-primary'}
-                        >
-                          {savingAdjust ? 'Записываем…' : adjustMode === 'writeoff' ? 'Списать' : 'Применить остаток'}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="text-[12px] text-muted">
-                    Остаток напрямую в карточке не редактируется: приход оформляется через «Приёмку», а расхождения — кнопками выше с записью в историю.
+                  <div className="text-[13px] leading-[18px] text-muted tabular-nums">
+                    {[
+                      n.pack > 1 && stock >= n.pack && `${num(Math.floor(stock / n.pack))} кор. по ${num(n.pack)}`,
+                      stock > 0 && n.wholesale > 0 && `по опту ${formatTenge(stock * n.wholesale)}`,
+                      stock > 0 && acc.seesCosts && n.purchase > 0 && `по закупу ${formatTenge(stock * n.purchase)}`
+                    ]
+                      .filter(Boolean)
+                      .join(', ')}
                   </div>
-                </>
-              ) : (
-                <div>
-                  <label htmlFor="pc-init-stock" className="t-label">
-                    Начальный остаток ({draft.unit || 'шт'})
-                  </label>
+                </div>
+                {!adjust && canEdit && (
+                  <>
+                    <button type="button" onClick={() => startAdjust('set')} className="form-more font-medium text-accent">
+                      Пересчитать остаток
+                    </button>
+                    {stock > 0 && (
+                      <button type="button" onClick={() => startAdjust('writeoff')} className="form-more font-medium text-accent">
+                        Списать брак или недостачу
+                      </button>
+                    )}
+                  </>
+                )}
+              </FormGroup>
+
+              {adjust && (
+                <FormGroup
+                  title={adjust.mode === 'writeoff' ? 'Списание' : 'Пересчёт'}
+                  note={
+                    adjust.mode === 'writeoff'
+                      ? adjustQty > stock
+                        ? <span className="text-danger">На складе только {num(stock)} {unit}.</span>
+                        : `Останется ${num(stock - adjustQty)} ${unit}.`
+                      : adjustQty === stock
+                      ? 'Совпадает с тем, что в программе.'
+                      : `В программе ${num(stock)} ${unit}, это на ${num(Math.abs(adjustQty - stock))} ${unit} ${adjustQty > stock ? 'меньше' : 'больше'}, чем есть на самом деле.`
+                  }
+                >
+                  <FormRow
+                    label={adjust.mode === 'writeoff' ? `Сколько списать, ${unit}` : `Сколько на самом деле, ${unit}`}
+                    htmlFor="pc-adjust"
+                  >
+                    <Stepper
+                      id="pc-adjust"
+                      inputRef={adjustRef}
+                      label="Количество"
+                      min={adjust.mode === 'writeoff' ? 1 : 0}
+                      max={adjust.mode === 'writeoff' ? Math.max(1, stock) : MAX_STOCK}
+                      value={adjust.qty}
+                      onChange={(v) => setAdjust({ ...adjust, qty: v })}
+                    />
+                  </FormRow>
+                  <FormRow label="Причина" htmlFor="pc-reason">
+                    <Select
+                      id="pc-reason"
+                      ariaLabel="Причина"
+                      title="Причина"
+                      className="w-full"
+                      value={adjust.reason}
+                      onChange={(v) => setAdjust({ ...adjust, reason: v })}
+                      options={REASONS[adjust.mode]}
+                    />
+                  </FormRow>
+                  <FormRow label="Комментарий" htmlFor="pc-comment">
+                    <input
+                      id="pc-comment"
+                      value={adjust.comment}
+                      maxLength={200}
+                      onChange={(e) => setAdjust({ ...adjust, comment: e.target.value })}
+                      placeholder="Необязательно"
+                      className="t-input w-full"
+                    />
+                  </FormRow>
+                </FormGroup>
+              )}
+
+              <FormGroup note="Столько или меньше, и товар попадёт в «Заканчиваются».">
+                <FormRow label={`Предупредить, когда останется, ${unit}`} htmlFor="pc-min">
                   <input
-                    id="pc-init-stock"
+                    id="pc-min"
                     type="number"
                     inputMode="numeric"
                     min={0}
                     max={MAX_STOCK}
-                    value={draft.stock}
-                    onChange={setField('stock')}
-                    placeholder="0 — потом оприходуете через «Приёмку»"
+                    value={draft.min_stock}
+                    onFocus={(e) => e.target.select()}
+                    onChange={(e) => patch({ min_stock: e.target.value })}
                     className="t-input w-full tabular-nums"
                   />
-                  <div className="text-[12px] text-muted mt-1">
-                    Если указать число сейчас, оно запишется в историю как «Начальный остаток».
-                  </div>
+                </FormRow>
+              </FormGroup>
+
+              {history && history.batches.length > 0 && (
+                <FormGroup title="Партии и сроки годности">
+                  {history.batches.map((b) => {
+                    const left = b.expiry_date ? daysLeft(b.expiry_date) : null;
+                    return (
+                      <div key={b.id} className="form-item">
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-[15px] tabular-nums text-ink">
+                            {b.expiry_date ? `Годен до ${formatDay(b.expiry_date)}` : 'Срок не указан'}
+                          </span>
+                          <span className="block truncate text-[13px] text-muted">
+                            {[b.receipt_number, b.batch && `партия ${b.batch}`].filter(Boolean).join(', ')}
+                          </span>
+                        </span>
+                        <span className="shrink-0 text-right tabular-nums">
+                          <span className="block text-[15px] text-ink">
+                            {num(b.qty)} {unit}
+                          </span>
+                          {left !== null && left <= 30 && (
+                            <span className={`block text-[13px] font-medium ${left < 0 ? 'text-danger' : 'text-warning'}`}>
+                              {left < 0 ? 'Просрочено' : left === 0 ? 'Последний день' : `Осталось ${left} дн.`}
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </FormGroup>
+              )}
+            </fieldset>
+          )}
+
+          {tab === 'history' &&
+            (historyFailed ? (
+              <div className="form-box">
+                <div className="px-4 py-8 text-center text-[15px] text-muted">
+                  История не загрузилась.{' '}
+                  <button type="button" onClick={() => void loadHistory()} className="font-semibold text-accent cursor-pointer">
+                    Повторить
+                  </button>
                 </div>
-              )}
-
-              <div>
-                <label htmlFor="pc-min-stock" className="t-label">
-                  Минимальный остаток (порог «Заканчивается»)
-                </label>
-                <input
-                  id="pc-min-stock"
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  max={MAX_STOCK}
-                  value={draft.min_stock}
-                  onChange={setField('min_stock')}
-                  placeholder="10"
-                  className="t-input w-40 tabular-nums"
-                />
               </div>
-            </>
-          )}
-
-          {/* ---------- ИСТОРИЯ И ПАРТИИ ---------- */}
-          {tab === 'history' && isEdit && (
-            <div className="space-y-4">
-              {historyLoading ? (
-                <div className="py-10 text-center text-[14px] text-muted">Загружаем историю…</div>
-              ) : (
-                <>
-                  {batches.length > 0 && (
-                    <div className="space-y-2">
-                      <div className="text-[13px] font-semibold text-ink flex items-center gap-1.5">
-                        <Calendar className="h-4 w-4 text-accent" />
-                        Партии и сроки годности ({batches.length})
+            ) : !history ? (
+              <div className="py-10 text-center text-[15px] text-muted">Загружаем историю…</div>
+            ) : (
+              <>
+                {acc.seesCosts && history.receipts.length > 0 && (
+                  <FormGroup title="Почём привозили">
+                    {history.receipts.map((r, i) => (
+                      <div key={`${r.receipt_number}-${i}`} className="form-item">
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[15px] text-ink">{r.supplier_name || 'Без поставщика'}</span>
+                          <span className="block truncate text-[13px] text-muted">
+                            {r.receipt_number}, {whenInline(r.posted_at)}
+                          </span>
+                        </span>
+                        <span className="shrink-0 text-right tabular-nums">
+                          <span className="block text-[15px] font-semibold text-ink">
+                            {r.cost_price > 0 ? formatTenge(r.cost_price) : 'Без цены'}
+                          </span>
+                          <span className="block text-[13px] text-muted">
+                            {num(r.qty)} {unit}
+                          </span>
+                        </span>
                       </div>
-                      <div className="rounded-[12px] border border-line overflow-hidden">
-                        <table className="t-table">
-                          <thead>
-                            <tr>
-                              <th className="text-left">Срок годности</th>
-                              <th className="text-left">Партия / приёмка</th>
-                              <th className="text-right">Кол-во</th>
-                              {acc.seesCosts && <th className="text-right">Закуп</th>}
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {batches.map((b) => {
-                              const tone = expiryTone(b.expiry_date);
-                              return (
-                                <tr key={b.id}>
-                                  <td className="tabular-nums">
-                                    {b.expiry_date ? (
-                                      <span
-                                        className={`t-badge ${
-                                          tone === 'expired'
-                                            ? 'badge-danger'
-                                            : tone === 'soon'
-                                            ? 'badge-warning'
-                                            : 'badge-success'
-                                        }`}
-                                      >
-                                        {b.expiry_date}
-                                      </span>
-                                    ) : (
-                                      <span className="text-muted">—</span>
-                                    )}
-                                  </td>
-                                  <td className="text-[13px]">
-                                    {b.batch && <span className="font-medium text-ink mr-1.5">{b.batch}</span>}
-                                    <span className="text-muted">{b.receipt_number}</span>
-                                  </td>
-                                  <td className="text-right tabular-nums font-medium">{b.qty}</td>
-                                  {acc.seesCosts && (
-                                    <td className="text-right tabular-nums text-muted">
-                                      {b.cost_price > 0 ? formatTenge(b.cost_price) : '—'}
-                                    </td>
-                                  )}
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
+                    ))}
+                  </FormGroup>
+                )}
+                <FormGroup title="Движение по складу">
+                  {history.moves.length === 0 ? (
+                    <div className="px-4 py-8 text-center text-[15px] text-muted">Товар ещё не приходил и не уходил</div>
+                  ) : (
+                    history.moves.map((m) => (
+                      <div key={m.id} className="form-item">
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[15px] text-ink">
+                            {[MOVE_LABELS[m.type] || m.type, m.ref_number].filter(Boolean).join(' ')}
+                          </span>
+                          <span className="line-clamp-2 text-[13px] text-muted">
+                            {[formatWhen(m.created_at), m.user_name, m.note !== MOVE_LABELS[m.type] && m.note].filter(Boolean).join(', ')}
+                          </span>
+                        </span>
+                        <span className="shrink-0 text-right tabular-nums">
+                          <span className={`block text-[15px] font-semibold ${m.qty > 0 ? 'text-success' : 'text-ink'}`}>
+                            {m.qty > 0 ? `+${num(m.qty)}` : `−${num(Math.abs(m.qty))}`} {unit}
+                          </span>
+                          <span className="block text-[13px] text-muted">стало {num(m.stock_after)}</span>
+                        </span>
                       </div>
-                    </div>
+                    ))
                   )}
-
-                  {acc.seesCosts && recentReceipts.length > 0 && (
-                    <div className="space-y-2">
-                      <div className="text-[13px] font-semibold text-ink flex items-center gap-1.5">
-                        <TrendingUp className="h-4 w-4 text-success" />
-                        Последние приходы (закупочная цена)
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        {recentReceipts.map((r, i) => (
-                          <div
-                            key={`${r.receipt_number}-${i}`}
-                            className="rounded-[10px] border border-line bg-sidebar px-3 py-1.5 text-[12px] tabular-nums"
-                          >
-                            <span className="font-semibold text-ink">{r.receipt_number}</span>
-                            {r.supplier_name && <span className="text-muted"> · {r.supplier_name}</span>}
-                            <div className="text-muted">
-                              +{r.qty} {draft.unit || 'шт'} по{' '}
-                              <span className="font-semibold text-ink">{formatTenge(r.cost_price)}</span>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="space-y-2">
-                    <div className="text-[13px] font-semibold text-ink flex items-center gap-1.5">
-                      <History className="h-4 w-4 text-muted" />
-                      Движение по складу ({moves.length})
-                    </div>
-                    {moves.length === 0 ? (
-                      <div className="rounded-[12px] bg-fill/70 py-8 text-center text-[13px] text-muted">
-                        Движений по этому товару ещё нет
-                      </div>
-                    ) : (
-                      <div className="rounded-[12px] border border-line overflow-hidden max-h-[280px] overflow-y-auto">
-                        <table className="t-table">
-                          <thead>
-                            <tr>
-                              <th className="text-left">Дата</th>
-                              <th className="text-left">Операция</th>
-                              <th className="text-right">Изм.</th>
-                              <th className="text-right">Остаток</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {moves.map((m) => {
-                              const meta = MOVE_META[m.type] || { label: m.type, badge: 'badge-neutral' };
-                              return (
-                                <tr key={m.id}>
-                                  <td className="text-[12px] text-muted tabular-nums whitespace-nowrap">
-                                    {formatDateTime(m.created_at)}
-                                  </td>
-                                  <td>
-                                    <div className="flex items-center gap-1.5 flex-wrap">
-                                      <span className={`t-badge ${meta.badge}`}>{meta.label}</span>
-                                      {m.ref_number && (
-                                        <span className="text-[12px] font-semibold tabular-nums text-ink">
-                                          {m.ref_number}
-                                        </span>
-                                      )}
-                                    </div>
-                                    {(m.note || m.user_name) && (
-                                      <div className="text-[11px] text-muted truncate max-w-[240px]">
-                                        {[m.note, m.user_name].filter(Boolean).join(' · ')}
-                                      </div>
-                                    )}
-                                  </td>
-                                  <td
-                                    className={`text-right font-bold tabular-nums whitespace-nowrap ${
-                                      m.qty > 0 ? 'text-success' : 'text-danger'
-                                    }`}
-                                  >
-                                    {m.qty > 0 ? `+${m.qty}` : m.qty}
-                                  </td>
-                                  <td className="text-right tabular-nums text-ink whitespace-nowrap">
-                                    {m.stock_after}
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
-            </div>
-          )}
+                </FormGroup>
+              </>
+            ))}
+        </div>
       </form>
     </TarmaqModal>
+  );
+}
+
+/** Код этого же товара: штуки, коробки или один из добавленных */
+function isOwnCode(draft: ProductCardDraft, scanned: string): boolean {
+  return [draft.barcode, draft.box_barcode, ...draft.extra_barcodes.map((x) => x.code)].some(
+    (c) => c && isSameCode(normalizeBarcode(c), scanned)
   );
 }

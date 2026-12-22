@@ -77,5 +77,5 @@ export function unitsSummary(items: { qty: number; unit?: string | null }[]): st
   return Array.from(map.entries())
     .sort((a, b) => b[1] - a[1])
     .map(([u, n]) => `${n.toLocaleString('ru-RU')} ${u}`)
-    .join(' · ');
+    .join(', ');
 }

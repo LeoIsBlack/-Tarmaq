@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
-import { Eye, EyeOff, KeyRound, LogOut, ShieldCheck } from 'lucide-react';
-import { ApiError, apiFetch } from '../lib/api';
-import { ACCESS_LABELS, maskPhone10, phoneDigits, type StaffMember } from '../lib/auth';
+import { useState } from 'react';
+import { Eye, EyeOff } from 'lucide-react';
+import { apiFetch } from '../lib/api';
+import { maskPhone10, phoneDigits, type StaffMember } from '../lib/auth';
 import { TarmaqLogo } from './TarmaqLogo';
+import { FormGroup, FormRow, TarmaqModal } from './ui';
 
 interface PhoneInputProps {
   /** 10 цифр после +7 */
@@ -10,16 +11,14 @@ interface PhoneInputProps {
   onChange: (digits: string) => void;
   id?: string;
   autoFocus?: boolean;
-  className?: string;
   onEnter?: () => void;
 }
 
 /** Номер телефона: «+7» стоит отдельно, вводятся 10 цифр. Вставка «8 707…» или «+7 707…» тоже понимается */
-export function PhoneInput({ value, onChange, id, autoFocus, className = '', onEnter }: PhoneInputProps) {
-  const wrong = value.length > 0 && value[0] !== '7';
+export function PhoneInput({ value, onChange, id, autoFocus, onEnter }: PhoneInputProps) {
   return (
-    <span className={`relative flex items-center ${className}`}>
-      <span className="absolute left-3 text-[15px] font-semibold text-muted tabular-nums pointer-events-none">+7</span>
+    <span className="phone-field">
+      <span className="phone-prefix">+7</span>
       <input
         id={id}
         value={maskPhone10(value)}
@@ -35,15 +34,15 @@ export function PhoneInput({ value, onChange, id, autoFocus, className = '', onE
         autoComplete="username"
         autoFocus={autoFocus}
         placeholder="707 123 45 67"
-        aria-invalid={wrong || undefined}
-        className="t-input w-full !pl-10 tabular-nums tracking-wide"
+        aria-invalid={phoneProblem(value) !== null || undefined}
+        className="t-input tabular-nums"
       />
-      {wrong && (
-        <span className="absolute -bottom-5 left-0 text-[11px] text-warning whitespace-nowrap">Номер в Казахстане начинается с 7</span>
-      )}
     </span>
   );
 }
+
+/** Подсказка под номером, пока его набирают */
+export const phoneProblem = (digits: string) => (digits.length > 0 && digits[0] !== '7' ? 'Номер в Казахстане начинается с 7' : null);
 
 interface PasswordInputProps {
   value: string;
@@ -62,7 +61,7 @@ export function PasswordInput({
   value,
   onChange,
   id,
-  placeholder = 'Не короче 6 символов',
+  placeholder = 'От 6 символов',
   autoComplete = 'current-password',
   autoFocus,
   inputRef,
@@ -71,7 +70,7 @@ export function PasswordInput({
 }: PasswordInputProps) {
   const [shown, setShown] = useState(false);
   return (
-    <span className="relative flex items-center">
+    <span className="relative flex w-full items-center">
       <input
         id={id}
         ref={inputRef}
@@ -86,13 +85,13 @@ export function PasswordInput({
         autoFocus={autoFocus}
         placeholder={placeholder}
         aria-label={ariaLabel}
-        className="t-input w-full !pr-11"
+        className="t-input has-eye w-full"
       />
       <button
         type="button"
         onClick={() => setShown((v) => !v)}
         aria-label={shown ? 'Скрыть пароль' : 'Показать пароль'}
-        className="absolute right-1 h-9 w-9 rounded-full flex items-center justify-center text-muted hover:bg-fill cursor-pointer"
+        className="pw-eye"
         tabIndex={-1}
       >
         {shown ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -106,21 +105,13 @@ export function passwordProblem(pw: string): string | null {
   const len = [...pw].length;
   if (len === 0) return null;
   if (len < 6) return `Ещё ${6 - len} ${6 - len === 1 ? 'символ' : 6 - len < 5 ? 'символа' : 'символов'}`;
-  if (!pw.trim()) return 'Только пробелы — так нельзя';
+  if (!pw.trim()) return 'Одних пробелов мало: добавьте буквы или цифры';
   if (/^(.)\1+$/u.test(pw) || '01234567890'.includes(pw) || '09876543210'.includes(pw)) return 'Слишком простой';
   return null;
 }
 
-interface CredentialsFieldsProps {
-  staff: StaffMember;
-  /** true — первый раз после старого PIN: текущий пароль не нужен */
-  first: boolean;
-  onDone: (token: string, staff: StaffMember) => void;
-  onCancel?: () => void;
-  cancelLabel?: string;
-}
-
-function CredentialsFields({ staff, first, onDone, onCancel, cancelLabel = 'Отмена' }: CredentialsFieldsProps) {
+/** Номер и новый пароль: одни и те же строки в окне «Сменить пароль» и на экране первого входа */
+function useCredentials(staff: StaffMember, first: boolean, onDone: (token: string, staff: StaffMember) => void) {
   const [phone, setPhone] = useState(() => (staff.phone ? staff.phone.slice(1) : ''));
   const [current, setCurrent] = useState('');
   const [pw, setPw] = useState('');
@@ -131,9 +122,9 @@ function CredentialsFields({ staff, first, onDone, onCancel, cancelLabel = 'От
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (busy) return;
-    if (phone.length !== 10) return setError('Номер телефона: 10 цифр после +7');
+    if (phone.length !== 10) return setError('В номере нужно 10 цифр после +7');
     if (!first && !current) return setError('Введите текущий пароль');
-    const problem = passwordProblem(pw) || (pw.length === 0 ? 'Придумайте пароль' : null);
+    const problem = passwordProblem(pw) || (pw.length === 0 ? 'придумайте пароль' : null);
     if (problem) return setError(`Новый пароль: ${problem.toLowerCase()}`);
     if (pw !== pw2) return setError('Пароли не совпадают');
     setBusy(true);
@@ -145,49 +136,40 @@ function CredentialsFields({ staff, first, onDone, onCancel, cancelLabel = 'От
       });
       onDone(res.token, res.staff);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Нет связи с сервером');
+      setError(err instanceof Error ? err.message : 'Не сохранилось. Повторите ещё раз');
     } finally {
       setBusy(false);
     }
   };
 
-  return (
-    <form onSubmit={submit} className="space-y-3">
-      <label className="block">
-        <span className="t-label">Номер телефона — это ваш логин</span>
-        <PhoneInput value={phone} onChange={setPhone} autoFocus={first && !phone} />
-      </label>
-      {!first && (
-        <label className="block pt-1">
-          <span className="t-label">Текущий пароль</span>
-          <PasswordInput value={current} onChange={setCurrent} autoFocus />
-        </label>
-      )}
-      <label className="block pt-1">
-        <span className="t-label">Новый пароль</span>
-        <PasswordInput value={pw} onChange={setPw} autoComplete="new-password" />
-        {passwordProblem(pw) && <span className="block mt-1 text-[12px] text-warning">{passwordProblem(pw)}</span>}
-      </label>
-      <label className="block">
-        <span className="t-label">Ещё раз</span>
-        <PasswordInput value={pw2} onChange={setPw2} autoComplete="new-password" placeholder="Повторите пароль" />
-      </label>
-      <div className="min-h-5 text-[13px] font-medium text-danger" role="alert">
-        {error}
-      </div>
-      <div className="flex flex-wrap gap-2">
-        <button type="submit" disabled={busy} className="t-btn-primary flex-1">
-          <KeyRound className="h-4 w-4" />
-          {busy ? 'Сохраняем…' : 'Сохранить'}
-        </button>
-        {onCancel && (
-          <button type="button" onClick={onCancel} className="t-btn-secondary">
-            {cancelLabel}
-          </button>
+  const fields = (
+    <>
+      <FormGroup note={first ? 'По этому номеру и паролю вы будете входить. PIN больше не нужен.' : undefined}>
+        <FormRow label="Телефон" htmlFor="cr-phone" note={phoneProblem(phone)} noteTone="danger">
+          <PhoneInput id="cr-phone" value={phone} onChange={setPhone} autoFocus={first && !phone} />
+        </FormRow>
+        {!first && (
+          <FormRow label="Текущий пароль" htmlFor="cr-current">
+            <PasswordInput id="cr-current" value={current} onChange={setCurrent} placeholder="Ваш пароль" autoFocus />
+          </FormRow>
         )}
-      </div>
-    </form>
+      </FormGroup>
+      <FormGroup>
+        <FormRow label="Новый пароль" htmlFor="cr-pw" note={passwordProblem(pw)}>
+          <PasswordInput id="cr-pw" value={pw} onChange={setPw} autoComplete="new-password" />
+        </FormRow>
+        <FormRow label="Ещё раз" htmlFor="cr-pw2">
+          <PasswordInput id="cr-pw2" value={pw2} onChange={setPw2} autoComplete="new-password" placeholder="Тот же пароль" />
+        </FormRow>
+      </FormGroup>
+      {error && (
+        <div className="px-4 text-[14px] font-medium text-danger" role="alert">
+          {error}
+        </div>
+      )}
+    </>
   );
+  return { fields, submit, busy };
 }
 
 /** После старого входа по PIN: сотрудник сам задаёт номер и пароль, без этого дальше не пустит и сервер */
@@ -200,78 +182,71 @@ export function CredentialsScreen({
   onDone: (token: string, staff: StaffMember) => void;
   onCancel: () => void;
 }) {
+  const { fields, submit, busy } = useCredentials(staff, true, onDone);
   return (
     <div className="min-h-screen bg-fill flex flex-col items-center justify-center px-4 py-8 safe-top safe-bottom">
-      <div className="w-full max-w-sm">
-        <div className="flex justify-center mb-6">
+      <form onSubmit={submit} noValidate className="form-stack w-full max-w-sm">
+        <div className="flex flex-col items-center gap-3 text-center">
           <TarmaqLogo variant="light" height={40} />
+          <h1 className="text-[20px] font-bold leading-tight text-ink">{staff.name}, задайте свой вход</h1>
         </div>
-        <div className="t-panel p-4 sm:p-5 space-y-4">
-          <div className="flex items-start gap-3">
-            <span className="h-10 w-10 rounded-full bg-accent-soft text-accent flex items-center justify-center shrink-0">
-              <ShieldCheck className="h-5 w-5" />
-            </span>
-            <div className="min-w-0">
-              <h1 className="text-[18px] font-bold text-ink leading-tight">{staff.name}, задайте вход</h1>
-              <div className="text-[13px] text-muted">
-                {ACCESS_LABELS[staff.access]} · вход по PIN заменён: теперь вы входите по своему номеру и паролю
-              </div>
-            </div>
-          </div>
-          <CredentialsFields staff={staff} first onDone={onDone} onCancel={onCancel} cancelLabel="Выйти" />
+        {fields}
+        <div className="flex flex-col gap-2">
+          <button type="submit" disabled={busy} className="t-btn-primary !h-12 w-full !text-[16px]">
+            {busy ? 'Сохраняем…' : 'Сохранить и войти'}
+          </button>
+          <button type="button" onClick={onCancel} className="min-h-11 cursor-pointer text-[15px] font-medium text-accent">
+            Выйти
+          </button>
         </div>
-        <div className="mt-4 flex items-center justify-center gap-1.5 text-[12px] text-muted text-center">
-          <LogOut className="h-3.5 w-3.5 shrink-0" />
-          PIN больше не работает — после сохранения войти можно только по номеру и паролю
-        </div>
-      </div>
+      </form>
     </div>
   );
 }
 
 /** «Сменить пароль» из меню сотрудника */
-export function PasswordModal({
-  open,
-  staff,
-  onClose,
-  onDone
-}: {
+export function PasswordModal(props: {
   open: boolean;
   staff: StaffMember;
   onClose: () => void;
   onDone: (token: string, staff: StaffMember) => void;
 }) {
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeRef.current();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open]);
+  // Закрыли и открыли снова — поля пустые
+  return props.open ? <PasswordSheet {...props} /> : null;
+}
 
-  if (!open) return null;
+function PasswordSheet({
+  staff,
+  onClose,
+  onDone
+}: {
+  staff: StaffMember;
+  onClose: () => void;
+  onDone: (token: string, staff: StaffMember) => void;
+}) {
+  const { fields, submit, busy } = useCredentials(staff, false, onDone);
   return (
-    <div
-      className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/35 sm:backdrop-blur-[2px] sm:p-6 ios-backdrop"
-      onClick={onClose}
-      role="presentation"
+    <TarmaqModal
+      open
+      grouped
+      onClose={onClose}
+      title="Сменить пароль"
+      subtitle="На других устройствах нужно будет войти заново"
+      maxWidthClass="max-w-md"
+      footer={
+        <>
+          <button type="button" onClick={onClose} className="t-btn-secondary !bg-fill-2 max-sm:hidden">
+            Отмена
+          </button>
+          <button type="submit" form="password-form" disabled={busy} className="t-btn-primary">
+            {busy ? 'Сохраняем…' : 'Сохранить'}
+          </button>
+        </>
+      }
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Сменить пароль"
-        className="ios-sheet w-full sm:max-w-[420px] rounded-t-[22px] sm:rounded-[18px] bg-white p-5 shadow-[0_20px_60px_rgba(0,0,0,0.25)] safe-bottom max-h-[92vh] overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="text-[17px] font-semibold text-ink">Сменить пароль</div>
-        <div className="text-[13px] text-muted mb-4">
-          На этом устройстве вы останетесь, на остальных потребуется войти заново
-        </div>
-        <CredentialsFields staff={staff} first={false} onDone={onDone} onCancel={onClose} />
-      </div>
-    </div>
+      <form id="password-form" onSubmit={submit} noValidate className="form-stack">
+        {fields}
+      </form>
+    </TarmaqModal>
   );
 }

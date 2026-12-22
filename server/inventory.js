@@ -78,7 +78,7 @@ function getReceipt(id) {
 function loadEditable(id) {
   const r = db.prepare('SELECT * FROM receipts WHERE id = ?').get(id);
   if (!r) throw receiptNotFound();
-  if (r.status === 'posted') throw new HttpError(409, 'POSTED', `Приёмка ${r.receipt_number} уже проведена — менять нельзя`);
+  if (r.status === 'posted') throw new HttpError(409, 'POSTED', `Приёмка ${r.receipt_number} уже проведена, менять её нельзя`);
   if (r.status === 'cancelled') throw new HttpError(409, 'CANCELLED', `Приёмка ${r.receipt_number} отменена`);
   return r;
 }
@@ -164,7 +164,7 @@ export function createInventoryRoutes(router) {
     const pErr = phoneError(phone);
     if (pErr) throw new HttpError(400, 'VALIDATION', pErr);
     const bin = cleanStr(pick('bin')).replace(/\s/g, '');
-    if (bin && !/^\d{12}$/.test(bin)) throw new HttpError(400, 'VALIDATION', 'БИН/ИИН — 12 цифр');
+    if (bin && !/^\d{12}$/.test(bin)) throw new HttpError(400, 'VALIDATION', 'В БИН или ИИН должно быть 12 цифр');
     return { name, phone, bin, city: cleanStr(pick('city')).slice(0, 80), notes: cleanStr(pick('notes')).slice(0, 500) };
   }
 
@@ -237,7 +237,7 @@ export function createInventoryRoutes(router) {
       if (!s) throw new HttpError(404, 'NOT_FOUND', 'Поставщик не найден');
       if (s.debt <= 0) throw new HttpError(400, 'NO_DEBT', 'Долга перед этим поставщиком нет');
       if (amount > s.debt + 0.009) {
-        throw new HttpError(400, 'OVERPAY', `Сумма больше долга. Долг — ${Math.round(s.debt).toLocaleString('ru-RU')} ₸`);
+        throw new HttpError(400, 'OVERPAY', `Сумма больше долга: мы должны ${Math.round(s.debt).toLocaleString('ru-RU')} ₸`);
       }
       db.prepare('UPDATE suppliers SET debt = ? WHERE id = ?').run(Math.max(0, round2(s.debt - amount)), id);
       db.prepare(`
@@ -343,7 +343,7 @@ export function createInventoryRoutes(router) {
       if (chosenId) matches = matches.filter((m) => m.product.id === chosenId);
 
       if (matches.length > 1) {
-        throw new HttpError(409, 'AMBIGUOUS', `Штрихкод ${code} у нескольких товаров — выберите, какой пришёл`, {
+        throw new HttpError(409, 'AMBIGUOUS', `Штрихкод ${code} у нескольких товаров. Выберите, какой пришёл`, {
           candidates: matches.map((m) => ({
             product_id: m.product.id,
             name: m.product.name,
@@ -440,7 +440,7 @@ export function createInventoryRoutes(router) {
         const qty = qtyOf(l?.qty, 1);
         if (qty < 1) throw new HttpError(400, 'VALIDATION', 'Количество должно быть больше нуля');
         const p = getP.get(Number(l?.product_id));
-        if (!p) throw new HttpError(404, 'NOT_FOUND', 'Один из товаров уже удалён из каталога — обновите список');
+        if (!p) throw new HttpError(404, 'NOT_FOUND', 'Один из товаров уже удалён из каталога. Обновите список');
         return addProductQty(id, p, qty);
       });
     });
@@ -502,11 +502,11 @@ export function createInventoryRoutes(router) {
     loadEditable(id);
     const it = db.prepare('SELECT * FROM receipt_items WHERE id = ? AND receipt_id = ?').get(itemId, id);
     if (!it) throw new HttpError(404, 'NOT_FOUND', 'Строка не найдена');
-    if (it.product_id) throw new HttpError(400, 'IN_CATALOG', 'Этот товар уже в каталоге — фото меняется в его карточке');
+    if (it.product_id) throw new HttpError(400, 'IN_CATALOG', 'Этот товар уже в каталоге, фото меняется в его карточке');
     const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(req.body?.data || ''));
     if (!m) throw new HttpError(400, 'VALIDATION', 'Нужна картинка JPEG, PNG или WebP');
     const buf = Buffer.from(m[2], 'base64');
-    if (buf.length > 3 * 1024 * 1024) throw new HttpError(400, 'VALIDATION', 'Фото больше 3 МБ — выберите поменьше');
+    if (buf.length > 3 * 1024 * 1024) throw new HttpError(400, 'VALIDATION', 'Фото больше 3 МБ. Выберите поменьше');
     const ext = m[1] === 'jpeg' ? 'jpg' : m[1];
     const file = `r${itemId}-${Date.now().toString(36)}.${ext}`;
     fs.writeFileSync(path.join(photosDir, file), buf);
@@ -567,6 +567,26 @@ export function createInventoryRoutes(router) {
     res.json(getReceipt(id));
   });
 
+  // Открыли приёмку и ушли, ничего не приняв и не вписав: пустая в журнале не остаётся
+  router.delete('/receipts/:id', (req, res) => {
+    const id = Number(req.params.id);
+    runInTransaction(() => {
+      const r = loadEditable(id);
+      const count = db.prepare('SELECT COUNT(*) AS c FROM receipt_items WHERE receipt_id = ?').get(id).c;
+      if (r.status !== 'open' || count > 0 || r.supplier_id || r.supplier_doc || r.comment) {
+        throw new HttpError(409, 'STATE', 'Приёмка уже не пустая');
+      }
+      db.prepare('DELETE FROM receipts WHERE id = ?').run(id);
+      // Номер последней приёмки освобождается: в журнале нет пропусков
+      const next = toInt(getAllSettings().next_receipt_num, 1);
+      if (r.receipt_number === `ПР-${String(next - 1).padStart(4, '0')}`) {
+        db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('next_receipt_num', ?)").run(String(next - 1));
+      }
+    });
+    touch(id);
+    res.json({ ok: true });
+  });
+
   router.post('/receipts/:id/cancel', (req, res) => {
     const id = Number(req.params.id);
     loadEditable(id);
@@ -593,7 +613,7 @@ export function createInventoryRoutes(router) {
 
       const zeroCost = items.filter((it) => it.cost_price <= 0);
       if (zeroCost.length > 0 && !body.allow_zero_cost) {
-        throw new HttpError(409, 'ZERO_COST', `Нет закупочной цены у ${zeroCost.length} поз.: «${zeroCost[0].product_name}»`, {
+        throw new HttpError(409, 'ZERO_COST', `Нет закупочной цены: «${zeroCost[0].product_name}»${zeroCost.length > 1 ? ` и ещё ${zeroCost.length - 1}` : ''}`, {
           item_ids: zeroCost.map((it) => it.id)
         });
       }
@@ -614,7 +634,7 @@ export function createInventoryRoutes(router) {
 
         if (!productId) {
           // Новый товар появляется в каталоге только сейчас, с ценой продажи
-          if (!wholesaleNew) throw new HttpError(400, 'NEEDS_PRICE', `${label}: новый товар — укажите оптовую цену продажи`);
+          if (!wholesaleNew) throw new HttpError(400, 'NEEDS_PRICE', `${label}: товар новый, укажите цену опт`);
           const bulk = bulkNew ? Math.min(bulkNew, wholesaleNew) : wholesaleNew;
           try {
             checkProductCodes({
@@ -746,7 +766,7 @@ export function createInventoryRoutes(router) {
         throw new HttpError(
           409,
           'NEGATIVE_STOCK',
-          `Часть товара уже продана — остаток уйдёт в минус: ${negativeWarnings.slice(0, 3).join(', ')}`,
+          `Часть товара уже продана, остаток уйдёт в минус: ${negativeWarnings.slice(0, 3).join(', ')}`,
           { warnings: negativeWarnings }
         );
       }

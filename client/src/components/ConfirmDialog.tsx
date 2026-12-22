@@ -1,4 +1,77 @@
 import { useEffect, useRef, useState } from 'react';
+import { Package } from 'lucide-react';
+import { showName } from '../lib/api';
+import { feedbackError } from '../lib/feedback';
+import { catchScans } from '../lib/native';
+
+/** Между символами скана — единицы миллисекунд, человек так быстро не печатает */
+const SCAN_GAP_MS = 85;
+
+/**
+ * Клавиши окна-вопроса: Esc отменяет, цифра выбирает вариант.
+ * Скан в это время только пищит: иначе первая цифра кода выбрала бы вариант, а Enter сканера нажал бы кнопку.
+ */
+function useQuestionKeys(open: boolean, onEscape: () => void, onDigit?: (n: number) => void) {
+  const current = useRef({ open, onEscape, onDigit });
+  current.current = { open, onEscape, onDigit };
+
+  // Слушатель стоит с запуска программы и узнаёт о нажатии раньше форм и страниц под окном
+  useEffect(() => {
+    let typed = 0;
+    let lastAt = -1000;
+    let pick = 0;
+    const onKey = (e: KeyboardEvent) => {
+      const quick = e.timeStamp - lastAt <= SCAN_GAP_MS && !e.repeat;
+      const { open: asking, onEscape: escape, onDigit: digit } = current.current;
+      if (e.key === 'Escape') {
+        if (!asking) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        escape();
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 'Enter') {
+        const scanned = typed >= 4 && e.timeStamp - lastAt <= SCAN_GAP_MS * 2;
+        // Второй Enter того же скана или удержанная клавиша окно тоже не нажимают
+        const echo = e.repeat || (typed === 0 && quick);
+        typed = 0;
+        lastAt = e.timeStamp;
+        if (!asking) return;
+        e.stopImmediatePropagation();
+        if (!scanned && !echo) return;
+        e.preventDefault();
+        window.clearTimeout(pick);
+        if (scanned) feedbackError();
+        return;
+      }
+      if (e.key.length !== 1) return;
+      typed = quick ? typed + 1 : 1;
+      lastAt = e.timeStamp;
+      window.clearTimeout(pick);
+      if (!asking) return;
+      e.stopImmediatePropagation();
+      if (typed > 1) {
+        e.preventDefault();
+        return;
+      }
+      const n = Number(e.key);
+      if (digit && n >= 1) {
+        e.preventDefault();
+        // Чуть ждём: у скана следующая цифра придёт сразу
+        pick = window.setTimeout(() => current.current.onDigit?.(n), SCAN_GAP_MS + 10);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      window.clearTimeout(pick);
+    };
+  }, []);
+
+  // Приложение на ТСД присылает скан мимо клавиатуры
+  useEffect(() => (open ? catchScans(() => feedbackError()) : undefined), [open]);
+}
 
 interface ConfirmOptions {
   title: string;
@@ -27,6 +100,8 @@ export interface ChoiceOption<T> {
   value: T;
   label: string;
   hint?: string;
+  /** Справа крупно: цена или сколько штук даёт этот код */
+  side?: string;
   /** Картинка слева: фото товара */
   image?: string;
 }
@@ -70,25 +145,16 @@ function ChoiceHost() {
     setReq(null);
   };
 
+  useQuestionKeys(
+    Boolean(req),
+    () => finish(null),
+    (n) => {
+      if (req && n <= req.options.length) finish(req.options[n - 1].value);
+    }
+  );
   useEffect(() => {
-    if (!req) return;
-    firstRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopImmediatePropagation();
-        finish(null);
-        return;
-      }
-      const n = Number(e.key);
-      if (Number.isInteger(n) && n >= 1 && n <= req.options.length) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        finish(req.options[n - 1].value);
-      }
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  });
+    if (req) firstRef.current?.focus();
+  }, [req]);
 
   if (!req) return null;
 
@@ -119,14 +185,15 @@ function ChoiceHost() {
                 className="w-full min-h-14 px-5 py-2.5 flex items-center gap-3 text-left cursor-pointer hover:bg-fill outline-none focus-visible:bg-accent-soft"
               >
                 {o.image !== undefined && (
-                  <span className="h-11 w-11 shrink-0 rounded-[10px] bg-fill overflow-hidden flex items-center justify-center text-[20px]">
-                    {o.image ? <img src={o.image} alt="" className="h-full w-full object-cover" /> : '📦'}
+                  <span className="h-11 w-11 shrink-0 rounded-[10px] bg-fill overflow-hidden flex items-center justify-center">
+                    {o.image ? <img src={o.image} alt="" className="h-full w-full object-cover" /> : <Package className="h-5 w-5 text-faint" />}
                   </span>
                 )}
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[15px] font-semibold text-ink leading-snug">{o.label}</span>
+                  <span className="block text-[15px] font-semibold text-ink leading-snug">{showName(o.label)}</span>
                   {o.hint && <span className="block text-[13px] text-muted leading-snug">{o.hint}</span>}
                 </span>
+                {o.side && <span className="shrink-0 text-[15px] font-semibold text-ink tabular-nums whitespace-nowrap">{o.side}</span>}
                 {req.options.length > 1 && i < 9 && <span className="kbd-chip-light max-sm:hidden">{i + 1}</span>}
               </button>
             </li>
@@ -161,18 +228,10 @@ export function ConfirmHost() {
     setPending(null);
   };
 
+  useQuestionKeys(Boolean(pending), () => finish(false));
   useEffect(() => {
-    if (!pending) return;
-    cancelRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopImmediatePropagation();
-        finish(false);
-      }
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  });
+    if (pending) cancelRef.current?.focus();
+  }, [pending]);
 
   if (!pending) return <><ChoiceHost /></>;
 

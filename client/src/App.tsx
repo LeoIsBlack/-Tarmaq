@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
-import { Tooltip } from '@astryxdesign/core/Tooltip';
 import {
   AlertCircle,
   AlertTriangle,
   BarChart3,
   CheckCircle2,
+  ChevronLeft,
   ChevronRight,
   ClipboardList,
   Ellipsis,
@@ -56,12 +56,15 @@ import { WarehouseView } from './views/WarehouseView';
 import { ReceivingView } from './views/ReceivingView';
 import { OwnerView } from './views/OwnerView';
 import { LabelPrintPanel } from './components/LabelPrintPanel';
-import { FULL_PROCESS_TOUR, TOURS, Tour } from './components/Tour';
+import { FULL_PROCESS_TOUR, TOURS, Tour, hasHints } from './components/Tour';
 import { CommandPalette } from './components/ui21st/CommandPalette';
 import { LoginScreen } from './components/LoginScreen';
 import { CredentialsScreen, PasswordModal } from './components/CredentialsForm';
 import { formatPhone } from './lib/auth';
+
+type Toast = ToastMessage & { leaving?: boolean };
 import { isNativeApp, openAppSettings } from './lib/native';
+import { useOpenPage } from './lib/back';
 import { TarmaqModal } from './components/ui';
 import {
   ACCESS_LABELS,
@@ -210,11 +213,13 @@ function MainApp() {
     },
     [allowedSections]
   );
-  const [staffMenuOpen, setStaffMenuOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [online, setOnline] = useState<boolean>(navigator.onLine);
   const [sseConnected, setSseConnected] = useState<boolean>(false);
+  /** Меняем число, чтобы подключиться заново прямо сейчас, а не когда браузер решит сам */
+  const [liveKey, setLiveKey] = useState(0);
   const [loading, setLoading] = useState<boolean>(true);
   const [tourMode, setTourMode] = useState<'none' | 'full' | 'section'>('none');
   const [tourMenuOpen, setTourMenuOpen] = useState(false);
@@ -256,21 +261,42 @@ function MainApp() {
   const [networkUrls, setNetworkUrls] = useState<NetworkUrl[]>([]);
   const [androidApp, setAndroidApp] = useState<AndroidAppInfo | null>(null);
   const [offlineCount, setOfflineCount] = useState<number>(0);
-  const [toasts, setToasts] = useState<(ToastMessage & { leaving?: boolean })[]>([]);
-
-  // Уведомление уходит вверх, как баннер iOS, и только потом исчезает из списка
-  const dismissToast = useCallback((id: string) => {
-    setToasts((prev) => prev.map((t) => (t.id === id ? { ...t, leaving: true } : t)));
-    setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 240);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const toastsRef = useRef<Toast[]>([]);
+  const toastTimers = useRef(new Map<string, number>());
+  const putToasts = useCallback((next: Toast[]) => {
+    toastsRef.current = next;
+    setToasts(next);
   }, []);
 
+  // Уведомление уходит вверх, как баннер iOS, и только потом исчезает из списка
+  const dismissToast = useCallback(
+    (id: string) => {
+      window.clearTimeout(toastTimers.current.get(id));
+      toastTimers.current.delete(id);
+      putToasts(toastsRef.current.map((t) => (t.id === id ? { ...t, leaving: true } : t)));
+      window.setTimeout(() => putToasts(toastsRef.current.filter((t) => t.id !== id || !t.leaving)), 240);
+    },
+    [putToasts]
+  );
+
+  // Новое «готово» встаёт на место прежнего, а не стопкой поверх экрана.
+  // Ошибка держится дольше и остаётся видна рядом со следующим сообщением
   const notify = useCallback(
     (type: ToastMessage['type'], title: string, detail?: string) => {
-      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      setToasts((prev) => [...prev.slice(-3), { id, type, title, detail }]);
-      setTimeout(() => dismissToast(id), 3800);
+      const quiet = (t: ToastMessage['type']) => t === 'success' || t === 'info';
+      const live = toastsRef.current.filter((t) => !t.leaving);
+      const last = live[live.length - 1];
+      const id = last && quiet(last.type) && quiet(type) ? last.id : `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const keep = live.filter((t) => t.id !== id && !quiet(t.type) && (t.title !== title || t.detail !== detail)).slice(-1);
+      putToasts([...keep, { id, type, title, detail }]);
+      window.clearTimeout(toastTimers.current.get(id));
+      toastTimers.current.set(
+        id,
+        window.setTimeout(() => dismissToast(id), quiet(type) ? 3200 : 5000)
+      );
     },
-    [dismissToast]
+    [dismissToast, putToasts]
   );
 
   const loadBootstrap = useCallback(async () => {
@@ -313,17 +339,25 @@ function MainApp() {
     }
   }, []);
 
+  const syncing = useRef(false);
   const syncOfflineOrders = useCallback(async () => {
-    const count = await getOfflineQueueCountIdb();
-    if (count === 0) {
-      setOfflineCount(0);
-      return;
-    }
-    const res = await flushOfflineQueueIdb();
-    setOfflineCount(res.remaining);
-    if (res.synced > 0) {
-      notify('success', `Отправлено офлайн-накладных: ${res.synced}`);
-      await loadBootstrap();
+    // О том, что связь вернулась, узнаём сразу с двух сторон — отправляем один раз
+    if (syncing.current) return;
+    syncing.current = true;
+    try {
+      const count = await getOfflineQueueCountIdb();
+      if (count === 0) {
+        setOfflineCount(0);
+        return;
+      }
+      const res = await flushOfflineQueueIdb();
+      setOfflineCount(res.remaining);
+      if (res.synced > 0) {
+        notify('success', res.synced === 1 ? 'Сохранённая накладная отправлена' : `Отправлено сохранённых накладных: ${res.synced}`);
+        await loadBootstrap();
+      }
+    } finally {
+      syncing.current = false;
     }
   }, [loadBootstrap, notify]);
 
@@ -355,6 +389,7 @@ function MainApp() {
   useEffect(() => {
     const handleOnline = () => {
       setOnline(true);
+      setLiveKey((k) => k + 1);
       syncOfflineOrders();
       loadBootstrap();
     };
@@ -384,6 +419,7 @@ function MainApp() {
   roleRef.current = role;
 
   useEffect(() => {
+    let lost = false;
     const unsubscribe = subscribeEvents(
       (eventType, data) => {
         if (eventType === 'order_created') {
@@ -394,7 +430,7 @@ function MainApp() {
             notify(
               'info',
               `Новая накладная ${num}`,
-              `${String(data.clientName || '')} · ${formatTenge(Number(data.totalAmount || 0))}${pay ? ` · ${pay}` : ''}`
+              [String(data.clientName || ''), formatTenge(Number(data.totalAmount || 0)), pay].filter(Boolean).join(', ')
             );
           }
           scheduleReload();
@@ -415,10 +451,32 @@ function MainApp() {
           scheduleReload();
         }
       },
-      (connected) => setSseConnected(connected)
+      (connected) => {
+        setSseConnected(connected);
+        if (connected && lost) {
+          // Пока связи не было, могли что-то продать и принять: отправляем своё и перечитываем
+          void syncOfflineOrders();
+          scheduleReload();
+        }
+        lost = !connected;
+      }
     );
     return unsubscribe;
-  }, [scheduleReload, notify]);
+  }, [scheduleReload, syncOfflineOrders, notify, liveKey]);
+
+  // Телефон или ТСД полежал в кармане с погасшим экраном: сразу показываем свежие остатки
+  useEffect(() => {
+    let hiddenAt = 0;
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') hiddenAt = Date.now();
+      else if (hiddenAt && Date.now() - hiddenAt > 30_000 && navigator.onLine) {
+        setLiveKey((k) => k + 1);
+        scheduleReload();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [scheduleReload]);
 
   // Global cross-module shortcuts: F2 from any module opens New Invoice; Alt+1..6 switches modules
   useEffect(() => {
@@ -543,6 +601,68 @@ function MainApp() {
     ? 'success'
     : 'warning';
 
+  // Связь показываем в шапке телефона, только когда с ней беда: «На связи» — обычное состояние, о нём не напоминаем.
+  // «Подключение…» на старте длится секунду — не мигаем им, ждём 4 с
+  const [connectSlow, setConnectSlow] = useState(false);
+  useEffect(() => {
+    if (sseConnected || !online) {
+      setConnectSlow(false);
+      return;
+    }
+    const t = window.setTimeout(() => setConnectSlow(true), 4000);
+    return () => window.clearTimeout(t);
+  }, [sseConnected, online]);
+  const statusIssue = !online || connectSlow;
+
+  // Шапка: пока страница наверху — её не видно; начали листать — матовая полоса,
+  // а на телефоне крупный заголовок, уйдя под неё, появляется в ней коротким
+  const headerRef = useRef<HTMLElement>(null);
+  const largeTitleRef = useRef<HTMLHeadingElement>(null);
+  const [scrolled, setScrolled] = useState(false);
+  const [titleUnder, setTitleUnder] = useState(false);
+  useEffect(() => {
+    let raf = 0;
+    const measure = () => {
+      raf = 0;
+      setScrolled(window.scrollY > 2);
+      const t = largeTitleRef.current;
+      const h = headerRef.current;
+      setTitleUnder(
+        Boolean(t && h && t.offsetParent !== null && t.getBoundingClientRect().bottom <= h.getBoundingClientRect().bottom + 2)
+      );
+    };
+    const onScroll = () => {
+      if (!raf) raf = window.requestAnimationFrame(measure);
+    };
+    measure();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll);
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+      if (raf) window.cancelAnimationFrame(raf);
+    };
+  }, []);
+  // Другой раздел открывается с начала, а не с середины прошлой прокрутки
+  const firstRole = useRef(true);
+  useEffect(() => {
+    setAccountMenuOpen(false);
+    setTourMenuOpen(false);
+    if (firstRole.current) {
+      firstRole.current = false;
+      return;
+    }
+    window.scrollTo(0, 0);
+  }, [role]);
+
+  // Нажали на раздел, который уже открыт: возврат к списку, а из списка — наверх, как в iOS
+  const openPage = useOpenPage();
+  const goSection = (key: typeof role) => {
+    if (key !== role) setRole(key);
+    else if (openPage) openPage.onBack();
+    else window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleQuickAddFromPalette = useCallback((product: Product) => {
     setRole('invoice');
     setQuickAddSignal({ product, nonce: Date.now() });
@@ -550,18 +670,123 @@ function MainApp() {
 
   // В приложении для Android и ТСД значок связи открывает настройки приложения: сервер, сканер
   const inApp = isNativeApp();
-  const statusPillClass =
-    'lg:hidden inline-flex items-center gap-1.5 rounded-full bg-white/70 px-2.5 py-1 text-[13px] font-medium text-ink';
-  const statusPillContent = (
+  const statusChip = (
     <>
       <StatusDot variant={statusVariant} label={statusText} isPulsing={online && sseConnected} />
-      <span className="hidden sm:inline">{statusText}</span>
-      {!online && <WifiOff className="h-3.5 w-3.5 sm:hidden" />}
+      <span className="max-[379px]:hidden">{!online ? 'Нет сети' : 'Связь…'}</span>
+      {!online && <WifiOff className="h-3.5 w-3.5" />}
     </>
   );
+  const statusChipClass =
+    'inline-flex items-center gap-1.5 h-8 rounded-full bg-surface px-2.5 text-[13px] font-semibold text-ink t-ring';
+
+  const canTourAll = acc.can('sales');
+  // Смотрим, есть ли о чём подсказать, только когда открыто меню
+  const canTourHere = (tourMenuOpen || accountMenuOpen) && hasHints(role);
+  const startTour = (mode: 'full' | 'section') => {
+    setTourMenuOpen(false);
+    setAccountMenuOpen(false);
+    if (mode === 'full') {
+      dismissWelcomeOffer();
+      // Путь товара идёт по спискам разделов: открытую накладную или приёмку закрываем
+      openPage?.onBack();
+    }
+    setTourMode(mode);
+  };
+  const menuRow =
+    'w-full text-left rounded-[10px] px-3 min-h-11 py-2 hover:bg-fill cursor-pointer flex items-center gap-3 text-[15px] font-medium text-ink';
+  const tourRows = (
+    <>
+      {canTourAll && (
+        <button type="button" onClick={() => startTour('full')} className={menuRow}>
+          <GraduationCap className="h-[18px] w-[18px] text-accent" />
+          <span className="min-w-0">
+            <span className="block">Обучение: весь процесс</span>
+            <span className="block text-[12px] font-normal text-muted">От приёмки до выдачи по QR, за минуту</span>
+          </span>
+        </button>
+      )}
+      {canTourHere && (
+        <button type="button" onClick={() => startTour('section')} className={menuRow}>
+          <Info className="h-[18px] w-[18px] text-muted" />
+          <span className="min-w-0">
+            <span className="block">Подсказки по этому экрану</span>
+            <span className="block text-[12px] font-normal text-muted truncate">«{activeNav.label}»</span>
+          </span>
+        </button>
+      )}
+      {!canTourAll && !canTourHere && (
+        <div className="px-3 py-2.5 text-[14px] leading-snug text-muted">Подсказки есть на главном экране раздела. Нажмите «Назад» и откройте их там.</div>
+      )}
+    </>
+  );
+  // Меню профиля: кто вошёл, связь, обучение (на телефоне), пароль, смена сотрудника
+  const accountMenu = (withTour: boolean) => (
+    <>
+      <div className="fixed inset-0 z-30" onClick={() => setAccountMenuOpen(false)} />
+      <div className="select-pop absolute right-0 top-[calc(100%+8px)] z-40 w-[min(18rem,calc(100vw-24px))] t-popover p-1.5">
+        <div className="px-3 pt-2 pb-2.5">
+          <div className="text-[15px] font-semibold text-ink truncate">{acc.staff ? acc.staff.name : settings.company_name}</div>
+          <div className="mt-0.5 flex items-center gap-1.5 text-[12px] text-muted">
+            <StatusDot variant={statusVariant} label={statusText} isPulsing={online && sseConnected} />
+            <span className="truncate">
+              {acc.staff
+                ? [ACCESS_LABELS[acc.access], acc.staff.phone && formatPhone(acc.staff.phone)].filter(Boolean).join(', ')
+                : online
+                ? statusText
+                : 'Нет сети: накладные сохранятся и отправятся сами'}
+            </span>
+          </div>
+        </div>
+        {withTour && (canTourAll || canTourHere) && <div className="border-t border-line my-1" />}
+        {withTour && tourRows}
+        {(acc.staff || inApp) && <div className="border-t border-line my-1" />}
+        {acc.staff && (
+          <button
+            type="button"
+            onClick={() => {
+              setAccountMenuOpen(false);
+              setPasswordOpen(true);
+            }}
+            className={menuRow}
+          >
+            <KeyRound className="h-[18px] w-[18px] text-muted" />
+            Сменить пароль
+          </button>
+        )}
+        {inApp && (
+          <button
+            type="button"
+            onClick={() => {
+              setAccountMenuOpen(false);
+              openAppSettings();
+            }}
+            className={menuRow}
+          >
+            <Smartphone className="h-[18px] w-[18px] text-muted" />
+            Настройки приложения
+          </button>
+        )}
+        {acc.staff && (
+          <button
+            type="button"
+            onClick={() => {
+              setAccountMenuOpen(false);
+              authActions.logout();
+            }}
+            className={menuRow}
+          >
+            <LogOut className="h-[18px] w-[18px] text-muted" />
+            Сменить сотрудника
+          </button>
+        )}
+      </div>
+    </>
+  );
+  const staffInitial = acc.staff ? acc.staff.name.trim().charAt(0).toUpperCase() : '';
 
   return (
-    <div id="app-shell" className="min-h-screen flex flex-col lg:flex-row bg-fill">
+    <div id="app-shell" className="min-h-screen bg-fill lg:pl-[88px] xl:pl-64">
       <ConfirmHost />
       {tourMode === 'full' && (
         <Tour
@@ -575,37 +800,57 @@ function MainApp() {
       {tourMode === 'section' && TOURS[role] && (
         <Tour key={`sec-${role}`} steps={TOURS[role]} currentRole={role} onClose={closeTour} />
       )}
-      {/* Ночное боковое меню: каркас приложения в цвете бренда, рабочая область — светлая */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-navy text-white justify-between">
-        <div className="p-4 space-y-6">
-          <div className="px-2 pt-2">
-            <TarmaqLogo variant="dark" />
-            <div className="mt-2.5 text-[13px] text-white/55 truncate">{settings.company_name}</div>
-          </div>
 
-          <nav className="space-y-0.5" aria-label="Разделы">
+      {/* Боковое меню лежит на бетоне, без своей подложки: на виду только работа.
+          1024–1279 px — узкая колонка «значок над подписью», шире — полные названия */}
+      <aside className="hidden lg:flex fixed inset-y-0 left-0 z-20 w-[88px] xl:w-64 flex-col justify-between">
+        <div className="min-h-0 flex flex-col">
+          <div className="h-16 flex items-center justify-center xl:justify-start xl:px-5 shrink-0">
+            <span className="xl:hidden">
+              <TarmaqMark variant="light" size={32} />
+            </span>
+            <span className="hidden xl:block">
+              <TarmaqLogo variant="light" height={28} />
+            </span>
+          </div>
+          <div className="hidden xl:block px-5 -mt-1 mb-4 text-[13px] text-muted truncate">{settings.company_name}</div>
+
+          <nav className="px-2 xl:px-3 space-y-1 overflow-y-auto no-scrollbar" aria-label="Разделы">
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = role === item.key;
+              const tip = hasPhysicalKeyboard() ? `${item.label} (${item.hotkey})` : item.label;
               return (
                 <button
                   key={item.key}
                   type="button"
-                  title={hasPhysicalKeyboard() ? `${item.label} (${item.hotkey})` : item.label}
+                  title={tip}
+                  aria-label={item.badge ? `${item.label}: ${item.badge}` : item.label}
                   aria-current={active ? 'page' : undefined}
-                  onClick={() => setRole(item.key)}
-                  className={`w-full h-10 rounded-[10px] px-3 flex items-center justify-between gap-3 text-[15px] font-medium cursor-pointer transition-colors ${
-                    active ? 'bg-white/[0.14] text-white' : 'text-white/75 hover:bg-white/[0.06] hover:text-white'
-                  }`}
+                  onClick={() => goSection(item.key)}
+                  className="side-item flex-col xl:flex-row justify-center xl:justify-start gap-1 xl:gap-3 h-[62px] xl:h-11 px-1 xl:pl-3 xl:pr-2.5"
                 >
-                  <span className="flex items-center gap-3 min-w-0">
-                    <Icon className={`h-[18px] w-[18px] shrink-0 ${active ? 'text-white' : 'text-white/55'}`} strokeWidth={2} />
-                    <span className="truncate">{item.label}</span>
+                  <span className="relative">
+                    <Icon className="h-[22px] w-[22px] xl:h-5 xl:w-5" strokeWidth={active ? 2.2 : 1.9} />
+                    {item.badge !== undefined && (
+                      <span
+                        key={item.badge}
+                        className={`xl:hidden badge-pop absolute -top-1.5 -right-3 min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-semibold tabular-nums flex items-center justify-center ${
+                          active ? 'bg-white text-navy' : 'bg-accent text-white'
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                    )}
                   </span>
+                  <span className="xl:hidden max-w-full truncate text-[11px] font-semibold leading-none">{item.shortLabel}</span>
+                  <span className="hidden xl:block flex-1 min-w-0 truncate text-left text-[15px] font-medium">{item.label}</span>
                   {item.badge !== undefined && (
                     <span
-                      key={item.badge}
-                      className="badge-pop min-w-5 h-5 px-1.5 rounded-full bg-accent text-white text-[12px] font-semibold tabular-nums flex items-center justify-center"
+                      key={`x${item.badge}`}
+                      className={`hidden xl:flex badge-pop min-w-[22px] h-[22px] px-1.5 rounded-full text-[12px] font-semibold tabular-nums items-center justify-center ${
+                        active ? 'bg-white text-navy' : 'bg-accent text-white'
+                      }`}
                     >
                       {item.badge}
                     </span>
@@ -616,240 +861,248 @@ function MainApp() {
           </nav>
         </div>
 
-        <div className="p-4 space-y-2">
-          <div className="rounded-[10px] bg-white/[0.06] px-3.5 py-3">
-            <div className="flex items-center gap-2 text-[14px] font-semibold">
-              <StatusDot
-                variant={statusVariant}
-                label={statusText}
-                isPulsing={online && sseConnected}
-              />
-              {statusText}
-            </div>
-            <div className="text-[12px] text-white/55 mt-0.5">
-              {online
-                ? `Товаров в каталоге: ${products.length}`
-                : 'Накладные сохраняются и отправятся сами'}
-            </div>
-          </div>
+        <div className="p-2 xl:p-3 space-y-1 shrink-0">
+          {offlineCount > 0 && (
+            <button
+              type="button"
+              onClick={syncOfflineOrders}
+              title={`Отправить сохранённые накладные (${offlineCount})`}
+              className="side-item flex-col xl:flex-row justify-center xl:justify-start gap-1 xl:gap-3 h-[62px] xl:h-11 px-1 xl:px-3 !text-warning"
+            >
+              <RefreshCw className="h-5 w-5" />
+              <span className="xl:hidden text-[11px] font-semibold tabular-nums">{offlineCount}</span>
+              <span className="hidden xl:block text-[14px] font-semibold">Не отправлено: {offlineCount}</span>
+            </button>
+          )}
           {inApp && (
             <button
               type="button"
               onClick={openAppSettings}
-              className="w-full h-10 rounded-[10px] px-3 flex items-center gap-3 text-[15px] font-medium cursor-pointer transition-colors text-white/75 hover:bg-white/[0.06] hover:text-white"
+              title="Настройки приложения"
+              className="side-item flex-col xl:flex-row justify-center xl:justify-start gap-1 xl:gap-3 h-[62px] xl:h-11 px-1 xl:px-3"
             >
-              <Smartphone className="h-[18px] w-[18px] shrink-0 text-white/55" strokeWidth={2} />
-              <span className="truncate">Настройки приложения</span>
+              <Smartphone className="h-5 w-5" />
+              <span className="xl:hidden text-[11px] font-semibold">Прилож.</span>
+              <span className="hidden xl:block text-[15px] font-medium">Настройки приложения</span>
             </button>
           )}
-          {offlineCount > 0 && (
-            <button type="button" onClick={syncOfflineOrders} className="w-full t-btn-primary">
-              <RefreshCw className="h-4 w-4" />
-              Отправить сохранённые ({offlineCount})
-            </button>
-          )}
+          <div
+            className="flex items-center justify-center xl:justify-start gap-2 h-11 px-3 text-[13px] text-muted"
+            title={online ? `${statusText}. Товаров в каталоге: ${products.length}` : 'Нет сети. Накладные сохраняются и отправятся сами'}
+          >
+            <StatusDot variant={statusVariant} label={statusText} isPulsing={online && sseConnected} />
+            <span className="hidden xl:inline truncate">
+              {statusText}
+            </span>
+          </div>
         </div>
       </aside>
 
-      <div className="flex-1 lg:pl-64 flex flex-col min-h-screen min-w-0">
-        {/* Полупрозрачная шапка с крупным заголовком */}
-        <header className="glass safe-top sticky top-0 z-20 border-b border-line">
-          <div className="h-14 px-4 sm:px-6 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="lg:hidden">
-                <TarmaqMark variant="light" size={30} />
-              </span>
-              <h1 className="text-[20px] sm:text-[22px] font-bold tracking-tight text-ink truncate">
-                {activeNav.label}
-              </h1>
-            </div>
-
+      <div className="flex flex-col min-h-screen min-w-0">
+        <header
+          ref={headerRef}
+          className={`shell-bar safe-top sticky top-0 z-20 ${scrolled ? 'is-scrolled' : ''} ${titleUnder || openPage ? 'has-title' : ''}`}
+        >
+          {/* Телефон и ТСД: знак, короткий заголовок по центру (когда крупный ушёл под полосу), поиск и меню */}
+          <div className="lg:hidden relative h-[52px] px-3 sm:px-6 flex items-center justify-between gap-2">
+            {/* Открыта приёмка или накладная: на месте знака — «Назад», всегда под рукой */}
+            {openPage ? (
+              <button type="button" onClick={openPage.onBack} aria-label="Назад" className="bar-btn shrink-0">
+                <ChevronLeft className="h-6 w-6 -translate-x-px" />
+              </button>
+            ) : (
+              <TarmaqMark variant="light" size={28} />
+            )}
+            <span
+              {...(openPage ? { role: 'heading', 'aria-level': 1 } : { 'aria-hidden': true })}
+              className={`shell-bar-title pointer-events-none font-semibold text-ink ${
+                openPage && openPage.title.length > 20 ? 'line-clamp-2 text-center text-[14px] leading-[17px]' : 'truncate text-[17px]'
+              } ${
+                // Со значком связи или отправки справа тесно: заголовок встаёт рядом со знаком, а не по центру
+                offlineCount > 0 || statusIssue
+                  ? 'flex-1 min-w-0 pl-1'
+                  : 'absolute left-1/2 -translate-x-1/2 max-w-[calc(100%-232px)]'
+              }`}
+            >
+              {openPage ? openPage.title : activeNav.shortLabel}
+            </span>
             <div className="flex items-center gap-2 shrink-0">
-              <Tooltip
-                content={hasPhysicalKeyboard() ? 'Быстрый поиск и команды (Ctrl+K)' : 'Быстрый поиск'}
-                hasHoverIndication={false}
-              >
+              {offlineCount > 0 ? (
                 <button
                   type="button"
-                  onClick={() => setCommandOpen(true)}
-                  aria-label="Быстрый поиск"
-                  className="inline-flex items-center gap-1.5 h-8 rounded-full bg-fill hover:bg-fill-2 px-3 text-[13px] font-semibold text-ink cursor-pointer transition-colors"
+                  onClick={syncOfflineOrders}
+                  aria-label={`Не отправлено накладных: ${offlineCount}. Отправить`}
+                  className={`${statusChipClass} !text-warning cursor-pointer`}
                 >
-                  <Search className="h-3.5 w-3.5 text-muted" />
-                  <span className="hidden md:inline">Поиск</span>
-                  <span className="kbd-chip-light desktop-hotkey">Ctrl+K</span>
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span className="tabular-nums">{offlineCount}</span>
                 </button>
-              </Tooltip>
-
+              ) : (
+                statusIssue &&
+                (inApp ? (
+                  <button
+                    type="button"
+                    onClick={openAppSettings}
+                    aria-label={`${statusText}. Настройки приложения`}
+                    className={`${statusChipClass} cursor-pointer`}
+                  >
+                    {statusChip}
+                  </button>
+                ) : (
+                  <span className={statusChipClass} role="status">
+                    {statusChip}
+                  </span>
+                ))
+              )}
+              <button type="button" onClick={() => setCommandOpen(true)} aria-label="Поиск" className="bar-btn">
+                <Search className="h-5 w-5" />
+              </button>
               <div className="relative">
                 <button
                   type="button"
                   data-tour="help"
-                  onClick={() => setTourMenuOpen((v) => !v)}
-                  className="inline-flex items-center gap-1.5 h-8 rounded-full bg-accent-soft px-3 text-[13px] font-semibold text-accent hover:bg-accent-soft-2 cursor-pointer transition-colors"
+                  onClick={() => setAccountMenuOpen((v) => !v)}
+                  aria-expanded={accountMenuOpen}
+                  aria-label={acc.staff ? `Сотрудник: ${acc.staff.name}. Меню` : 'Меню: обучение и настройки'}
+                  className="bar-btn"
                 >
-                  <GraduationCap className="h-4 w-4" />
-                  <span className="hidden sm:inline">Обучение</span>
+                  {acc.staff ? (
+                    <span className="h-8 w-8 rounded-full bg-navy text-white text-[14px] font-bold flex items-center justify-center">
+                      {staffInitial}
+                    </span>
+                  ) : (
+                    <Ellipsis className="h-5 w-5" />
+                  )}
                 </button>
-                {tourMenuOpen && (
-                  <>
-                    <div className="fixed inset-0 z-30" onClick={() => setTourMenuOpen(false)} />
-                    <div className="select-pop absolute right-0 top-10 z-40 w-72 rounded-[14px] bg-white border border-line shadow-[0_12px_36px_rgba(0,0,0,0.14)] p-1.5 space-y-1">
-                      {acc.can('sales') && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTourMenuOpen(false);
-                          dismissWelcomeOffer();
-                          setTourMode('full');
-                        }}
-                        className="w-full text-left rounded-[10px] px-3 py-2.5 hover:bg-accent-soft/70 cursor-pointer"
-                      >
-                        <div className="text-[14px] font-semibold text-ink">Весь процесс работы</div>
-                        <div className="text-[12px] text-muted">
-                          От приёмки товара до продажи, чека с QR и выдачи на складе
-                        </div>
-                      </button>
-                      )}
-                      {TOURS[role] && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setTourMenuOpen(false);
-                            setTourMode('section');
-                          }}
-                          className="w-full text-left rounded-[10px] px-3 py-2 hover:bg-fill cursor-pointer"
-                        >
-                          <div className="text-[14px] font-medium text-ink">Только этот экран</div>
-                          <div className="text-[12px] text-muted">Подсказки по разделу «{activeNav.label}»</div>
-                        </button>
-                      )}
-                    </div>
-                  </>
-                )}
+                {accountMenuOpen && <div className="lg:hidden">{accountMenu(true)}</div>}
               </div>
-              {acc.staff && (
+            </div>
+          </div>
+
+          {/* Компьютер: заголовок раздела, поиск-поле, обучение, сотрудник */}
+          <div className="hidden lg:flex h-16 px-8 max-w-[1600px] mx-auto items-center justify-between gap-4">
+            <div className="min-w-0 flex items-center gap-3">
+              {openPage && (
+                <button
+                  type="button"
+                  onClick={openPage.onBack}
+                  aria-label="Назад"
+                  title={`Назад в раздел «${activeNav.label}»`}
+                  className="bar-btn shrink-0"
+                >
+                  <ChevronLeft className="h-6 w-6 -translate-x-px" />
+                </button>
+              )}
+              <h1
+                className={`min-w-0 font-bold tracking-[-0.02em] text-ink tabular-nums ${
+                  openPage && openPage.title.length > 24 ? 'line-clamp-2 text-[18px] leading-[22px]' : 'truncate text-[24px]'
+                }`}
+              >
+                {openPage ? openPage.title : activeNav.label}
+              </h1>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {offlineCount > 0 && (
+                <button type="button" onClick={syncOfflineOrders} className="t-badge badge-warning cursor-pointer !py-2">
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Не отправлено: {offlineCount}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setCommandOpen(true)}
+                aria-label="Быстрый поиск"
+                title={hasPhysicalKeyboard() ? 'Быстрый поиск и команды (Ctrl+K)' : 'Быстрый поиск'}
+                className="h-10 w-[240px] xl:w-[300px] rounded-[12px] bg-surface px-3 flex items-center gap-2 text-[14px] text-faint cursor-pointer t-search-field"
+              >
+                <Search className="h-4 w-4 text-muted" />
+                <span className="flex-1 text-left truncate">Товар или накладная</span>
+                <span className="kbd-chip-light desktop-hotkey">Ctrl+K</span>
+              </button>
+              {TOURS[role] && (
                 <div className="relative">
                   <button
                     type="button"
-                    onClick={() => setStaffMenuOpen((v) => !v)}
-                    className="inline-flex items-center gap-1.5 h-8 rounded-full bg-fill hover:bg-fill-2 pl-1 pr-2.5 text-[13px] font-semibold text-ink cursor-pointer transition-colors"
-                    aria-label={`Сотрудник: ${acc.staff.name}`}
+                    onClick={() => setTourMenuOpen((v) => !v)}
+                    aria-expanded={tourMenuOpen}
+                    className="bar-btn px-3.5 text-[14px] font-semibold !text-accent"
                   >
-                    <span className="h-6 w-6 rounded-full bg-accent text-white text-[12px] font-bold flex items-center justify-center">
-                      {acc.staff.name.trim().charAt(0).toUpperCase()}
-                    </span>
-                    <span className="hidden md:inline max-w-[9rem] truncate">{acc.staff.name}</span>
+                    <GraduationCap className="h-[18px] w-[18px]" />
+                    Обучение
                   </button>
-                  {staffMenuOpen && (
+                  {tourMenuOpen && (
                     <>
-                      <div className="fixed inset-0 z-30" onClick={() => setStaffMenuOpen(false)} />
-                      <div className="select-pop absolute right-0 top-10 z-40 w-64 rounded-[14px] bg-white border border-line shadow-[0_12px_36px_rgba(0,0,0,0.14)] p-1.5">
-                        <div className="px-3 py-2">
-                          <div className="text-[14px] font-semibold text-ink truncate">{acc.staff.name}</div>
-                          <div className="text-[12px] text-muted">
-                            {ACCESS_LABELS[acc.access]}
-                            {acc.staff.phone ? ` · ${formatPhone(acc.staff.phone)}` : ''}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setStaffMenuOpen(false);
-                            setPasswordOpen(true);
-                          }}
-                          className="w-full text-left rounded-[10px] px-3 py-2.5 hover:bg-fill cursor-pointer flex items-center gap-2.5 text-[14px] font-medium text-ink"
-                        >
-                          <KeyRound className="h-4 w-4 text-muted" />
-                          Сменить пароль
-                        </button>
-                        {inApp && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setStaffMenuOpen(false);
-                              openAppSettings();
-                            }}
-                            className="w-full text-left rounded-[10px] px-3 py-2.5 hover:bg-fill cursor-pointer flex items-center gap-2.5 text-[14px] font-medium text-ink"
-                          >
-                            <Smartphone className="h-4 w-4 text-muted" />
-                            Настройки приложения
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setStaffMenuOpen(false);
-                            authActions.logout();
-                          }}
-                          className="w-full text-left rounded-[10px] px-3 py-2.5 hover:bg-fill cursor-pointer flex items-center gap-2.5 text-[14px] font-medium text-ink"
-                        >
-                          <LogOut className="h-4 w-4 text-muted" />
-                          Сменить сотрудника
-                        </button>
+                      <div className="fixed inset-0 z-30" onClick={() => setTourMenuOpen(false)} />
+                      <div className="select-pop absolute right-0 top-[calc(100%+8px)] z-40 w-80 t-popover p-1.5">
+                        {tourRows}
                       </div>
                     </>
                   )}
                 </div>
               )}
-              {offlineCount > 0 && (
-                <button type="button" onClick={syncOfflineOrders} className="t-badge badge-warning cursor-pointer !py-1.5">
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  Не отправлено: {offlineCount}
-                </button>
-              )}
-              {inApp ? (
-                <button
-                  type="button"
-                  onClick={openAppSettings}
-                  aria-label={`${statusText}. Настройки приложения`}
-                  className={`${statusPillClass} cursor-pointer`}
-                >
-                  {statusPillContent}
-                </button>
-              ) : (
-                <span className={statusPillClass}>{statusPillContent}</span>
+              {(acc.staff || inApp) && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setAccountMenuOpen((v) => !v)}
+                    aria-expanded={accountMenuOpen}
+                    aria-label={acc.staff ? `Сотрудник: ${acc.staff.name}` : 'Меню'}
+                    className="bar-btn pl-1 pr-3 text-[14px] font-semibold"
+                  >
+                    {acc.staff ? (
+                      <>
+                        <span className="h-8 w-8 rounded-full bg-navy text-white text-[13px] font-bold flex items-center justify-center">
+                          {staffInitial}
+                        </span>
+                        <span className="max-w-[9rem] truncate">{acc.staff.name}</span>
+                      </>
+                    ) : (
+                      <Ellipsis className="h-5 w-5 ml-2" />
+                    )}
+                  </button>
+                  {accountMenuOpen && <div className="hidden lg:block">{accountMenu(false)}</div>}
+                </div>
               )}
             </div>
           </div>
         </header>
 
-        <main className="flex-1 px-3 sm:px-6 pt-4 pb-40 lg:pb-8 max-w-[1600px] w-full mx-auto">
+        <main className="screen-fill flex-1 w-full max-w-[1600px] mx-auto px-3 sm:px-6 lg:px-8 pt-1 lg:pt-2 pb-[calc(var(--tabbar-clear)+20px)] lg:pb-10">
+          {/* Крупный заголовок раздела — только на телефоне; на компьютере он в шапке */}
+          {!openPage && (
+            <h1 ref={largeTitleRef} className="large-title lg:hidden px-1 mb-3 truncate">
+              {activeNav.label}
+            </h1>
+          )}
           {welcomeOfferOpen && !loading && acc.can('sales') && (
-            <div className="mb-3 rounded-[14px] border border-accent/25 bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <span className="h-9 w-9 rounded-full bg-accent-soft text-accent flex items-center justify-center shrink-0">
-                  <GraduationCap className="h-5 w-5" />
-                </span>
-                <div className="min-w-0">
-                  <div className="text-[14px] font-bold text-ink">Показать краткое обучение по всему процессу?</div>
-                  <div className="text-[13px] text-muted">
-                    За 1 минуту пройдём путь товара: Приёмка → Каталог → Продажа → Касса → Выдача на складе по QR
-                  </div>
+            <div className="mb-3 rounded-[14px] bg-surface pl-3.5 pr-1.5 py-1.5 flex items-center gap-3 t-ring">
+              <span className="hidden sm:flex h-9 w-9 shrink-0 rounded-full bg-accent-soft text-accent items-center justify-center">
+                <GraduationCap className="h-5 w-5" />
+              </span>
+              <div className="min-w-0 flex-1 py-1">
+                <div className="text-[15px] font-semibold text-ink leading-snug">Первый раз здесь?</div>
+                <div className="text-[13px] text-muted leading-snug">
+                  Покажем путь товара за минуту<span className="hidden md:inline">: приёмка, продажа, касса, выдача по QR</span>
                 </div>
               </div>
-              <div className="flex items-center gap-2 ml-auto">
-                <button type="button" onClick={dismissWelcomeOffer} className="t-btn-secondary t-btn-sm">
-                  Не сейчас
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    dismissWelcomeOffer();
-                    setTourMode('full');
-                  }}
-                  className="t-btn-primary t-btn-sm"
-                >
-                  Показать процесс
-                </button>
-              </div>
+              <button type="button" onClick={() => startTour('full')} className="t-btn-primary t-btn-sm shrink-0">
+                Показать
+              </button>
+              <button
+                type="button"
+                onClick={dismissWelcomeOffer}
+                aria-label="Не показывать"
+                className="h-10 w-10 shrink-0 rounded-full text-muted hover:bg-fill flex items-center justify-center cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
             </div>
           )}
           {loading && products.length === 0 ? (
             <div className="t-panel py-20 text-center text-[15px] text-muted">Загрузка…</div>
           ) : (
             // Раздел сменился — новый экран мягко проявляется (ключ пересоздаёт обёртку)
-            <div key={role} className="ios-section">
+            <div key={role} className="ios-section screen-fill">
               {role === 'invoice' && (
                 <SellerView
                   products={products}
@@ -859,6 +1112,7 @@ function MainApp() {
                   online={online}
                   quickAddSignal={quickAddSignal}
                   onClientsChanged={loadBootstrap}
+                  onProductsChanged={loadBootstrap}
                   onOrdersChanged={refreshOrders}
                   onOfflineQueued={async () => setOfflineCount(await getOfflineQueueCountIdb())}
                   onOrderSubmitting={(offlineId) => ownOrderIds.current.add(offlineId)}
@@ -882,7 +1136,6 @@ function MainApp() {
               {role === 'warehouse' && (
                 <WarehouseView
                   orders={orders}
-                  products={products}
                   settings={settings}
                   onRefreshAll={loadBootstrap}
                   onNotify={notify}
@@ -925,13 +1178,18 @@ function MainApp() {
         </main>
       </div>
 
-      {/* Таб-бар как в iOS: подложка выбранного раздела переезжает с пружинкой */}
+      {/* Под капсулой список мягко растворяется в фоне, как в iOS: края строк и кнопок не торчат из-под меню */}
+      <div
+        aria-hidden="true"
+        className="lg:hidden fixed inset-x-0 bottom-0 z-[15] h-[calc(var(--tabbar-clear)+8px)] pointer-events-none bg-gradient-to-t from-fill from-80% to-transparent"
+      />
+      {/* Нижнее меню — плавающая капсула над контентом. Выбранный раздел — ночная подложка, она переезжает с пружинкой */}
       <nav
         aria-label="Разделы"
-        className={`glass safe-bottom lg:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-line grid ${TAB_COLS[tabCount] || 'grid-cols-5'}`}
+        className={`tabbar lg:hidden fixed z-30 left-3 right-3 sm:left-0 sm:right-0 sm:mx-auto sm:max-w-[520px] bottom-[calc(8px+env(safe-area-inset-bottom,0px))] h-16 rounded-[24px] grid ${TAB_COLS[tabCount] || 'grid-cols-5'}`}
       >
         <span aria-hidden="true" className={`tabbar-pill ${PILL_WIDTH[tabCount] || 'w-1/5'} ${PILL_SHIFT[activeTab] || 'translate-x-0'}`}>
-          <span className="absolute inset-y-0 inset-x-1.5 rounded-[14px] bg-accent-soft" />
+          <span className="absolute inset-y-0 inset-x-1 rounded-[18px] bg-navy" />
         </span>
         {tabItems.map((item) => (
           <TabButton
@@ -940,7 +1198,7 @@ function MainApp() {
             label={item.shortLabel}
             badge={item.badge}
             active={role === item.key}
-            onClick={() => setRole(item.key)}
+            onClick={() => goSection(item.key)}
           />
         ))}
         {moreItems.length > 0 && (
@@ -968,20 +1226,20 @@ function MainApp() {
                 aria-current={active ? 'page' : undefined}
                 onClick={() => {
                   setMoreOpen(false);
-                  setRole(item.key);
+                  goSection(item.key);
                 }}
                 className="ios-row w-full h-14 rounded-[12px] px-2.5 flex items-center gap-3 text-left cursor-pointer hover:bg-fill"
               >
                 <span
                   className={`h-9 w-9 shrink-0 rounded-[10px] flex items-center justify-center ${
-                    active ? 'bg-accent text-white' : 'bg-accent-soft text-accent'
+                    active ? 'bg-navy text-white' : 'bg-fill text-ink-2'
                   }`}
                 >
                   <Icon className="h-5 w-5" strokeWidth={2} />
                 </span>
                 <span className="flex-1 min-w-0 truncate text-[16px] font-semibold text-ink">{item.label}</span>
                 {item.badge !== undefined && (
-                  <span className="min-w-[22px] h-[22px] px-1.5 rounded-full bg-danger text-white text-[12px] font-semibold tabular-nums flex items-center justify-center">
+                  <span className="min-w-[22px] h-[22px] px-1.5 rounded-full bg-accent text-white text-[12px] font-semibold tabular-nums flex items-center justify-center">
                     {item.badge}
                   </span>
                 )}
@@ -1020,7 +1278,10 @@ function MainApp() {
       {/* Уведомления-баннеры, как в iOS */}
       <div
         aria-live="polite"
-        className="fixed top-[calc(4rem+env(safe-area-inset-top,0px))] left-1/2 -translate-x-1/2 sm:left-auto sm:right-4 sm:translate-x-0 z-50 space-y-2 w-[min(92vw,380px)] pointer-events-none"
+        // На телефоне при открытой приёмке или накладной — под шапкой: «Назад» должна оставаться под рукой
+        className={`fixed left-1/2 -translate-x-1/2 sm:left-auto sm:right-4 sm:translate-x-0 z-50 space-y-2 w-[min(92vw,380px)] lg:w-[420px] pointer-events-none sm:top-[calc(0.5rem+env(safe-area-inset-top,0px))] ${
+          openPage ? 'max-sm:top-[calc(56px+env(safe-area-inset-top,0px))]' : 'max-sm:top-[calc(0.5rem+env(safe-area-inset-top,0px))]'
+        }`}
       >
         {toasts.map((t) => {
           const ToastIcon =
@@ -1036,7 +1297,8 @@ function MainApp() {
           return (
             <div
               key={t.id}
-              className={`${t.leaving ? 'toast-lift' : 'toast-drop'} pointer-events-auto glass rounded-[18px] px-4 py-3 flex items-start gap-3 shadow-[0_8px_30px_rgba(0,0,0,0.12)] ${
+              onClick={() => dismissToast(t.id)}
+              className={`${t.leaving ? 'toast-lift pointer-events-none' : 'toast-drop pointer-events-auto'} cursor-pointer toast-card rounded-[18px] px-4 py-3 flex items-start gap-3 shadow-[0_8px_30px_rgba(0,0,0,0.12)] ${
                 t.type === 'error' ? 'ring-1 ring-danger-line' : ''
               }`}
             >
@@ -1049,7 +1311,7 @@ function MainApp() {
                 type="button"
                 aria-label="Скрыть"
                 onClick={() => dismissToast(t.id)}
-                className="h-6 w-6 rounded-full text-muted hover:bg-black/5 flex items-center justify-center cursor-pointer"
+                className="relative after:absolute after:-inset-2.5 h-6 w-6 rounded-full text-muted hover:bg-black/5 flex items-center justify-center cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -1083,8 +1345,8 @@ function TabButton({
       aria-current={active ? 'page' : undefined}
       aria-expanded={expanded}
       onClick={onClick}
-      className={`tab-press relative h-14 flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold cursor-pointer min-w-0 ${
-        active ? 'text-accent' : 'text-muted'
+      className={`tab-press relative h-16 flex flex-col items-center justify-center gap-1 text-[11px] font-semibold cursor-pointer min-w-0 transition-colors duration-200 ${
+        active ? 'text-white' : 'text-muted'
       }`}
     >
       {/* Ключ меняется при выборе — анимация «подпрыгивания» запускается заново */}
@@ -1093,7 +1355,9 @@ function TabButton({
         {badge !== undefined && (
           <span
             key={badge}
-            className="badge-pop absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-danger text-white text-[11px] font-semibold tabular-nums flex items-center justify-center"
+            className={`badge-pop absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-semibold tabular-nums flex items-center justify-center ${
+              active ? 'bg-white text-navy' : 'bg-accent text-white'
+            }`}
           >
             {badge}
           </span>

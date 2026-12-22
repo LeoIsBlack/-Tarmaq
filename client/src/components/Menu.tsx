@@ -1,11 +1,13 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Ellipsis } from 'lucide-react';
 
 export type MenuItem = {
   label: string;
   hint?: string;
   icon?: ReactNode;
   onSelect: () => void;
+  /** Необратимое действие — красным и последним */
+  danger?: boolean;
 };
 
 /**
@@ -16,12 +18,15 @@ export function MenuButton({
   label,
   icon,
   items,
-  className = ''
+  className = '',
+  compact = false
 }: {
   label: string;
   icon?: ReactNode;
   items: MenuItem[];
   className?: string;
+  /** Только «…»: подпись остаётся для чтения вслух */
+  compact?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -70,11 +75,19 @@ export function MenuButton({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        className="t-btn-secondary"
+        aria-label={compact ? label : undefined}
+        title={compact ? label : undefined}
+        className={compact ? 'bar-btn' : 't-btn-secondary'}
       >
-        {icon}
-        {label}
-        <ChevronDown className={`h-4 w-4 text-faint transition-transform ${open ? 'rotate-180' : ''}`} />
+        {compact ? (
+          <Ellipsis className="h-5 w-5" />
+        ) : (
+          <>
+            {icon}
+            {label}
+            <ChevronDown className={`h-4 w-4 text-faint transition-transform ${open ? 'rotate-180' : ''}`} />
+          </>
+        )}
       </button>
       {open && (
         <div
@@ -93,11 +106,11 @@ export function MenuButton({
                 setOpen(false);
                 it.onSelect();
               }}
-              className="flex w-full items-start gap-3 rounded-[10px] px-3 py-2.5 text-left outline-none cursor-pointer hover:bg-fill focus-visible:bg-fill"
+              className="flex w-full min-h-11 items-center gap-3 rounded-[10px] px-3 py-2.5 text-left outline-none cursor-pointer hover:bg-fill focus-visible:bg-fill"
             >
-              {it.icon && <span className="mt-0.5 shrink-0 text-muted">{it.icon}</span>}
+              {it.icon && <span className={`shrink-0 ${it.danger ? 'text-danger' : 'text-muted'}`}>{it.icon}</span>}
               <span className="min-w-0">
-                <span className="block text-[14px] font-medium text-ink">{it.label}</span>
+                <span className={`block text-[15px] font-medium ${it.danger ? 'text-danger' : 'text-ink'}`}>{it.label}</span>
                 {it.hint && <span className="mt-0.5 block text-[12px] leading-snug text-muted">{it.hint}</span>}
               </span>
             </button>

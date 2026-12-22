@@ -49,7 +49,8 @@ app.use(
 );
 
 // Serve built React PWA
-const clientDist = path.resolve(__dirname, '..', 'client', 'dist');
+// TARMAQ_CLIENT_DIR — другая сборка интерфейса (для проверок), по умолчанию ../client/dist
+const clientDist = path.resolve(process.env.TARMAQ_CLIENT_DIR || path.join(__dirname, '..', 'client', 'dist'));
 if (fs.existsSync(clientDist)) {
   app.use(express.static(clientDist));
   app.get('/{*splat}', (req, res, next) => {

@@ -1,12 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ProgressBar } from '@astryxdesign/core/ProgressBar';
-import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { useFreshKeys } from '../hooks/useFreshKeys';
-import { ArrowLeft, Camera, CheckCircle2, Minus, PackageCheck, Printer, QrCode, ScanLine, XCircle } from 'lucide-react';
+import { Camera, CheckCircle2, ChevronRight, Minus, PackageCheck, Printer, QrCode, ScanLine, Search, XCircle } from 'lucide-react';
 import { Banner } from '../components/ui21st/Banner';
 import { CircleProgress } from '../components/ui21st/CircleProgress';
 import { OrderPayBadge, PayIcon, payIconModeOfOrder } from '../components/PayIcon';
-import type { Client, Order, OrderItem, Product, Settings } from '../types';
+import type { Client, Order, OrderItem, Settings } from '../types';
 import {
   apiFetch,
   ApiError,
@@ -17,19 +15,35 @@ import {
   isToday,
   orderStatusMeta,
   orderVersion,
-  paymentMeta
+  paymentMeta,
+  showName
 } from '../lib/api';
+import { useAccess } from '../lib/auth';
+import { useShellPage } from '../lib/back';
+import { feedbackError, feedbackOk } from '../lib/feedback';
+import { nativeAppInfo } from '../lib/native';
 import { useBarcodeWedge } from '../hooks/useBarcodeWedge';
 import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
 import { InvoiceA4Modal } from '../components/InvoiceA4Modal';
-import { KpiCard } from '../components/ui';
+import { Select } from '../components/Select';
+import { FormGroup, FormRow, KpiCard, MoreRow, useIsPhone, useListPart } from '../components/ui';
 
 const STAFF_KEY = 'tarmaq.warehouseStaff';
 
 type OrderData = { order: Order; items: OrderItem[]; client: Client | null };
 /** warnIssued — накладную, уже выданную раньше, отсканировали снова: это повод остановиться */
 type ActiveData = OrderData & { warnIssued: boolean };
-type ScanResult = { ok: boolean; text: string; itemId?: number };
+type ScanResult = { ok: boolean; text: string; count?: string; itemId?: number };
+
+/** queue — всё, что ещё не выдано */
+type QueueFilter = 'queue' | 'ready' | 'new' | 'today' | 'issued';
+const QUEUE_FILTERS: { value: QueueFilter; label: string }[] = [
+  { value: 'queue', label: 'Вся очередь' },
+  { value: 'ready', label: 'К выдаче' },
+  { value: 'new', label: 'Ждут оплаты' },
+  { value: 'today', label: 'Выданы сегодня' },
+  { value: 'issued', label: 'Все выданные' }
+];
 
 function readStaff(): string {
   try {
@@ -46,66 +60,44 @@ function saveStaff(name: string) {
   }
 }
 
-let audioCtx: AudioContext | null = null;
-function tone(freq: number, ms: number, type: OscillatorType = 'sine', volume = 0.08) {
-  try {
-    audioCtx = audioCtx || new AudioContext();
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.type = type;
-    osc.frequency.value = freq;
-    gain.gain.value = volume;
-    osc.connect(gain);
-    gain.connect(audioCtx.destination);
-    osc.start();
-    osc.stop(audioCtx.currentTime + ms / 1000);
-  } catch {
-    // звук недоступен
-  }
-}
-function feedbackOk() {
-  tone(1320, 90);
-}
-function feedbackError() {
-  tone(220, 350, 'square', 0.06);
-  try {
-    navigator.vibrate?.([120, 60, 120]);
-  } catch {
-    // вибрация недоступна
-  }
-}
-
 const looksLikeOrderCode = (code: string) =>
   code.includes(':') || code.includes('/pass/') || /^(tm|qo)-\d+$/i.test(code);
 
+const statusRank: Record<string, number> = { ready: 0, new: 1, issued: 2, cancelled: 3 };
+
 interface WarehouseViewProps {
   orders: Order[];
-  products: Product[];
   settings: Settings;
   onRefreshAll: () => Promise<void>;
   onNotify: (type: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
 }
 
 export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: WarehouseViewProps) {
-  const [queueTab, setQueueTab] = useState<'pending' | 'issued'>('pending');
+  const isPhone = useIsPhone();
+  const acc = useAccess();
+  // На ТСД сканер свой, на кнопке: большая кнопка камеры там только занимала бы место
+  const tsd = Boolean(nativeAppInfo()?.tsd);
+  const [filter, setFilter] = useState<QueueFilter>('queue');
   // Новая накладная или «оплачена — можно выдавать» — строка мягко подсвечивается
   const freshRows = useFreshKeys(useMemo(() => orders.map((o) => `${o.id}:${o.status}`), [orders]));
-  const [qrInput, setQrInput] = useState('');
+  const [search, setSearch] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   // Строку подсвечиваем и открываем по Enter, только если её выбрали стрелками или что-то ввели в поиск
   const [navigated, setNavigated] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
-  const [staff, setStaff] = useState(readStaff);
-  const [editingStaff, setEditingStaff] = useState(() => !readStaff());
+  // Вошли под своим именем — оно и пойдёт в накладную; без входа имя вписывают один раз
+  const [staffDraft, setStaffDraft] = useState(readStaff);
+  const staff = acc.staff?.name || staffDraft.trim();
   const [issuing, setIssuing] = useState(false);
   const [lastScan, setLastScan] = useState<ScanResult | null>(null);
   const scanResultTimer = useRef<number | null>(null);
   const [activeData, setActiveData] = useState<ActiveData | null>(null);
-  const qrInputRef = useRef<HTMLInputElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  useShellPage(activeData ? activeData.order.order_number : null, () => setActiveData(null));
 
   useEffect(() => {
-    if (!activeData && hasPhysicalKeyboard()) qrInputRef.current?.focus();
+    if (!activeData && hasPhysicalKeyboard()) searchRef.current?.focus();
   }, [activeData]);
 
   useEffect(
@@ -115,41 +107,48 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
     []
   );
 
-  // Готовые к выдаче — первыми, неоплаченные — ниже: их всё равно нельзя выдать
-  const pendingOrders = useMemo(
-    () =>
-      orders
-        .filter((o) => o.status === 'ready' || o.status === 'new')
-        .sort((a, b) => (a.status === b.status ? 0 : a.status === 'ready' ? -1 : 1)),
-    [orders]
-  );
-  const issuedOrders = useMemo(() => orders.filter((o) => o.status === 'issued'), [orders]);
   const kpis = useMemo(
     () => ({
       ready: orders.filter((o) => o.status === 'ready').length,
       waiting: orders.filter((o) => o.status === 'new').length,
-      issuedToday: issuedOrders.filter((o) => isToday(o.issued_at)).length
+      issued: orders.filter((o) => o.status === 'issued').length,
+      issuedToday: orders.filter((o) => o.status === 'issued' && isToday(o.issued_at)).length
     }),
-    [orders, issuedOrders]
+    [orders]
   );
 
+  const query = search.trim().toLowerCase();
   const displayedOrders = useMemo(() => {
-    const base = queueTab === 'pending' ? pendingOrders : issuedOrders;
-    const q = qrInput.trim().toLowerCase();
-    if (!q) return base;
-    return base.filter(
-      (o) =>
-        o.order_number.toLowerCase().includes(q) ||
-        o.client_name.toLowerCase().includes(q) ||
-        o.qr_token.toLowerCase().includes(q)
-    );
-  }, [queueTab, pendingOrders, issuedOrders, qrInput]);
+    // Ищут накладную, а не раздел: поиск смотрит везде, и в очереди, и среди выданных.
+    // Готовые к выдаче — первыми, неоплаченные — ниже: их всё равно нельзя выдать
+    const list = query
+      ? orders.filter(
+          (o) =>
+            o.order_number.toLowerCase().includes(query) ||
+            o.client_name.toLowerCase().includes(query) ||
+            o.qr_token.toLowerCase().includes(query)
+        )
+      : orders.filter((o) =>
+          filter === 'queue'
+            ? o.status === 'ready' || o.status === 'new'
+            : filter === 'today'
+            ? o.status === 'issued' && isToday(o.issued_at)
+            : o.status === filter
+        );
+    return [...list].sort((a, b) => (statusRank[a.status] ?? 9) - (statusRank[b.status] ?? 9));
+  }, [orders, filter, query]);
+  const page = useListPart(displayedOrders, `${filter}|${query}`);
 
   useEffect(() => {
     setActiveIndex(0);
     setNavigated(false);
-  }, [queueTab, qrInput]);
-  const highlightIdx = navigated || qrInput.trim() ? activeIndex : -1;
+  }, [filter, search]);
+  const highlightIdx = navigated || query ? activeIndex : -1;
+  /** Нажали на показатель: только эти накладные; ещё раз — снова вся очередь */
+  const toggleFilter = (next: QueueFilter) => {
+    setSearch('');
+    setFilter((f) => (f === next || (next === 'today' && f === 'issued') ? 'queue' : next));
+  };
 
   // Пока накладная открыта, продавец мог принять оплату или офис — отменить её: обновляем экран
   const activeRef = useRef<ActiveData | null>(null);
@@ -189,7 +188,7 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
 
   // Накладную открыли сканом QR: если она уже выдана — громко предупреждаем
   const openScannedOrder = (res: OrderData) => {
-    setQrInput('');
+    setSearch('');
     setLastScan(null);
     const issued = res.order.status === 'issued';
     setActiveData({ ...res, warnIssued: issued });
@@ -221,9 +220,9 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
         showScanResult({
           ok: true,
           itemId: res.scanned_item_id,
-          text: item
-            ? `${item.product_name} · ${item.picked_qty} из ${item.qty}${res.scanned_units > 1 ? ` (коробка +${res.scanned_units})` : ''}`
-            : 'Принято'
+          text: item ? item.product_name : 'Принято',
+          // Скан коробки сразу добавляет несколько штук — это должно быть видно
+          count: item ? `${res.scanned_units > 1 ? `+${res.scanned_units}, ` : ''}${item.picked_qty} из ${item.qty}` : undefined
         });
       } catch (err) {
         // Это может быть номер другой накладной, например «1002»
@@ -266,14 +265,14 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
       e.preventDefault();
       // Первое нажатие только показывает текущую строку, дальше — шаг вниз
       if (highlightIdx < 0) setNavigated(true);
-      else setActiveIndex((i) => Math.min(displayedOrders.length - 1, i + 1));
+      else setActiveIndex((i) => Math.min(page.shown.length - 1, i + 1));
     } else if (e.key === 'ArrowUp' && displayedOrders.length > 0) {
       e.preventDefault();
       if (highlightIdx < 0) setNavigated(true);
       else setActiveIndex((i) => Math.max(0, i - 1));
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      const trimmed = qrInput.trim();
+      const trimmed = search.trim();
       if (trimmed && (looksLikeOrderCode(trimmed) || /^\d+$/.test(trimmed))) {
         handleCode(trimmed);
       } else if (highlightIdx >= 0 && displayedOrders[highlightIdx]) {
@@ -307,13 +306,12 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
     try {
       const res = await apiFetch<OrderData>(`/api/orders/${current.order.id}/issue`, {
         method: 'POST',
-        body: JSON.stringify({ issued_by: staff.trim() || 'Кладовщик' })
+        body: JSON.stringify({ issued_by: staff || 'Кладовщик' })
       });
       setActiveData({ ...res, warnIssued: false });
       setLastScan(null);
       feedbackOk();
       await onRefreshAll();
-      onNotify('success', `${res.order.order_number} выдана`, 'Остатки списаны');
     } catch (err) {
       feedbackError();
       if (err instanceof ApiError && err.code === 'ALREADY_ISSUED') {
@@ -325,13 +323,6 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
     } finally {
       setIssuing(false);
     }
-  };
-
-  const commitStaff = () => {
-    const name = staff.trim();
-    setStaff(name);
-    saveStaff(name);
-    if (name) setEditingStaff(false);
   };
 
   // ---------- Проверка накладной ----------
@@ -353,33 +344,28 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
       return (a.shelf || '').localeCompare(b.shelf || '', 'ru', { numeric: true });
     });
 
+    const open = !isIssued && !isCancelled;
+    const hasShelves = items.some((it) => it.shelf);
+
     return (
-      <div className="space-y-3 max-w-3xl mx-auto pb-4">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveData(null)}
-            className="t-btn-secondary !px-3 !bg-white !border !border-line hover:!bg-fill-2"
-            aria-label="К очереди"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            <span className="hidden sm:inline">Очередь</span>
-          </button>
+      <div className="screen-fill space-y-3">
+        <div className="flex items-start gap-3 px-1">
           <div className="min-w-0 flex-1">
-            <div className="text-[20px] font-bold tracking-tight leading-tight tabular-nums">{order.order_number}</div>
-            <div className="text-[13px] text-muted truncate">
-              {order.client_name} · {formatTenge(order.total_amount)}
+            <div className="text-[20px] font-bold leading-6 tracking-tight text-ink break-words line-clamp-2">{order.client_name}</div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[14px] text-muted tabular-nums">
+              <span className="text-[15px] font-semibold text-ink">{formatTenge(order.total_amount)}</span>
+              {!isUnpaid && !isCancelled && <OrderPayBadge order={order} />}
+              <span>{formatWhen(order.created_at)}</span>
             </div>
           </div>
-          {!isUnpaid && !isCancelled && <OrderPayBadge order={order} />}
           <button
             type="button"
             onClick={() => setInvoiceOpen(true)}
-            className="t-btn-secondary !px-3 !bg-white !border !border-line hover:!bg-fill-2"
-            aria-label="Печать накладной A4"
-            title="Печать A4"
+            className="bar-btn shrink-0"
+            aria-label="Напечатать накладную"
+            title="Напечатать накладную"
           >
-            <Printer className="h-4 w-4" />
+            <Printer className="h-5 w-5" />
           </button>
         </div>
 
@@ -387,21 +373,17 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
           <Banner variant="danger" size="lg" role="alert">
             <div className="text-[17px] font-bold text-danger">Уже выдана. Повторно не выдавать</div>
             <div className="text-[14px] text-ink mt-0.5">
-              {formatDateTime(order.issued_at)} · {order.issued_by || 'Кладовщик'}
+              {formatDateTime(order.issued_at)}, {order.issued_by || 'Кладовщик'}
             </div>
           </Banner>
         )}
 
         {isIssued && !warnIssued && (
-          <Banner
-            variant="success"
-            size="lg"
-            icon={<CheckCircle2 className="h-6 w-6 text-success" />}
-          >
-            <div className="text-[16px] font-semibold text-ink">Выдана</div>
-            <div className="text-[13px] text-muted">
-              {formatDateTime(order.issued_at)} · {order.issued_by || 'Кладовщик'}. Можно сканировать следующую накладную.
+          <Banner variant="success" size="lg" icon={<CheckCircle2 className="h-6 w-6 text-success" />}>
+            <div className="text-[16px] font-semibold text-ink">
+              Выдана {formatDateTime(order.issued_at)}, {order.issued_by || 'Кладовщик'}
             </div>
+            <div className="text-[13px] text-muted">Можно сканировать следующую накладную</div>
           </Banner>
         )}
 
@@ -411,7 +393,7 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
           </Banner>
         )}
 
-        {!isIssued && !isCancelled && isUnpaid && (
+        {open && isUnpaid && (
           <Banner variant="warning" size="lg" role="alert">
             <div className="text-[17px] font-bold text-warning">Не оплачена</div>
             <div className="text-[14px] text-ink mt-0.5">
@@ -420,187 +402,182 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
           </Banner>
         )}
 
-        {!isIssued && !isCancelled && (
-          <div className="t-panel p-4 sm:p-5 space-y-3">
-            <div className="flex items-end justify-between gap-3">
-              <div className="flex items-center gap-3">
+        {/* Телефон: сколько проверено, список, внизу под пальцем — результат скана и выдача. Компьютер: всё это в колонке справа */}
+        <div className={open ? 'pick-layout' : ''}>
+          {open && (
+            <div className="pick-side">
+              <div className="pick-progress flex items-center gap-3.5">
                 <CircleProgress
                   progress={totalUnits > 0 ? pickedUnits / totalUnits : 0}
-                  size={38}
-                  radius={15}
-                  strokeWidth={3.5}
+                  size={44}
+                  radius={18}
+                  strokeWidth={4}
                   indicatorClassName={allPicked ? 'text-success' : 'text-accent'}
                 />
-                <div>
+                <div className="min-w-0">
                   <div className="text-[13px] text-muted">Проверено</div>
-                  <div className="text-[28px] font-bold tracking-tight tabular-nums leading-none mt-1">
-                    {pickedUnits}
-                    <span className="text-muted"> из {totalUnits} шт</span>
+                  <div className="text-[26px] font-bold leading-8 tracking-tight tabular-nums">
+                    {pickedUnits} <span className="text-muted">из {totalUnits} шт</span>
                   </div>
                 </div>
               </div>
-              <button type="button" onClick={() => setScannerOpen(true)} className="t-btn-secondary">
-                <Camera className="h-4 w-4" />
-                Камера
-              </button>
-            </div>
-            <ProgressBar
-              label="Проверено товаров"
-              isLabelHidden
-              value={pickedUnits}
-              max={Math.max(1, totalUnits)}
-              variant={allPicked ? 'success' : 'accent'}
-            />
-            <div
-              key={lastScan ? `${lastScan.ok}-${lastScan.text}-${pickedUnits}` : 'idle'}
-              className={`rounded-[12px] px-3.5 py-3 text-[15px] font-medium flex items-center gap-2.5 ${
-                !lastScan
-                  ? 'bg-fill text-muted'
-                  : lastScan.ok
-                  ? 'bg-success-soft text-success line-added'
-                  : 'bg-danger-soft text-danger scan-error'
-              }`}
-              role="status"
-              aria-live="assertive"
-            >
-              {!lastScan ? (
-                <>
-                  <ScanLine className="h-5 w-5 shrink-0" />
-                  {allPicked ? 'Всё проверено, можно выдавать' : 'Сканируйте каждый товар: 1 скан = 1 шт'}
-                </>
-              ) : lastScan.ok ? (
-                <>
-                  <CheckCircle2 className="h-5 w-5 shrink-0" />
-                  <span className="min-w-0 truncate">{lastScan.text}</span>
-                </>
-              ) : (
-                <>
-                  <XCircle className="h-5 w-5 shrink-0" />
-                  <span className="min-w-0">{lastScan.text}</span>
-                </>
-              )}
-            </div>
-          </div>
-        )}
 
-        <ul className="t-panel overflow-hidden divide-y divide-line">
-          {sortedItems.map((it) => {
-            const done = it.picked_qty >= it.qty;
-            const flash = lastScan?.ok && lastScan.itemId === it.id;
-            const boxes = it.pack_size > 1 ? Math.floor(it.qty / it.pack_size) : 0;
-            const rem = boxes > 0 ? it.qty % it.pack_size : 0;
-            const locked = isIssued || isCancelled;
-            return (
-              <li
-                key={it.id}
-                className={`flex items-center gap-3 px-4 py-3 ${done && !locked ? 'bg-success-soft' : ''} ${flash ? 'line-added' : ''}`}
-              >
-                <span
-                  className="shrink-0 min-w-12 text-center rounded-[4px] bg-ink px-1.5 py-1 text-[12px] font-bold tracking-[0.02em] text-white tabular-nums"
-                  title="Полка"
+              <div className="pick-bar space-y-2.5" data-tour="pick-bar">
+                <div
+                  key={lastScan ? `${lastScan.ok}-${lastScan.text}-${pickedUnits}` : 'idle'}
+                  className={`min-h-11 rounded-[10px] px-3 py-2.5 text-[15px] font-medium flex items-center gap-2.5 ${
+                    !lastScan
+                      ? 'bg-fill text-muted'
+                      : lastScan.ok
+                      ? 'bg-success-soft text-success line-added'
+                      : 'bg-danger-soft text-danger scan-error'
+                  }`}
+                  role="status"
+                  aria-live="assertive"
                 >
-                  {it.shelf || '—'}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className={`text-[15px] font-semibold leading-snug ${done && !locked ? 'text-success' : 'text-ink'}`}>
-                    {it.product_name}
-                  </div>
-                  <div className="text-[12px] text-muted tabular-nums truncate">
-                    {it.barcode || 'Без штрихкода, отметьте вручную'}
-                    {boxes > 0 && (
-                      <span className="text-ink font-medium">
-                        {' '}
-                        · {boxes} кор.{rem > 0 ? ` + ${rem} шт` : ''}
+                  {!lastScan ? (
+                    <>
+                      <ScanLine className="h-5 w-5 shrink-0" />
+                      <span className="min-w-0">{allPicked ? 'Всё проверено, можно выдавать' : 'Сканируйте товар: 1 скан = 1 шт'}</span>
+                    </>
+                  ) : lastScan.ok ? (
+                    <>
+                      <CheckCircle2 className="h-5 w-5 shrink-0" />
+                      <span className="min-w-0 flex-1 truncate">{lastScan.text}</span>
+                      {lastScan.count && <span className="shrink-0 font-bold tabular-nums">{lastScan.count}</span>}
+                    </>
+                  ) : (
+                    <>
+                      <XCircle className="h-5 w-5 shrink-0" />
+                      <span className="min-w-0">{lastScan.text}</span>
+                    </>
+                  )}
+                </div>
+                <div className="flex gap-2">
+                  {!allPicked && (
+                    <button
+                      type="button"
+                      onClick={() => setScannerOpen(true)}
+                      aria-label="Сканировать товар камерой"
+                      title="Сканировать камерой"
+                      className="t-btn-secondary shrink-0 !h-[52px] !w-[52px] !px-0 !rounded-[14px]"
+                    >
+                      <Camera className="h-6 w-6" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={!canIssue || issuing}
+                    onClick={issueOrder}
+                    className={`t-btn-primary min-w-0 flex-1 !h-[52px] !text-[17px] !rounded-[14px] ${canIssue && !issuing ? 'btn-ready' : ''}`}
+                  >
+                    {canIssue && <PackageCheck className="h-5 w-5" />}
+                    {issuing
+                      ? 'Выдаём…'
+                      : isUnpaid
+                      ? 'Сначала оплата'
+                      : allPicked
+                      ? 'Выдать клиенту'
+                      : `Осталось ${leftUnits} шт`}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className={open ? 'pick-list space-y-3' : ''} data-tour={open ? 'pick-list' : undefined}>
+            <ul className="t-panel overflow-hidden divide-y divide-line">
+              {sortedItems.map((it) => {
+                const done = it.picked_qty >= it.qty;
+                const flash = lastScan?.ok && lastScan.itemId === it.id;
+                const boxes = it.pack_size > 1 ? Math.floor(it.qty / it.pack_size) : 0;
+                const rem = boxes > 0 ? it.qty % it.pack_size : 0;
+                return (
+                  <li
+                    key={it.id}
+                    className={`flex items-center gap-3 px-3.5 sm:px-4 py-3 ${done && open ? 'bg-success-soft' : ''} ${flash ? 'line-added' : ''}`}
+                  >
+                    {hasShelves && (
+                      <span
+                        className="shrink-0 min-w-12 max-w-20 truncate text-center rounded-[4px] bg-ink px-1.5 py-1 text-[12px] font-bold tracking-[0.02em] text-white tabular-nums"
+                        title="Полка"
+                      >
+                        {it.shelf || '—'}
                       </span>
                     )}
-                  </div>
-                </div>
-                {!locked && it.picked_qty > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setPicked(it, it.picked_qty - 1)}
-                    className="h-10 w-10 shrink-0 rounded-full bg-fill text-ink flex items-center justify-center cursor-pointer hover:bg-line"
-                    aria-label={`Убрать 1 шт: ${it.product_name}`}
-                    title="Убрать лишний скан"
-                  >
-                    <Minus className="h-4 w-4" />
-                  </button>
-                )}
-                <div className="shrink-0 text-right tabular-nums min-w-[64px]">
-                  {done || locked ? (
-                    <span className={`inline-flex items-center gap-1 text-[17px] font-bold ${locked ? 'text-ink' : 'text-success'}`}>
-                      {!locked && <CheckCircle2 className="h-5 w-5" />}
-                      {it.qty}
-                    </span>
-                  ) : (
-                    <span className="text-[17px] font-bold">
-                      <span className={it.picked_qty > 0 ? 'text-accent' : 'text-muted'}>{it.picked_qty}</span>
-                      <span className="text-ink"> / {it.qty}</span>
-                    </span>
-                  )}
-                  <div className="text-[11px] text-muted">{it.unit}</div>
-                </div>
-                {!locked && !it.barcode && !done && (
-                  <button type="button" onClick={() => setPicked(it, it.qty)} className="t-btn-secondary t-btn-sm shrink-0">
-                    Отметить
-                  </button>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+                    <div className="min-w-0 flex-1">
+                      <div className={`text-[15px] font-semibold leading-snug ${done && open ? 'text-success' : 'text-ink'}`}>
+                        {showName(it.product_name)}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap gap-x-3 text-[13px] text-muted tabular-nums">
+                        {boxes > 0 && (
+                          <span className="font-medium text-ink">
+                            {boxes} кор.{rem > 0 ? ` и ${rem} шт` : ''}
+                          </span>
+                        )}
+                        <span>{it.barcode || (open ? 'Без штрихкода, отметьте вручную' : 'Без штрихкода')}</span>
+                      </div>
+                    </div>
+                    {open && it.picked_qty > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setPicked(it, it.picked_qty - 1)}
+                        className="h-11 w-11 shrink-0 rounded-full bg-fill text-ink flex items-center justify-center cursor-pointer hover:bg-line"
+                        aria-label={`Убрать 1 шт: ${it.product_name}`}
+                        title="Убрать лишний скан"
+                      >
+                        <Minus className="h-4 w-4" />
+                      </button>
+                    )}
+                    <div className="shrink-0 text-right tabular-nums min-w-[56px]">
+                      {done || !open ? (
+                        <span className={`inline-flex items-center gap-1 text-[17px] font-bold ${open ? 'text-success' : 'text-ink'}`}>
+                          {open && <CheckCircle2 className="h-5 w-5" />}
+                          {it.qty}
+                        </span>
+                      ) : (
+                        <span className="text-[17px] font-bold whitespace-nowrap">
+                          <span className={it.picked_qty > 0 ? 'text-accent' : 'text-muted'}>{it.picked_qty}</span>
+                          <span className="text-ink"> / {it.qty}</span>
+                        </span>
+                      )}
+                      <div className="text-[12px] text-muted">{it.unit}</div>
+                    </div>
+                    {open && !it.barcode && !done && (
+                      <button type="button" onClick={() => setPicked(it, it.qty)} className="t-btn-secondary t-btn-sm shrink-0">
+                        Отметить
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
 
-        {!isIssued && !isCancelled && (
-          <div className="sticky bottom-[calc(3.5rem+env(safe-area-inset-bottom,0px))] lg:bottom-3 z-20 -mx-3 sm:mx-0">
-            <div className="bg-white sm:rounded-[18px] border-t border-line sm:border-0 px-4 py-3 shadow-[0_-6px_20px_rgba(0,0,0,0.06)] space-y-2.5">
-              {editingStaff ? (
-                <input
-                  aria-label="Кто выдаёт"
-                  value={staff}
-                  onChange={(e) => setStaff(e.target.value)}
-                  onBlur={commitStaff}
-                  onKeyDown={(e) => {
-                    // Enter снимает фокус: следующий скан товара не попадёт в это поле
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      (e.target as HTMLInputElement).blur();
-                    }
-                  }}
-                  placeholder="Ваше имя"
-                  className="t-input w-full"
-                />
-              ) : (
-                <div className="flex items-center justify-between gap-2 text-[14px]">
-                  <span className="text-muted truncate">
-                    Выдаёт: <span className="text-ink font-medium">{staff}</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setEditingStaff(true)}
-                    className="text-accent font-medium cursor-pointer shrink-0"
-                  >
-                    Сменить
-                  </button>
-                </div>
-              )}
-              <button
-                type="button"
-                disabled={!canIssue || issuing}
-                onClick={issueOrder}
-                className={`t-btn-primary w-full !h-[52px] !text-[17px] !rounded-[14px] ${canIssue && !issuing ? 'btn-ready' : ''}`}
-              >
-                <PackageCheck className="h-5 w-5" />
-                {issuing
-                  ? 'Выдаём…'
-                  : isUnpaid
-                  ? 'Сначала оплата у продавца'
-                  : allPicked
-                  ? 'Выдать клиенту'
-                  : `Осталось проверить ${leftUnits} шт`}
-              </button>
-            </div>
+            {open && !acc.staff && (
+              <FormGroup>
+                <FormRow label="Кто выдаёт">
+                  <input
+                    value={staffDraft}
+                    maxLength={60}
+                    placeholder="Ваше имя"
+                    className="t-input w-full"
+                    onChange={(e) => {
+                      setStaffDraft(e.target.value);
+                      saveStaff(e.target.value.trim());
+                    }}
+                    onKeyDown={(e) => {
+                      // Enter снимает фокус: следующий скан товара не попадёт в это поле
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        (e.target as HTMLInputElement).blur();
+                      }
+                    }}
+                  />
+                </FormRow>
+              </FormGroup>
+            )}
           </div>
-        )}
+        </div>
 
         <BarcodeScannerModal
           open={scannerOpen}
@@ -616,7 +593,6 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
           items={items}
           client={client}
           settings={settings}
-          onSettingsSaved={() => void onRefreshAll()}
           onClose={() => setInvoiceOpen(false)}
           onNotify={(title, detail) => onNotify('info', title, detail)}
         />
@@ -626,54 +602,72 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
 
   // ---------- Очередь ----------
   return (
-    <div className="space-y-3">
+    <div className="screen-fill space-y-3">
       <div className="kpi-strip grid-cols-3" data-tour="wh-kpi">
         <KpiCard
           label="К выдаче"
           value={String(kpis.ready)}
           hint="Оплачены"
-          progress={pendingOrders.length > 0 ? kpis.ready / pendingOrders.length : undefined}
+          selected={!query && filter === 'ready'}
+          onClick={() => toggleFilter('ready')}
         />
         <KpiCard
           label="Ждут оплаты"
           value={String(kpis.waiting)}
           hint="Выдавать нельзя"
           tone={kpis.waiting > 0 ? 'warning' : 'default'}
+          selected={!query && filter === 'new'}
+          onClick={() => toggleFilter('new')}
         />
-        <KpiCard label="Выдано сегодня" value={String(kpis.issuedToday)} />
+        <KpiCard
+          label="Выдано сегодня"
+          value={String(kpis.issuedToday)}
+          hint={kpis.issued > 0 ? `Всего ${kpis.issued.toLocaleString('ru-RU')}` : undefined}
+          selected={!query && (filter === 'today' || filter === 'issued')}
+          onClick={() => toggleFilter('today')}
+        />
       </div>
 
       <div className="t-toolbar">
-        <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
-          <SegmentedControl
-            label="Очередь выдачи со склада"
-            size="md"
-            value={queueTab}
-            onChange={(v) => setQueueTab(v as 'pending' | 'issued')}
-          >
-            <SegmentedControlItem value="pending" label={`Очередь (${pendingOrders.length})`} />
-            <SegmentedControlItem value="issued" label={`Выдано (${issuedOrders.length})`} />
-          </SegmentedControl>
-
-          <div className="relative flex-1 min-w-[220px] max-w-md" data-tour="wh-scan">
-            <QrCode className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              ref={qrInputRef}
-              type="search"
-              value={qrInput}
-              onChange={(e) => setQrInput(e.target.value)}
-              onKeyDown={handleQueueKeyDown}
-              aria-label="QR или номер накладной"
-              placeholder="QR или номер накладной"
-              className="t-input w-full !pl-9"
-            />
-          </div>
+        <div className="relative flex-1 min-w-0" data-tour="wh-scan">
+          <Search className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            ref={searchRef}
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={handleQueueKeyDown}
+            aria-label="Номер накладной или клиент"
+            placeholder="Номер накладной или клиент"
+            className="t-input w-full !pl-9"
+          />
         </div>
 
-        <button type="button" onClick={() => setScannerOpen(true)} className="t-btn-primary" data-tour="wh-camera">
-          <Camera className="h-4 w-4" />
-          Сканировать QR
-        </button>
+        {!isPhone && (
+          <Select<QueueFilter>
+            ariaLabel="Какие накладные показать"
+            value={filter}
+            onChange={(v) => {
+              setSearch('');
+              setFilter(v);
+            }}
+            className="w-[180px]"
+            options={QUEUE_FILTERS}
+          />
+        )}
+
+        {(!isPhone || tsd) && (
+          <button
+            type="button"
+            onClick={() => setScannerOpen(true)}
+            aria-label="Сканировать QR накладной"
+            className="t-btn-primary max-sm:!w-12 max-sm:!px-0"
+            data-tour="wh-camera"
+          >
+            <QrCode className="h-5 w-5 sm:h-4 sm:w-4" />
+            <span className="max-sm:hidden">Сканировать QR</span>
+          </button>
+        )}
       </div>
 
       <div className="t-panel overflow-hidden" data-tour="wh-list">
@@ -683,7 +677,7 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
               <tr>
                 <th className="text-left">Накладная</th>
                 <th className="text-left">Клиент</th>
-                <th className="text-left max-xl:hidden">{queueTab === 'issued' ? 'Выдана' : 'Создана'}</th>
+                <th className="text-left max-xl:hidden">Время</th>
                 <th className="text-right max-xl:hidden">Товаров</th>
                 <th className="text-left">Статус</th>
                 <th className="text-right">Сумма</th>
@@ -693,17 +687,25 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
             <tbody>
               {displayedOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="text-center !py-10 text-[14px] text-muted">
-                    {qrInput.trim()
-                      ? 'Ничего не найдено'
-                      : queueTab === 'pending'
-                      ? 'Очередь пуста'
-                      : 'Пока ничего не выдано'}
+                  <td colSpan={7} className="text-center !py-12 text-[14px] text-muted">
+                    {query ? (
+                      'Ничего не найдено'
+                    ) : filter === 'today' || filter === 'issued' ? (
+                      'Сегодня ещё ничего не выдали'
+                    ) : (
+                      <>
+                        <div className="text-[16px] font-semibold text-ink">
+                          {filter === 'new' ? 'Все накладные оплачены' : 'Выдавать нечего'}
+                        </div>
+                        <div className="mt-1">Новая накладная появится здесь сама</div>
+                      </>
+                    )}
                   </td>
                 </tr>
               ) : (
-                displayedOrders.map((o, idx) => {
+                page.shown.map((o, idx) => {
                   const st = orderStatusMeta(o.status);
+                  const when = formatWhen(o.status === 'issued' ? o.issued_at : o.created_at);
                   return (
                     <tr
                       key={o.id}
@@ -717,45 +719,41 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
                     >
                       <td className="font-semibold text-ink tabular-nums whitespace-nowrap max-sm:hidden">
                         {o.order_number}
-                        <div className="xl:hidden text-[12px] font-normal text-muted">
-                          {formatWhen(queueTab === 'issued' ? o.issued_at : o.created_at)}
-                        </div>
+                        <div className="xl:hidden text-[12px] font-normal text-muted">{when}</div>
                       </td>
-                      <td className="w-full max-w-0 max-sm:!py-2.5">
-                        <div className="sm:hidden text-[12px] text-muted tabular-nums">
-                          {o.order_number} · {formatWhen(queueTab === 'issued' ? o.issued_at : o.created_at)}
+                      <td className="w-full max-w-0">
+                        <div className="sm:hidden flex gap-x-2 text-[12px] text-muted tabular-nums">
+                          <span>{o.order_number}</span>
+                          <span>{when}</span>
                         </div>
                         <div className="truncate text-ink max-sm:font-semibold">{o.client_name}</div>
                         <div className="max-sm:hidden xl:hidden text-[12px] text-muted tabular-nums">{o.total_qty || 0} шт</div>
                         <div className="sm:hidden mt-1 flex items-center gap-2 text-[13px] text-muted tabular-nums">
                           <span className={`t-badge ${st.badgeClass}`}>{st.label}</span>
-                          <PayIcon mode={payIconModeOfOrder(o)} className="h-4 w-4" />
                           {o.total_qty || 0} шт
                         </div>
                       </td>
-                      <td data-l={queueTab === 'issued' ? 'Выдана' : 'Создана'} className="text-[13px] text-muted tabular-nums whitespace-nowrap max-xl:hidden">
-                        {formatWhen(queueTab === 'issued' ? o.issued_at : o.created_at)}
-                      </td>
-                      <td data-l="Товаров" className="text-right text-[13px] text-muted tabular-nums whitespace-nowrap max-xl:hidden">
-                        {o.total_qty || 0} шт
-                      </td>
-                      <td data-l="Статус" className="max-sm:hidden">
+                      <td className="text-[13px] text-muted tabular-nums whitespace-nowrap max-xl:hidden">{when}</td>
+                      <td className="text-right text-[13px] text-muted tabular-nums whitespace-nowrap max-xl:hidden">{o.total_qty || 0} шт</td>
+                      <td className="max-sm:hidden">
                         <span className={`t-badge ${st.badgeClass} whitespace-nowrap`}>{st.label}</span>
                       </td>
-                      <td data-l="Сумма" className="text-right font-semibold tabular-nums text-ink whitespace-nowrap max-sm:hidden">
+                      <td className="text-right font-semibold tabular-nums text-ink whitespace-nowrap max-sm:hidden">
                         <span className="inline-flex items-center justify-end gap-1.5" title={paymentMeta(o).label}>
                           <PayIcon mode={payIconModeOfOrder(o)} className="h-4 w-4" />
                           {formatTenge(o.total_amount)}
                         </span>
                       </td>
                       <td className="text-right whitespace-nowrap">
+                        {/* Телефон и планшет: строка открывается касанием, кнопка не нужна — только стрелка, как в списках iOS */}
+                        <ChevronRight className="lg:hidden h-5 w-5 text-faint inline-block" aria-hidden="true" />
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             openOrderById(o.id);
                           }}
-                          className={o.status === 'ready' ? 't-btn-primary t-btn-sm' : 't-btn-secondary t-btn-sm'}
+                          className={`max-lg:!hidden t-btn-secondary t-btn-sm ${o.status === 'ready' ? 'is-tint' : ''}`}
                         >
                           {o.status === 'ready' ? 'Проверить' : 'Открыть'}
                         </button>
@@ -764,10 +762,40 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
                   );
                 })
               )}
+              <MoreRow rest={page.rest} onMore={page.more} colSpan={7} />
+              {/* На телефоне списка фильтров нет: вся история выдачи открывается отсюда */}
+              {isPhone && !query && filter === 'today' && kpis.issued > kpis.issuedToday && (
+                <tr>
+                  <td colSpan={7} className="!p-0">
+                    <button
+                      type="button"
+                      onClick={() => setFilter('issued')}
+                      className="h-12 w-full text-[15px] font-medium text-accent cursor-pointer"
+                    >
+                      Все выданные накладные
+                    </button>
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
       </div>
+
+      {/* Телефон: главное действие склада — внизу, под большим пальцем */}
+      {isPhone && !tsd && (
+        <div className="screen-bar">
+          <button
+            type="button"
+            onClick={() => setScannerOpen(true)}
+            className="t-btn-primary thumb-btn w-full"
+            data-tour="wh-camera"
+          >
+            <QrCode className="h-5 w-5" />
+            Сканировать QR накладной
+          </button>
+        </div>
+      )}
 
       <BarcodeScannerModal
         open={scannerOpen}

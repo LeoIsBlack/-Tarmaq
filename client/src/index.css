@@ -67,6 +67,8 @@
 
 /* Короткие имена для CSS ниже — ссылаются на палитру */
 :root {
+  /* Плавающее нижнее меню телефона: высота 64 + отступ 8 снизу. Всё, что «стоит» над ним, — выше на это расстояние */
+  --tabbar-clear: calc(80px + env(safe-area-inset-bottom, 0px));
   --bg-main: var(--color-fill);
   --surface: var(--color-surface);
   --fill: var(--color-fill);
@@ -101,6 +103,8 @@
     -webkit-font-smoothing: antialiased;
     letter-spacing: 0;
     font-feature-settings: "tnum" 0;
+    /* «Масло Шедевр 1 л»: последнее короткое слово не остаётся на строке одно. Старый ТСД просто переносит как раньше */
+    text-wrap: pretty;
   }
   :focus-visible {
     outline: 3px solid color-mix(in srgb, var(--color-accent) 35%, transparent);
@@ -122,6 +126,101 @@
     box-shadow: none;
   }
 
+  /* Липкая панель внизу: лежит над списком, поэтому у неё есть тень */
+  .sticky-bar {
+    box-shadow: 0 0 0 1px rgba(15, 30, 54, 0.06), 0 8px 24px rgba(15, 30, 54, 0.16);
+  }
+  /* Главное действие экрана на телефоне: внизу, под большим пальцем */
+  .thumb-btn {
+    height: 56px !important;
+    border-radius: 16px !important;
+    font-size: 17px !important;
+    box-shadow: 0 8px 24px rgba(15, 30, 54, 0.18);
+  }
+  /* Телефон и планшет: раздел занимает всю высоту, поэтому нижняя кнопка всегда стоит у меню —
+     и под длинным списком, и под коротким */
+  @media (max-width: 1023.98px) {
+    .screen-fill {
+      display: flex;
+      flex-direction: column;
+      flex: 1 1 auto;
+    }
+    .screen-bar {
+      position: sticky;
+      bottom: var(--tabbar-clear);
+      z-index: 20;
+      margin-top: auto;
+      /* У страницы снизу запас 20 px: без этого в конце прокрутки кнопка подскакивала бы */
+      margin-bottom: -20px;
+    }
+  }
+
+  /* Накладная на складе. Телефон: сколько проверено — сверху, затем список, выдача — липкой панелью внизу.
+     Компьютер: счётчик и выдача — одной панелью справа, список прокручивается рядом */
+  .pick-layout {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    gap: 12px;
+  }
+  .pick-side {
+    display: contents;
+  }
+  .pick-progress,
+  .pick-bar {
+    background-color: var(--surface);
+    border-radius: 14px;
+    padding: 12px;
+  }
+  .pick-progress {
+    order: 1;
+  }
+  .pick-list {
+    order: 2;
+    min-width: 0;
+  }
+  .pick-bar {
+    order: 3;
+    position: sticky;
+    bottom: var(--tabbar-clear);
+    z-index: 20;
+    margin-top: auto;
+    margin-bottom: -20px;
+    box-shadow: 0 0 0 1px rgba(15, 30, 54, 0.06), 0 8px 24px rgba(15, 30, 54, 0.16);
+  }
+  @media (min-width: 1024px) {
+    .pick-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 340px;
+      align-items: start;
+      gap: 16px;
+    }
+    .pick-side {
+      display: block;
+      order: 2;
+      position: sticky;
+      top: 80px;
+      background-color: var(--surface);
+      border: 1px solid var(--color-line);
+      border-radius: 14px;
+      padding: 16px;
+    }
+    .pick-progress,
+    .pick-bar {
+      padding: 0;
+      border-radius: 0;
+    }
+    .pick-bar {
+      position: static;
+      box-shadow: none;
+      margin-top: 16px;
+      margin-bottom: 0;
+    }
+    .pick-list {
+      order: 1;
+    }
+  }
+
   /* Сводка: показатели в одной полосе через тонкие разделители, а не россыпь карточек */
   .kpi-strip {
     display: grid;
@@ -134,6 +233,13 @@
   .kpi-strip > .t-panel {
     border: 0;
     border-radius: 0;
+  }
+
+  @media (max-width: 640px) {
+    /* Рамка именно убрана, а не прозрачна: под ней видна серая подложка разделителей */
+    .kpi-strip {
+      border-width: 0;
+    }
   }
 
   /* Наклейка полки — как на стеллаже: графит, белый текст */
@@ -175,6 +281,7 @@
     padding: 0 12px;
     font-size: 15px;
     color: var(--text-primary);
+    text-overflow: ellipsis;
     transition: background-color 0.15s, border-color 0.15s, box-shadow 0.15s;
   }
   .t-select {
@@ -189,6 +296,427 @@
     background-color: var(--surface);
     border-color: var(--accent);
     box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent) 15%, transparent);
+  }
+
+  .t-select.is-open {
+    background-color: var(--surface);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent) 15%, transparent);
+  }
+
+  /* ───── Формы, как в «Настройках» iPhone ─────
+     Белые группы на бетоне. В строке подпись слева, значение справа; линия между строками начинается от подписи.
+     Поле в строке без своей рамки: нажать можно в любое место, активная строка чуть темнее. */
+  .form-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+  .form-group-title {
+    padding: 0 16px 7px;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 18px;
+    color: var(--text-secondary);
+  }
+  .form-group-note {
+    padding: 7px 16px 0;
+    font-size: 13px;
+    line-height: 18px;
+    color: var(--text-secondary);
+  }
+  .form-box {
+    border-radius: 14px;
+    background-color: var(--surface);
+    overflow: hidden;
+  }
+  .form-row,
+  .form-more,
+  .form-item,
+  .form-choice {
+    position: relative;
+  }
+  .form-box > * + .form-row::before,
+  .form-box > * + .form-more::before,
+  .form-box > * + .form-item::before,
+  .form-box > * + .form-choice::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 16px;
+    right: 0;
+    height: 1px;
+    background-color: var(--color-line);
+  }
+  .form-row-line {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 46px;
+    padding: 0 16px;
+  }
+  .form-row-label {
+    flex: 0 1 auto;
+    max-width: 58%;
+    padding: 8px 0;
+    font-size: 15px;
+    line-height: 20px;
+    color: var(--text-primary);
+  }
+  .form-row-control {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  /* «− 5 +» и переключатель не сжимаются, всё остальное место — подписи */
+  .form-row-control:has(> .stepper),
+  .form-row-control:has(> .astryx-switch-field) {
+    flex: none;
+  }
+  .form-row-label:has(+ .form-row-control > .stepper),
+  .form-row-label:has(+ .form-row-control > .astryx-switch-field) {
+    flex: 1 1 0;
+    max-width: none;
+  }
+  .form-row-note {
+    padding: 0 16px 11px;
+    margin-top: -3px;
+    font-size: 13px;
+    line-height: 18px;
+    color: var(--text-secondary);
+  }
+  .form-row .t-input,
+  .form-row .t-select {
+    height: 46px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background-color: transparent;
+    box-shadow: none;
+    font-size: 15px;
+    text-align: right;
+  }
+  .form-row .t-select {
+    justify-content: flex-end !important;
+    font-weight: 400;
+    color: var(--text-secondary);
+  }
+  .form-row:focus-within {
+    background-color: var(--color-row-hover);
+  }
+  .form-row-line:focus-within > .form-row-label {
+    color: var(--accent);
+  }
+  .form-row :is(.t-input, .t-select):focus-visible {
+    outline: none;
+  }
+  .form-row-stacked .form-row-line {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    padding-top: 9px;
+    padding-bottom: 6px;
+  }
+  .form-row-stacked .form-row-label {
+    max-width: none;
+    padding: 0;
+    font-size: 13px;
+    line-height: 18px;
+    color: var(--text-secondary);
+  }
+  .form-row-stacked .form-row-control {
+    justify-content: flex-start;
+  }
+  .form-row-stacked .t-input,
+  .form-row-stacked .t-select {
+    height: 30px;
+    text-align: left;
+  }
+  .form-row-stacked .t-select {
+    justify-content: space-between !important;
+  }
+  .form-row-stacked textarea.t-input {
+    height: auto;
+    padding: 4px 0;
+  }
+  .form-more {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 46px;
+    padding: 0 16px;
+    font-size: 15px;
+    text-align: left;
+    cursor: pointer;
+  }
+  /* Строка списка внутри группы: две строки текста слева, значение справа */
+  .form-item,
+  .form-choice {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 52px;
+    padding: 9px 16px;
+    text-align: left;
+  }
+  /* Выбор одного из нескольких: галочка справа */
+  .form-choice {
+    cursor: pointer;
+  }
+  @media (hover: hover) {
+    .form-more:hover,
+    .form-choice:hover {
+      background-color: var(--color-row-hover);
+    }
+  }
+  .form-more:focus-visible,
+  .form-choice:focus-visible {
+    outline: none;
+    background-color: var(--accent-soft);
+  }
+  .form-choice[aria-checked='true'] .form-choice-check {
+    opacity: 1;
+  }
+  .form-choice-check {
+    flex: none;
+    color: var(--accent);
+    opacity: 0;
+  }
+
+  /* Номер телефона: «+7» стоит рядом с полем, вводятся только 10 цифр */
+  .phone-field {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: 100%;
+  }
+  .phone-prefix {
+    position: absolute;
+    left: 12px;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+  .phone-field .t-input {
+    width: 100%;
+    padding-left: 38px;
+  }
+  .form-row .phone-field {
+    justify-content: flex-end;
+    gap: 5px;
+  }
+  .form-row .phone-prefix {
+    position: static;
+    color: var(--text-primary);
+  }
+  /* Цифры одной ширины: любой номер занимает ровно это место, без пустоты справа и без обрезанной последней цифры */
+  .form-row .phone-field .t-input {
+    width: 7.6em;
+    padding-left: 0;
+    text-align: left;
+    font-feature-settings: "tnum" 1;
+  }
+
+  /* Показать пароль: глаз внутри поля справа */
+  .pw-eye {
+    position: absolute;
+    right: 4px;
+    width: 36px;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 999px;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+  .form-row .pw-eye {
+    right: -8px;
+  }
+  .form-row .t-input.has-eye {
+    padding-right: 34px;
+  }
+  .t-input.has-eye {
+    padding-right: 42px;
+  }
+
+  /* Количество: − число + */
+  .stepper {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex: none;
+  }
+  .stepper > button,
+  .round-step {
+    flex: none;
+    width: 36px;
+    height: 36px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 999px;
+    background-color: var(--accent-soft);
+    color: var(--accent);
+    cursor: pointer;
+    transition: transform 0.16s var(--ease-ios), background-color 0.15s;
+  }
+  :is(.stepper > button, .round-step):active:not(:disabled) {
+    transform: scale(0.9);
+    background-color: var(--color-accent-soft-2);
+  }
+  :is(.stepper > button, .round-step):disabled {
+    background-color: var(--fill);
+    color: var(--color-faint);
+    cursor: default;
+  }
+  .stepper > input {
+    width: 72px;
+    height: 40px;
+    border-radius: 8px;
+    background-color: transparent;
+    text-align: center;
+    font-size: 19px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary);
+  }
+  .stepper > input:focus {
+    outline: none;
+    background-color: var(--fill);
+  }
+
+  /* Показатель-фильтр: нажали на число — в списке ровно эти строки */
+  .kpi-filter {
+    cursor: pointer;
+    transition: background-color 0.18s;
+  }
+  @media (hover: hover) {
+    .kpi-filter:hover {
+      background-color: var(--color-row-hover);
+    }
+  }
+  .kpi-filter:focus-visible {
+    outline-offset: -3px;
+  }
+  .kpi-filter.is-selected,
+  .kpi-filter.is-selected:hover {
+    background-color: var(--color-navy);
+  }
+
+  /* Название товара в листе «Новый товар»: выглядит заголовком, но это поле. Пустое — серое, как все поля */
+  .name-field {
+    position: relative;
+    display: block;
+    border-radius: 10px;
+    background-color: var(--fill);
+    cursor: text;
+    transition: background-color 0.15s;
+  }
+  /* Есть название — текст встаёт вровень с фото, поле видно только при правке */
+  .name-field.has-value {
+    margin: -5px -8px 0;
+    background-color: transparent;
+  }
+  .name-field > textarea {
+    display: block;
+    width: 100%;
+    padding: 5px 8px;
+    border-radius: 10px;
+    background: transparent;
+    font-size: 19px;
+    font-weight: 700;
+    line-height: 25px;
+    letter-spacing: -0.01em;
+    color: var(--text-primary);
+    resize: none;
+    overflow: hidden;
+  }
+  .name-field > textarea::placeholder {
+    color: var(--color-faint);
+    font-weight: 600;
+  }
+  .name-field > textarea:focus {
+    outline: none;
+  }
+  .name-field:has(> textarea:read-only) {
+    background-color: transparent;
+    cursor: default;
+  }
+  .name-field.has-value > textarea {
+    padding-right: 30px;
+  }
+  .name-field:focus-within {
+    background-color: var(--fill);
+  }
+  .name-field-pencil {
+    position: absolute;
+    right: 8px;
+    top: 10px;
+    color: var(--color-faint);
+    pointer-events: none;
+  }
+  .name-field:focus-within .name-field-pencil {
+    display: none;
+  }
+  /* Фото из справочника проявляется, а не выскакивает */
+  .photo-in {
+    animation: ios-fade-in 0.35s var(--ease-ios);
+  }
+
+  /* Наклейка со штрихкодом: какой код прочитан. Пока ищем товар, по полоскам идёт луч сканера */
+  .code-strip {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .code-bars {
+    position: relative;
+    flex: none;
+    height: 26px;
+    color: var(--text-primary);
+    transition: color 0.25s;
+  }
+  .code-bars svg {
+    display: block;
+    height: 26px;
+    width: auto;
+  }
+  .code-bars.is-reading {
+    color: var(--color-line-strong);
+  }
+  .code-beam {
+    position: absolute;
+    inset: 0;
+    color: var(--accent);
+    clip-path: inset(0 100% 0 0);
+    animation: code-beam 1.1s ease-in-out infinite;
+  }
+  @keyframes code-beam {
+    0% { clip-path: inset(0 100% 0 0); }
+    50% { clip-path: inset(0 25% 0 25%); }
+    100% { clip-path: inset(0 0 0 100%); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .code-beam {
+      animation: none;
+      display: none;
+    }
+    .photo-in {
+      animation: none;
+    }
+    .stepper > button,
+    .round-step,
+    .code-bars,
+    .kpi-filter {
+      transition: none;
+    }
   }
 
   .t-label {
@@ -240,6 +768,14 @@
   .t-btn-secondary:hover:not(:disabled) {
     background-color: var(--fill-hover);
   }
+  /* Действие в строке списка: синее, но тихое — таких в списке десяток, а главная кнопка на экране одна */
+  .t-btn-secondary.is-tint {
+    background-color: var(--accent-soft);
+    color: var(--accent);
+  }
+  .t-btn-secondary.is-tint:hover:not(:disabled) {
+    background-color: var(--color-accent-soft-2);
+  }
   /* Включённый фильтр: та же кнопка, тот же размер — только цвет статуса */
   .t-btn-secondary.is-on-danger,
   .t-btn-secondary.is-on-danger:hover:not(:disabled) {
@@ -281,6 +817,12 @@
   .t-btn-danger:disabled {
     opacity: 0.4;
     cursor: not-allowed;
+  }
+  /* Главное действие экрана на телефоне: крупная, на всю ширину */
+  .t-btn-lg {
+    height: 52px !important;
+    border-radius: 14px !important;
+    font-size: 17px !important;
   }
   .t-btn-sm {
     height: 32px !important;
@@ -368,6 +910,30 @@
     .modal-nudge-a,
     .modal-nudge-b { animation: none; }
   }
+  /* Переключатель шире экрана: край, за которым есть ещё варианты, растворяется */
+  .scroll-tabs.more-right {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+  }
+  .scroll-tabs.more-left {
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 32px);
+    mask-image: linear-gradient(to right, transparent, #000 32px);
+  }
+  .scroll-tabs.more-left.more-right {
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
+    mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
+  }
+  /* На телефоне варианты делят всю ширину поровну; не поместились — лента листается */
+  @media (max-width: 639.98px) {
+    .scroll-tabs .astryx-segmented-control {
+      display: flex;
+      width: 100%;
+    }
+    .scroll-tabs .astryx-segmented-control-item {
+      flex: 1 0 auto;
+      padding-inline: 9px !important;
+    }
+  }
   /* Лента, которую листают пальцем: полоса прокрутки не нужна */
   .no-scrollbar {
     scrollbar-width: none;
@@ -452,6 +1018,16 @@
     vertical-align: middle;
   }
 
+  /* Край таблицы — на одной линии с заголовком панели */
+  @media (min-width: 640.02px) {
+    .t-panel .t-table tr > :first-child {
+      padding-left: 20px;
+    }
+    .t-panel .t-table tr > :last-child {
+      padding-right: 20px;
+    }
+  }
+
   /* Статусы — мягкие пилюли */
   .t-badge {
     display: inline-flex;
@@ -507,11 +1083,156 @@
     color: var(--text-secondary);
   }
 
-  /* Полупрозрачные панели (шапка, таб-бар) */
+  /* Полупрозрачные панели (уведомления, всплывающее) */
+  /* Уведомление на телефоне ложится поверх заголовка: сквозь него ничего не должно читаться */
+  .toast-card {
+    background-color: #fff;
+  }
   .glass {
     background-color: rgba(255, 255, 255, 0.82);
     backdrop-filter: saturate(180%) blur(20px);
     -webkit-backdrop-filter: saturate(180%) blur(20px);
+  }
+
+  /* ───── Каркас ─────
+     Шапка не рисуется, пока страница наверху: заголовок лежит прямо на бетоне.
+     Начали листать — появляется матовая полоса с тонкой линией, на телефоне в ней — короткий заголовок. */
+  .shell-bar {
+    background-color: transparent;
+    border-bottom: 1px solid transparent;
+    transition: background-color 0.2s var(--ease-ios), border-color 0.2s var(--ease-ios);
+  }
+  .shell-bar.is-scrolled {
+    background-color: rgba(238, 240, 243, 0.98);
+    backdrop-filter: saturate(180%) blur(20px);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    border-bottom-color: var(--color-line);
+  }
+  .shell-bar-title {
+    opacity: 0;
+    transform: translateY(6px);
+    transition: opacity 0.2s var(--ease-ios), transform 0.28s var(--ease-ios);
+  }
+  .shell-bar.has-title .shell-bar-title {
+    opacity: 1;
+    transform: none;
+  }
+  /* Крупный заголовок раздела на телефоне, как в iOS */
+  .large-title {
+    font-size: 32px;
+    line-height: 38px;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    color: var(--text-primary);
+  }
+  /* Низкий экран (ТСД 640 px и меньше по высоте): крупный заголовок съел бы строку списка —
+     заголовок сразу в верхней полосе */
+  @media (max-width: 1023.98px) and (max-height: 700px) {
+    .large-title {
+      display: none;
+    }
+    .shell-bar .shell-bar-title {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  /* Всплывающее меню шапки */
+  .t-popover {
+    border-radius: 16px;
+    background-color: var(--surface);
+    box-shadow: 0 0 0 1px rgba(15, 30, 54, 0.06), 0 16px 40px rgba(15, 30, 54, 0.18);
+  }
+  /* Тонкий контур белого элемента на бетоне — вместо рамки */
+  .t-ring {
+    box-shadow: 0 0 0 1px rgba(15, 30, 54, 0.06);
+  }
+  /* Поле быстрого поиска в шапке компьютера */
+  .t-search-field {
+    box-shadow: 0 0 0 1px rgba(15, 30, 54, 0.08);
+    transition: box-shadow 0.15s;
+  }
+  @media (hover: hover) {
+    .t-search-field:hover {
+      box-shadow: 0 0 0 1px rgba(15, 30, 54, 0.16);
+    }
+  }
+  /* Круглая кнопка шапки: 44 px — под палец */
+  .bar-btn {
+    height: 44px;
+    min-width: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border-radius: 999px;
+    background-color: var(--surface);
+    color: var(--text-primary);
+    box-shadow: 0 0 0 1px rgba(15, 30, 54, 0.06), 0 1px 2px rgba(15, 30, 54, 0.06);
+    cursor: pointer;
+    transition: background-color 0.15s, transform 0.16s var(--ease-ios);
+  }
+  .bar-btn:active {
+    transform: scale(0.94);
+  }
+  @media (hover: hover) {
+    .bar-btn:hover {
+      background-color: var(--color-row-hover);
+    }
+  }
+  @media (min-width: 1024px) {
+    .bar-btn {
+      height: 40px;
+      min-width: 40px;
+    }
+  }
+
+  /* Боковое меню: лежит на бетоне без своей подложки. Выбранный раздел — ночная «наклейка» */
+  .side-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: 100%;
+    border-radius: 12px;
+    color: var(--color-ink-2);
+    cursor: pointer;
+    transition: background-color 0.15s, color 0.15s;
+  }
+  @media (hover: hover) {
+    .side-item:hover {
+      background-color: rgba(15, 30, 54, 0.05);
+      color: var(--text-primary);
+    }
+  }
+  .side-item[aria-current='page'],
+  .side-item[aria-current='page']:hover {
+    background-color: var(--color-navy);
+    color: #FFFFFF;
+  }
+
+  /* Нижнее меню телефона — плавающая капсула над контентом */
+  .tabbar {
+    background-color: rgba(255, 255, 255, 0.96);
+    backdrop-filter: saturate(180%) blur(24px);
+    -webkit-backdrop-filter: saturate(180%) blur(24px);
+    box-shadow: 0 0 0 1px rgba(15, 30, 54, 0.06), 0 10px 30px rgba(15, 30, 54, 0.16), 0 2px 6px rgba(15, 30, 54, 0.06);
+  }
+
+  /* Способ оплаты: плитка «значок над подписью» — шесть вариантов помещаются в любую ширину */
+  .pay-tile {
+    height: 60px !important;
+    flex-direction: column;
+    gap: 4px !important;
+    padding: 0 4px !important;
+    font-size: 13px !important;
+    line-height: 1.1;
+  }
+
+  /* Текущий шаг продажи подсвечивается только на широком экране: на телефоне шаги идут по очереди сами */
+  @media (min-width: 1024px) {
+    .step-current-lg {
+      box-shadow: 0 0 0 2px var(--color-accent);
+      isolation: isolate;
+    }
   }
 
   /* Шаги продажи: 1 → 2 → 3 */
@@ -529,6 +1250,11 @@
     flex: none;
     position: relative;
     transition: background-color 0.25s;
+  }
+  /* До шага ещё не дошли: номер спокойный, синий — только у текущего */
+  .step-num-todo {
+    background-color: var(--color-fill-2);
+    color: var(--color-ink-2);
   }
   /* Выполненный шаг: галочка, без внимания к себе */
   .step-num-done {
@@ -599,6 +1325,40 @@
       padding: 0 14px !important;
       font-size: 14px !important;
     }
+    .form-row-line,
+    .form-more {
+      min-height: 52px;
+    }
+    .form-row-label,
+    .form-more {
+      font-size: 16px;
+    }
+    .form-row .t-input,
+    .form-row .t-select {
+      height: 52px;
+      font-size: 16px;
+    }
+    .form-row-stacked .t-input,
+    .form-row-stacked .t-select {
+      height: 34px;
+    }
+    .form-row-stacked textarea.t-input {
+      height: auto;
+    }
+    .stepper > button,
+    .round-step {
+      width: 44px;
+      height: 44px;
+    }
+    /* Поле даты: рисунок календаря и крестик прежние, а нажимать их можно пальцем */
+    .astryx-date-input > button {
+      position: relative;
+    }
+    .astryx-date-input > button::after {
+      content: "";
+      position: absolute;
+      inset: -12px;
+    }
     .t-tab {
       height: 40px;
       font-size: 14px;
@@ -630,7 +1390,27 @@
 
   /* Узкий экран: меньше боковых отступов в таблицах, чтобы колонки помещались в 360 px */
   @media (max-width: 640px) {
-    /* Переключатели растягиваются на всю ширину, чтобы варианты не обрезались */
+    /* Телефон: белые группы на бетоне без рамок, как списки в iOS — меньше линий */
+    .t-panel {
+      border-color: transparent;
+    }
+    /* Поиск и кнопки лежат прямо на фоне, как в iOS: белое поле без коробки вокруг */
+    .t-toolbar {
+      min-height: 0;
+      padding: 0;
+      border: 0;
+      border-radius: 0;
+      background-color: transparent;
+    }
+    :is(.t-toolbar, .on-ground) :is(.t-input, .t-select, .t-btn-secondary, .t-chip):not(.is-on-danger, .is-on-warning, .t-chip-active) {
+      background-color: var(--surface);
+    }
+    /* Главная кнопка окна — на всю ширину и крупная, как в iOS */
+    .sheet-footer > :is(.t-btn-primary, .t-btn-success) {
+      height: 52px;
+      border-radius: 14px;
+      font-size: 17px;
+    }
     .t-tabs {
       display: flex;
       width: 100%;
@@ -641,68 +1421,46 @@
       padding: 0 5px;
       font-size: 13px;
     }
+    /* Календарь: на узком экране важнее целиком видеть «Сентябрь 2027 г.». Дату очищает крестик в поле */
+    .astryx-date-input [data-action="reset"] {
+      display: none;
+    }
     .t-table thead th,
     .t-table tbody td {
       padding-left: 6px;
       padding-right: 6px;
     }
-
-    /* Списки кассы и склада на телефоне — карточками, как история платежей в Kaspi */
-    .t-table-stack thead {
-      display: none;
+    .t-panel .t-table tr > :first-child {
+      padding-left: 16px;
     }
-    .t-table-stack tbody tr {
+    .t-panel .t-table tr > :last-child {
+      padding-right: 16px;
+    }
+    /* Крайняя колонка на телефоне скрыта — отступ получает та, что стала крайней */
+    .t-panel .t-table tr > .max-sm\:hidden:first-child + * {
+      padding-left: 16px;
+    }
+    .t-panel .t-table tr > :has(+ .max-sm\:hidden:last-child),
+    .t-panel .t-table tr > :has(+ .max-sm\:hidden + .max-sm\:hidden:last-child),
+    .t-panel .t-table tr > :has(+ .max-md\:hidden:last-child) {
+      padding-right: 16px;
+    }
+    /* Продажа: название — на всю ширину строки, под ним цена и кнопки. Иначе место под «− 2 +» съедает название */
+    .t-table tbody tr.sale-row {
       display: grid;
       grid-template-columns: minmax(0, 1fr) auto;
-      gap: 4px 12px;
-      height: auto;
-      padding: 14px 16px;
-    }
-    .t-table-stack tbody td {
-      display: flex;
       align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      grid-column: 1 / -1;
+      column-gap: 8px;
+      height: auto;
+      padding: 10px 16px 6px;
+    }
+    .t-table tbody tr.sale-row > td:first-child {
+      display: contents;
+    }
+    .t-panel .t-table tr.sale-row > td:last-child {
       padding: 0;
-      min-width: 0;
-      text-align: left !important;
     }
-    .t-table-stack tbody td::before {
-      content: attr(data-l);
-      color: var(--text-secondary);
-      font-size: 13px;
-      font-weight: 400;
-      flex: none;
-    }
-    .t-table-stack tbody td[data-l=""]::before {
-      display: none;
-    }
-    /* первые две ячейки (номер и клиент) — заголовок карточки, без подписи */
-    .t-table-stack tbody td:nth-child(1),
-    .t-table-stack:not(.stack-one) tbody td:nth-child(2) {
-      font-size: 16px;
-      font-weight: 600;
-    }
-    .t-table-stack tbody td:nth-child(1) {
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 2px;
-    }
-    .t-table-stack tbody td:nth-child(1)::before,
-    .t-table-stack:not(.stack-one) tbody td:nth-child(2)::before {
-      display: none;
-    }
-    .t-table-stack tbody td:last-child {
-      justify-content: flex-end;
-      margin-top: 6px;
-    }
-    .t-table-stack tbody td:last-child::before {
-      display: none;
-    }
-    .t-table-stack tbody td:empty {
-      display: none;
-    }
+
   }
 
   /* iPhone: шапка и нижнее меню не должны уходить под вырез и полоску «домой» */
@@ -936,6 +1694,26 @@
   }
 }
 
+/* Чек и этикетка в настройках вида: части нажимаются, рамка одной толщины при любом масштабе */
+.receipt-paper {
+  border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.14);
+}
+.receipt-part {
+  cursor: pointer;
+  border-radius: calc(4px / var(--sheet-zoom, 1));
+  outline: 0 solid var(--color-accent);
+  outline-offset: calc(3px / var(--sheet-zoom, 1));
+}
+@media (hover: hover) {
+  .receipt-part:hover {
+    outline-width: calc(1px / var(--sheet-zoom, 1));
+  }
+}
+.receipt-part.is-selected {
+  outline-width: calc(2px / var(--sheet-zoom, 1));
+}
+
 /* Print modes: strictly isolate invoice A4 or thermal labels */
 #print-invoice-root,
 #print-labels-root {
@@ -1147,9 +1925,9 @@ input[type='number'] {
    Ширину и сдвиг задают классы w-1/5 и translate-x-… (свойство translate) в App.tsx */
 .tabbar-pill {
   position: absolute;
-  top: 4px;
+  top: 6px;
   left: 0;
-  height: 48px;
+  height: 52px;
   transition: translate 0.45s var(--ease-ios);
   pointer-events: none;
 }
@@ -1202,7 +1980,10 @@ input[type='number'] {
   }
   .tabbar-pill,
   .tab-press,
-  .ios-row {
+  .ios-row,
+  .shell-bar,
+  .shell-bar-title,
+  .bar-btn {
     transition: none;
   }
 }

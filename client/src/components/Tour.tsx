@@ -6,10 +6,8 @@ import type { Role } from '../types';
 export type TourStep = {
   /** Раздел, который нужно автоматически открыть для этого шага (для сквозного тура по всему процессу) */
   role?: Role;
-  /** Подпись этапа процесса над заголовком */
-  phase?: string;
-  /** CSS-селектор; берётся первый видимый элемент. Обычно [data-tour="…"] */
-  target: string;
+  /** CSS-селектор: берётся первый видимый элемент. Несколько — по порядку: на телефоне части экрана спрятаны */
+  target: string | string[];
   title: string;
   text: string;
   /** Текст для телефона / ТСД без упоминания клавиш и десктопных панелей */
@@ -23,20 +21,25 @@ const CARD_W = 340;
 const CARD_H = 205;
 const GAP = 12;
 
-function findVisible(selector: string): HTMLElement | null {
-  for (const el of Array.from(document.querySelectorAll<HTMLElement>(selector))) {
-    const r = el.getBoundingClientRect();
-    if (r.width > 0 && r.height > 0) return el;
+function findVisible(target: string | string[]): HTMLElement | null {
+  for (const selector of Array.isArray(target) ? target : [target]) {
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>(selector))) {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) return el;
+    }
   }
   return null;
 }
+
+/** Есть ли на открытом экране хоть что-то, о чём можно подсказать */
+export const hasHints = (role: string): boolean => (TOURS[role] || []).some((s) => findVisible(s.target));
 
 /**
  * Пошаговое обучение: умеет вести человека как внутри одного экрана, так и по ВСЕМУ процессу
  * (автоматически переключая разделы через onNavigate). Открывается только по желанию пользователя.
  */
 export function Tour({
-  steps,
+  steps: allSteps,
   currentRole,
   onNavigate,
   onClose
@@ -46,6 +49,8 @@ export function Tour({
   onNavigate?: (role: Role) => void;
   onClose: () => void;
 }) {
+  // Подсказки по экрану: шаги о том, чего сейчас не видно, не считаем и не показываем
+  const [steps] = useState(() => (onNavigate ? allSteps : allSteps.filter((s) => findVisible(s.target))));
   const [idx, setIdx] = useState(0);
   const [rect, setRect] = useState<Rect | null>(null);
   const [viewport, setViewport] = useState({ w: window.innerWidth, h: window.innerHeight });
@@ -60,6 +65,10 @@ export function Tour({
   }, [isLast, onClose]);
 
   const prev = useCallback(() => setIdx((i) => Math.max(0, i - 1)), []);
+
+  useEffect(() => {
+    if (steps.length === 0) onClose();
+  }, [steps, onClose]);
 
   // Если шаг относится к другому разделу — переключаем раздел автоматически
   useEffect(() => {
@@ -82,7 +91,10 @@ export function Tour({
       if (el) {
         if (!scrolled) {
           scrolled = true;
-          el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
+          const { top, height } = el.getBoundingClientRect();
+          // Длинный список показываем с начала, остальное ставим посередине
+          if (height > window.innerHeight * 0.7) window.scrollBy({ top: top - 100, behavior: 'smooth' });
+          else el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
         }
         const r = el.getBoundingClientRect();
         const key = [r.top, r.left, r.width, r.height, window.innerWidth, window.innerHeight].map(Math.round).join('|');
@@ -128,10 +140,10 @@ export function Tour({
   const isTouchOrSmall = vw < 1024 || window.matchMedia('(pointer: coarse)').matches;
   let cardStyle: React.CSSProperties;
   if (vw < 640) {
-    const lowerHalf = rect.top + rect.height / 2 > vh * 0.55;
+    const lowerHalf = rect.height < vh * 0.7 && rect.top + rect.height / 2 > vh * 0.55;
     cardStyle = lowerHalf
       ? { left: 12, right: 12, top: 'calc(12px + env(safe-area-inset-top, 0px))' }
-      : { left: 12, right: 12, bottom: 'calc(72px + env(safe-area-inset-bottom, 0px))' };
+      : { left: 12, right: 12, bottom: 'calc(84px + env(safe-area-inset-bottom, 0px))' };
   } else {
     const left = Math.min(Math.max(12, rect.left), vw - CARD_W - 12);
     if (rect.top + rect.height + GAP + CARD_H < vh) cardStyle = { left, top: rect.top + rect.height + GAP, width: CARD_W };
@@ -145,33 +157,23 @@ export function Tour({
       <div className="tour-spot" style={{ top: rect.top, left: rect.left, width: rect.width, height: rect.height }} />
       <div key={idx} ref={cardRef} className="tour-card" style={cardStyle}>
         <div className="flex items-start justify-between gap-3">
-          <div className="text-[12px] font-semibold text-accent tabular-nums">
-            {step.phase ? `${step.phase} · ` : ''}Шаг {idx + 1} из {steps.length}
-          </div>
+          <div className="min-w-0 pt-0.5 text-[17px] font-bold text-ink leading-snug">{step.title}</div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Закрыть обучение"
-            className="-mt-1 -mr-1 h-7 w-7 rounded-full flex items-center justify-center text-muted hover:bg-fill cursor-pointer"
+            className="relative h-7 w-7 shrink-0 rounded-full bg-fill flex items-center justify-center text-muted hover:bg-fill-2 cursor-pointer after:absolute after:-inset-2"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" strokeWidth={2.5} />
           </button>
         </div>
-        <div className="mt-1 text-[17px] font-bold text-ink leading-snug">{step.title}</div>
-        <p className="mt-1.5 text-[14px] text-ink-2 leading-snug">
+        <p className="mt-1.5 text-[15px] text-ink-2 leading-snug" aria-live="polite">
           {isTouchOrSmall && step.textMobile ? step.textMobile : step.text}
         </p>
         <div className="mt-4 flex items-center justify-between gap-3">
-          <div className="flex gap-1.5" aria-hidden>
-            {steps.map((_, i) => (
-              <span
-                key={i}
-                className={`h-1.5 rounded-full transition-[width,background-color] ${
-                  i === idx ? 'w-4 bg-accent' : 'w-1.5 bg-line-strong'
-                }`}
-              />
-            ))}
-          </div>
+          <span className="text-[14px] text-muted tabular-nums">
+            {steps.length > 1 && `${idx + 1} из ${steps.length}`}
+          </span>
           <div className="flex gap-2">
             {idx > 0 && (
               <button type="button" onClick={prev} className="t-btn-secondary t-btn-sm">
@@ -191,159 +193,205 @@ export function Tour({
 
 const at = (name: string) => `[data-tour="${name}"]`;
 
-/** Сквозной тур по всему бизнес-процессу оптовой базы (переключает разделы сам) */
+/** Весь путь товара, раздел за разделом (разделы открываются сами) */
 export const FULL_PROCESS_TOUR: TourStep[] = [
   {
     role: 'products',
-    phase: 'Этап 1 · База',
     target: at('prod-actions'),
-    title: 'Загрузите или создайте товары',
-    text: 'Перенесите номенклатуру из 1С, МойСклад или UMAG через «Импорт / Выгрузка» либо добавьте карточку товара с фото, закупочной ценой, наценкой % и штрихкодами штук и коробок.',
-    textMobile: 'Добавляйте товары с фото, закупом, наценкой и штрихкодами или загрузите готовую базу из Excel.'
+    title: 'Товар заводится сканом',
+    text: 'Отсканируйте штрихкод: название, бренд и категория подставятся сами, останется цена. Готовый каталог из 1С, МойСклад или UMAG загружается через Excel.'
   },
   {
     role: 'receiving',
-    phase: 'Этап 2 · Приход',
-    target: 'main .t-toolbar',
-    title: 'Приёмка товара от поставщика',
-    text: 'Когда пришла машина: кладовщик сканирует коробки и штуки в черновик, а офис проверяет закупочные цены, наценку и проводит приёмку — остатки и долг поставщику обновляются сами.'
+    target: at('recv-add'),
+    title: 'Приход от поставщика',
+    text: 'Создайте приёмку и сканируйте всё подряд, незнакомые товары тоже. Офис проверит цены и проведёт её: остатки и долг поставщику обновятся сами.'
   },
   {
     role: 'labels',
-    phase: 'Этап 3 · Маркировка',
     target: at('labels-options'),
-    title: 'Этикетки со штрихкодами',
-    text: 'Если на товаре или коробке нет штрихкода, распечатайте термоэтикетки любого размера прямо на принтер этикеток (можно в 1 клик сразу после приёмки).'
+    title: 'Нет штрихкода? Напечатайте',
+    text: 'Отметьте товары и напечатайте этикетки на рулоне любого размера. После приёмки список уже готов: сколько пришло, столько и этикеток.'
   },
   {
     role: 'invoice',
-    phase: 'Этап 4 · Зал образцов',
     target: at('seller-goods'),
-    title: 'Сбор заказа с клиентом',
-    text: 'Продавец идёт с клиентом по залу, сканирует штрихкоды ТСД, сканером или камерой телефона и набирает количество штук или коробок.',
-    textMobile: 'Сканируйте товар камерой или ТСД или нажимайте «+» в списке — позиции сразу попадают в накладную.'
+    title: 'Продажа',
+    text: 'Идите с клиентом по залу и сканируйте товары или нажимайте «+» в списке. Если перед штрихкодом набрать 24*, добавится сразу 24 шт.',
+    textMobile: 'Идите с клиентом по залу и сканируйте товары или нажимайте «+». Всё собирается в накладной внизу экрана.'
   },
   {
     role: 'invoice',
-    phase: 'Этап 5 · Оплата и чек',
-    target: at('seller-pay'),
-    title: 'Оплата, долг и печать чека с QR',
-    text: 'Отметьте наличные, Kaspi, карту, в долг или «Позже» (оплата в кассе) и распечатайте чек 58/80 мм или накладную A4 с вашим логотипом и QR-кодом для склада.',
-    textMobile: 'В «Накладной» выберите покупателя, способ оплаты (Kaspi, наличные, в долг) и отправьте заказ на склад.'
+    target: [at('seller-pay'), at('seller-cart-bar'), at('seller-goods')],
+    title: 'Оплата и чек',
+    text: 'Kaspi, наличные, карта, в долг или позже в кассе. В чеке или накладной A4 печатается QR-код, по нему склад выдаст товар.',
+    textMobile: 'В накладной выберите клиента и оплату: Kaspi, наличные, в долг или позже в кассе. Затем отправьте её на склад.'
   },
   {
     role: 'office',
-    phase: 'Этап 6 · Касса и долги',
     target: at('office-tabs'),
-    title: 'Контроль оплат и долгов клиентов',
-    text: 'Кассир принимает оплату по заказам из зала, ведёт индивидуальные спеццены постоянных оптовиков и принимает погашение долгов.'
+    title: 'Оплаты и долги',
+    text: 'Видно, кто заплатил, кто должен и сколько. Долг можно принимать частями, а постоянным клиентам назначить свои цены.'
   },
   {
     role: 'warehouse',
-    phase: 'Этап 7 · Выдача',
     target: at('wh-scan'),
-    title: 'Безошибочная выдача на складе',
-    text: 'Клиент приходит на склад с чеком или ссылкой в телефоне. Кладовщик пикает QR-код, проверяет товары по полкам и нажимает «Выдать» — повторно по одной накладной товар никто не заберёт!'
+    title: 'Выдача по QR-коду',
+    text: 'Клиент показывает чек или телефон. Кладовщик сканирует QR-код, собирает товары по полкам и нажимает «Выдать». Второй раз по той же накладной товар не выдать.'
   },
   {
     role: 'owner',
-    phase: 'Этап 8 · Владелец',
     target: at('owner-tabs'),
-    title: 'Полные отчёты, прибыль и конструктор чека',
-    text: 'Смотрите выручку, прибыль, движение каждого товара и долги, скачивайте полный отчёт в Excel и настраивайте свой шаблон чека и подключение ТСД по Wi-Fi.'
+    title: 'Отчёты и настройки',
+    text: 'Выручка, прибыль, долги и история каждого товара, всё сохраняется в Excel. В настройках сотрудники, вид чека и подключение телефонов.'
   }
 ];
 
-/** Подсказки по текущему разделу */
+/** Подсказки по открытому экрану: показываем только то, что сейчас на нём видно */
 export const TOURS: Record<string, TourStep[]> = {
   invoice: [
     {
       target: at('seller-client'),
-      title: '1. Покупатель',
-      text: 'Выберите оптовика из списка (подтянутся его спеццены и крупный опт) или оставьте разового покупателя.'
+      title: 'Кто покупает',
+      text: 'Выберите клиента, и цены станут его. Разовому покупателю ничего выбирать не нужно.'
     },
     {
       target: at('seller-goods'),
-      title: '2. Товары',
-      text: 'Сканируйте штрихкод штуки или коробки либо ищите по названию. Запись 24*код добавит сразу 24 шт.',
-      textMobile: 'Нажмите + у товара или отсканируйте штрихкод камерой. Внизу появится полоска «Накладная».'
+      title: 'Что покупает',
+      text: 'Сканируйте штуку или коробку либо найдите товар по названию. Если перед штрихкодом набрать 24*, добавится сразу 24 шт.',
+      textMobile: 'Отсканируйте штрихкод или нажмите «+» у товара. Внизу появится строка «Накладная».'
     },
     {
       target: at('seller-pay'),
-      title: '3. Оплата и отправка на склад',
-      text: 'Выберите Kaspi, наличные, карту или «В долг». После отправки заказ мгновенно появится у кладовщика.'
+      title: 'Как платит',
+      text: 'Выберите оплату и отправьте накладную. Кладовщик увидит её сразу.'
+    },
+    {
+      target: at('seller-cart-bar'),
+      title: 'Накладная',
+      text: 'Нажмите, чтобы выбрать клиента и оплату и отправить накладную на склад.'
     }
   ],
   products: [
     {
       target: at('prod-kpi'),
-      title: 'Оценка склада',
-      text: 'Стоимость товаров в закупе и в опте, а также позиции, где остаток опустился ниже минимума.'
+      title: 'Нажмите на число',
+      text: 'В списке останутся только эти товары: что заканчивается или чего уже нет. «Все товары» вернут полный список.'
     },
     {
       target: at('prod-actions'),
-      title: 'Карточка и перенос из 1С / UMAG',
-      text: 'Кнопка «Импорт / Выгрузка» переносит базу из других систем и печатает складскую ведомость для инвентаризации.'
+      title: 'Новый товар',
+      text: 'Отсканируйте штрихкод: название, бренд и категория подставятся сами. Большой каталог удобнее загрузить из Excel.'
     },
     {
       target: at('prod-list'),
-      title: 'Нажмите на строку товара',
-      text: 'В карточке — фото, доп. штрихкоды, двусторонний расчёт наценки %, списание/инвентаризация и история всех движений.'
+      title: 'Карточка товара',
+      text: 'Нажмите на строку. В карточке цены, остаток, фото, все штрихкоды и история: когда привезли, продали и списали.'
     }
   ],
   office: [
     {
       target: at('office-kpi'),
-      title: 'Касса одним взглядом',
-      text: 'Что ждёт оплаты, что уже можно выдавать, выручка за сегодня и общий долг клиентов.'
+      title: 'Нажмите на число',
+      text: 'Кто не заплатил, что ждёт выдачи, кто должен: в списке останутся ровно они. Нажмите ещё раз, и вернутся все.'
     },
     {
       target: at('office-tabs'),
-      title: 'Накладные и должники',
-      text: 'Переключайтесь между всеми заказами и базой клиентов с погашением долгов и персональными ценами.'
+      title: 'Накладные и клиенты',
+      text: 'Во вкладке «Клиенты» долги, телефоны и личные цены. Там же принимают оплату долга.'
     }
   ],
   warehouse: [
     {
-      target: at('wh-scan'),
-      title: 'Скан QR с чека или телефона клиента',
-      text: 'Отсканируйте QR-код накладной — откроется список сборки по полкам. Неоплаченные заказы система выдать не даст.'
+      target: at('wh-kpi'),
+      title: 'Нажмите на число',
+      text: 'Что можно выдавать, что ещё не оплачено и что выдали сегодня.'
+    },
+    {
+      target: at('wh-camera'),
+      title: 'Сканируйте QR-код клиента',
+      text: 'Он на чеке и на странице в телефоне клиента. Накладная откроется сама.'
     },
     {
       target: at('wh-list'),
-      title: 'Живая очередь сборки',
-      text: 'Новые оплаченные накладные появляются здесь мгновенно без перезагрузки страницы.'
+      title: 'Новые накладные приходят сами',
+      text: 'Продавец отправил, и накладная уже здесь. Нажмите на неё, чтобы собрать товар.'
+    },
+    {
+      target: at('pick-list'),
+      title: 'Собирайте по полкам',
+      text: 'Сканируйте каждый товар: он отметится сам, а чужой программа не примет. Товар без штрихкода отметьте кнопкой.'
+    },
+    {
+      target: at('pick-bar'),
+      title: 'Выдача',
+      text: 'Когда всё проверено, нажмите «Выдать». Остаток спишется, а накладная закроется.'
     }
   ],
   receiving: [
     {
-      target: 'main .kpi-strip',
-      title: 'Склад считает — офис проводит',
-      text: 'Видно, какие поставки сейчас сканируются на складе, какие ждут проверки цен в офисе и сколько мы должны поставщикам.'
+      target: at('recv-kpi'),
+      title: 'Нажмите на число',
+      text: 'Что сейчас считают на складе, что ждёт проверки цен в офисе и что уже проведено.'
     },
     {
-      target: 'main .t-toolbar',
-      title: 'Приёмки и поставщики',
-      text: 'Создайте приёмку, отсканируйте приход (новые товары можно завести прямо на ходу), проверьте закуп/опт и проведите документ.'
+      target: at('recv-add'),
+      title: 'Новая приёмка',
+      text: 'Укажите поставщика и сканируйте товары подряд. Незнакомый штрихкод программа найдёт в своей базе и сама подставит название.'
+    },
+    {
+      target: at('rcpt-scan'),
+      title: 'Сканируйте всё подряд',
+      text: 'Один скан добавляет одну штуку, скан коробки сразу всю коробку. Если товара ещё нет в каталоге, откроется карточка с найденным названием.'
+    },
+    {
+      target: at('rcpt-post'),
+      title: 'Закончили считать',
+      text: 'Сверьте количество и нажмите кнопку. Когда приёмку проведут, остатки вырастут, а долг поставщику запишется сам.'
     }
   ],
   labels: [
     {
-      target: at('labels-options'),
-      title: 'Любой размер и макет этикетки',
-      text: 'Выберите стандартный размер или задайте свой в миллиметрах, включите логотип магазина и настройте порядок строк.'
+      target: at('labels-list'),
+      title: 'Отметьте, что напечатать',
+      text: 'Нажмите на товар или отсканируйте его. Каждый скан прибавляет одну этикетку.'
     },
     {
-      target: at('labels-list'),
-      title: 'Список печати',
-      text: 'Отметьте позиции или просто отсканируйте товары подряд — каждый скан прибавит одну этикетку.'
+      target: at('labels-options'),
+      title: 'Размер и вид этикетки',
+      text: 'Выберите размер рулона. В «Макете» можно убрать лишнее, поменять строки местами и добавить логотип.'
     }
   ],
   owner: [
     {
       target: at('owner-tabs'),
-      title: 'Полная аналитика и настройки чека',
-      text: 'Смотрите прибыль, продажи по каждому товару и журнал движения склада, скачивайте Excel на 7 листов и настраивайте макет чека с вашим логотипом.'
+      title: 'Отчёты и настройки',
+      text: 'В настройках реквизиты, вид чека, сотрудники и подключение телефонов.'
+    },
+    {
+      target: at('owner-period'),
+      title: 'За какое время',
+      text: 'Сегодня, неделя, месяц или свои даты. Пересчитаются все числа ниже.'
+    },
+    {
+      target: at('owner-reports'),
+      title: 'Откуда взялось число',
+      text: 'Нажмите на число или раздел, и увидите сами продажи, долги и товары.'
+    },
+    {
+      target: at('owner-excel'),
+      title: 'Отчёт в Excel',
+      text: 'Сохраняется весь отчёт сразу или только открытый раздел.'
+    },
+    {
+      target: at('settings-staff'),
+      title: 'Сотрудники',
+      text: 'У каждого свой вход по телефону и паролю. Здесь же выбирают, что человеку видно и что он может менять.'
+    },
+    {
+      target: at('settings-devices'),
+      title: 'Телефоны и ТСД',
+      text: 'Наведите камеру телефона на QR-код, и программа откроется на нём. Телефон должен быть в том же Wi-Fi.'
     }
   ]
 };
