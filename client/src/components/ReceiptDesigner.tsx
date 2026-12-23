@@ -159,9 +159,9 @@ export function ReceiptDesigner({
 
   const removeLogo = async () => {
     const ok = await confirmDialog({
-      title: 'Удалить свой логотип?',
+      title: 'Удалить логотип магазина?',
       message: 'На чеках и этикетках его больше не будет.',
-      confirmLabel: 'Удалить',
+      confirmLabel: 'Удалить логотип',
       danger: true
     });
     if (!ok) return;
@@ -171,7 +171,10 @@ export function ReceiptDesigner({
       setLogo('');
       set({ logoMode: 'tarmaq' });
     } catch (err) {
-      onNotify?.('Логотип не удалён', err instanceof Error ? err.message : undefined);
+      onNotify?.(
+        'Не удалось удалить логотип',
+        err instanceof Error ? err.message : 'Проверьте связь со складским компьютером и попробуйте снова'
+      );
     } finally {
       setLogoBusy(false);
     }
@@ -181,9 +184,9 @@ export function ReceiptDesigner({
   const changed = JSON.stringify(plain) !== JSON.stringify({ ...plain, ...template });
   const reset = async () => {
     const ok = await confirmDialog({
-      title: 'Вернуть обычный вид?',
-      message: 'Порядок, размеры и переключатели станут как в начале. Бумага и логотип останутся.',
-      confirmLabel: 'Вернуть'
+      title: 'Сбросить оформление чека?',
+      message: 'Порядок, размеры и переключатели станут стандартными. Бумага и логотип сохранятся.',
+      confirmLabel: 'Сбросить оформление'
     });
     if (!ok) return;
     update(plain);

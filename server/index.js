@@ -75,7 +75,10 @@ app.use((err, req, res, next) => {
   if (status >= 500) console.error(err);
   res.status(status).json({
     error: typeof err.code === 'string' && status < 500 ? err.code : 'SERVER_ERROR',
-    message: status < 500 ? err.message : 'Ошибка на сервере. Повторите ещё раз.',
+    message:
+      status < 500
+        ? err.message
+        : 'Сервер не смог обработать запрос. Проверьте введённые данные или повторите попытку через пару секунд.',
     ...(status < 500 && err.extra && typeof err.extra === 'object' ? err.extra : {})
   });
 });

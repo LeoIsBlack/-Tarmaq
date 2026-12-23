@@ -219,8 +219,8 @@ export const tarmaqTheme = {
     "--shadow-inset-error": "inset 0px 0px 0px 2px #de47454D",
     "--ease-entrance": "cubic-bezier(0, 0, 0.2, 1)",
     "--ease-move": "cubic-bezier(0, 0, 0.2, 1)",
-    "--size-element-sm": "32px",
-    "--size-element-md": "40px"
+    "--size-element-sm": "36px",
+    "--size-element-md": "44px"
   },
   localTokens: {
     "--astryx-theme-neutral-color-status-fill-accent": "light-dark(#0074e2, #6d9cfe)"

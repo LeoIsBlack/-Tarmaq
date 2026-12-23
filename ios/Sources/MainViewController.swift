@@ -384,7 +384,7 @@ extension MainViewController: WKNavigationDelegate, WKUIDelegate {
         guard presentedViewController == nil else { return completionHandler(false) }
         let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Отмена", style: .cancel) { _ in completionHandler(false) })
-        alert.addAction(UIAlertAction(title: "Да", style: .default) { _ in completionHandler(true) })
+        alert.addAction(UIAlertAction(title: "Подтвердить", style: .default) { _ in completionHandler(true) })
         present(alert, animated: true)
     }
 }

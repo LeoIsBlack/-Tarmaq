@@ -266,11 +266,11 @@ export function ConfirmHost() {
           <button
             type="button"
             onClick={() => finish(true)}
-            className={`h-12 text-[17px] font-semibold cursor-pointer hover:bg-fill outline-none focus-visible:bg-fill ${
+            className={`min-h-12 px-2 text-[16px] font-semibold leading-tight cursor-pointer hover:bg-fill outline-none focus-visible:bg-fill ${
               pending.danger ? 'text-danger' : 'text-accent'
             }`}
           >
-            {pending.confirmLabel || 'OK'}
+            {pending.confirmLabel || 'Подтвердить'}
           </button>
         </div>
       </div>

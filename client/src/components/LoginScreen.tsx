@@ -277,7 +277,11 @@ export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
 
             {pinStaff && (
               <form onSubmit={submitPin}>
+                <label htmlFor="login-pin" className="t-label text-center">
+                  Персональный PIN-код сотрудника
+                </label>
                 <input
+                  id="login-pin"
                   autoFocus
                   value={pin}
                   onChange={(e) => {
@@ -287,8 +291,7 @@ export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
                   inputMode="numeric"
                   type="password"
                   autoComplete="off"
-                  placeholder="PIN"
-                  aria-label="PIN"
+                  placeholder="••••"
                   className="t-input !h-14 w-full !bg-surface text-center !text-[24px] tabular-nums tracking-[0.4em]"
                 />
                 <div className="py-2">{errorLine}</div>

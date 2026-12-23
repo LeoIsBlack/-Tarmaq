@@ -139,7 +139,9 @@ function Sheet({
         await apiFetch(`/api/products/${product.id}/photo`, {
           method: 'POST',
           body: JSON.stringify({ data: draft.photo })
-        }).catch(() => onNotify('warning', 'Товар создан, но фото не загрузилось'));
+        }).catch(() =>
+          onNotify('warning', 'Товар создан без фото', 'Откройте карточку товара и загрузите снимок ещё раз')
+        );
       }
       await onSaved();
       onNotify('success', 'Товар создан', productLabel(product));
@@ -151,7 +153,7 @@ function Sheet({
         const ok = await confirmDialog({
           title: 'Такой штрихкод уже есть в каталоге',
           message: `${err.message}. Если это другой вариант того же товара, например «Оригинал» и «Копия», подтвердите: при скане продавец выберет нужный.`,
-          confirmLabel: 'Да, это другой вариант',
+          confirmLabel: 'Сохранить как вариант',
           cancelLabel: 'Изменить код'
         });
         if (!ok) return null;
@@ -163,7 +165,11 @@ function Sheet({
         return save(true);
       }
       if (err instanceof ApiError && err.code === 'VARIANT_REQUIRED') setRevealMore((x) => x + 1);
-      onNotify('error', 'Не сохранилось', err instanceof Error ? err.message : undefined);
+      onNotify(
+        'error',
+        'Не удалось сохранить товар',
+        err instanceof Error ? err.message : 'Проверьте заполненные поля и связь со складским компьютером'
+      );
       return null;
     } finally {
       setSaving(false);

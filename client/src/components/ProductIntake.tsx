@@ -96,7 +96,7 @@ export function PhotoTile({
           type="button"
           onClick={() => onPhoto('')}
           aria-label="Убрать фото"
-          className="absolute -left-2 -top-2 flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-fill-2 text-ink-2 cursor-pointer after:absolute after:-inset-2"
+          className="absolute -left-2 -top-2 flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-fill-2 text-ink-2 cursor-pointer after:absolute after:-inset-2.5"
         >
           <X className="h-3.5 w-3.5" strokeWidth={2.5} />
         </button>

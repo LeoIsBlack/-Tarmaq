@@ -160,7 +160,12 @@ export function Select<T extends string | number>({
       className="overflow-auto overscroll-contain outline-none p-1.5"
       style={mobile ? { maxHeight: '60vh' } : { maxHeight: pos ? pos.maxHeight - (withSearch ? 52 : 0) : 320 }}
     >
-      {filtered.length === 0 && <li className="px-3 py-3 text-[14px] text-muted">Ничего не найдено</li>}
+      {filtered.length === 0 && (
+        <li className="px-3 py-3 text-[13px] text-muted space-y-1">
+          <div className="font-medium text-ink">Совпадений не найдено</div>
+          <div>Проверьте запрос или очистите строку поиска выше.</div>
+        </li>
+      )}
       {filtered.map((o, i) => {
         const isSel = o.value === value;
         return (

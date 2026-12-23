@@ -40,8 +40,8 @@ export const tarmaqTheme = defineTheme({
     '--color-on-info': ['#FFFFFF', '#FFFFFF'],
     '--radius-element': '10px',
     '--radius-container': '14px',
-    '--size-element-sm': '32px',
-    '--size-element-md': '40px'
+    '--size-element-sm': '36px',
+    '--size-element-md': '44px'
   },
   components: {
     // Дорожка переключателя — тот же серый, что у .t-tabs, а не нейтральный серый Astryx

@@ -25,6 +25,16 @@ export class OfflineError extends Error {
   }
 }
 
+function fallbackApiMessage(status: number): string {
+  if (status === 413) return 'Файл слишком большой. Выберите изображение или таблицу меньшего размера.';
+  if (status === 403) return 'Для вашей роли это действие закрыто. Обратитесь к владельцу или администратору.';
+  if (status === 404) return 'Запись не найдена — возможно, её уже изменили на другом устройстве. Обновите список.';
+  if (status >= 500) {
+    return `Складской сервер временно не смог выполнить запрос (код ${status}). Проверьте связь с компьютером и повторите попытку.`;
+  }
+  return `Запрос не выполнен (код ${status}). Проверьте заполненные поля и попробуйте снова.`;
+}
+
 export interface ApiFetchOptions extends RequestInit {
   /** Фоновое обновление без показа верхней полоски загрузки */
   silent?: boolean;
@@ -58,12 +68,7 @@ export async function apiFetch<T>(url: string, options?: ApiFetchOptions): Promi
       if (res.status === 401 && data?.error === 'AUTH_REQUIRED' && !url.includes('/api/auth/')) {
         window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
       }
-      throw new ApiError(
-        res.status,
-        data?.error || 'REQUEST_FAILED',
-        data?.message || `Сбой в программе (${res.status}). Повторите ещё раз`,
-        data
-      );
+      throw new ApiError(res.status, data?.error || 'REQUEST_FAILED', data?.message || fallbackApiMessage(res.status), data);
     }
     return data as T;
   } finally {

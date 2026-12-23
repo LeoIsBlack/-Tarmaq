@@ -160,19 +160,24 @@ export function BarcodeScannerModal({
               Нет доступа к камере. Разрешите камеру для Tarmaq в настройках {isIosApp() ? 'iPhone' : 'Android'} или введите код вручную.
             </p>
           )}
-          <form onSubmit={submitManual} className="flex gap-2">
-            <input
-              type="text"
-              autoFocus
-              value={manualCode}
-              onChange={(e) => setManualCode(e.target.value)}
-              aria-label="Код вручную"
-              placeholder="Введите код"
-              className="t-input flex-1"
-            />
-            <button type="submit" disabled={!manualCode.trim()} className="t-btn-primary">
-              Найти
-            </button>
+          <form onSubmit={submitManual} className="space-y-1.5">
+            <label htmlFor={`${regionId}-native-code`} className="t-label">
+              Штрихкод товара или номер накладной
+            </label>
+            <div className="flex gap-2">
+              <input
+                id={`${regionId}-native-code`}
+                type="text"
+                autoFocus
+                value={manualCode}
+                onChange={(e) => setManualCode(e.target.value)}
+                placeholder="Например: 4870201190024"
+                className="t-input flex-1"
+              />
+              <button type="submit" disabled={!manualCode.trim()} className="t-btn-primary">
+                Найти
+              </button>
+            </div>
           </form>
           <button
             type="button"
@@ -228,19 +233,24 @@ export function BarcodeScannerModal({
           )}
         </div>
 
-        <form onSubmit={submitManual} className="flex gap-2">
-          <input
-            type="text"
-            autoFocus={Boolean(cameraError) || hasPhysicalKeyboard()}
-            value={manualCode}
-            onChange={(e) => setManualCode(e.target.value)}
-            aria-label="Код вручную"
-            placeholder="Или введите код"
-            className="t-input flex-1"
-          />
-          <button type="submit" disabled={!manualCode.trim()} className="t-btn-primary">
-            Найти
-          </button>
+        <form onSubmit={submitManual} className="space-y-1.5">
+          <label htmlFor={`${regionId}-manual-code`} className="t-label">
+            Код вручную (штрихкод или номер накладной)
+          </label>
+          <div className="flex gap-2">
+            <input
+              id={`${regionId}-manual-code`}
+              type="text"
+              autoFocus={Boolean(cameraError) || hasPhysicalKeyboard()}
+              value={manualCode}
+              onChange={(e) => setManualCode(e.target.value)}
+              placeholder="Например: 4870201190024"
+              className="t-input flex-1"
+            />
+            <button type="submit" disabled={!manualCode.trim()} className="t-btn-primary">
+              Найти
+            </button>
+          </div>
         </form>
       </div>
     </TarmaqModal>

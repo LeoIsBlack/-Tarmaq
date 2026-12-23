@@ -734,7 +734,7 @@ export function ReceivingView({
         const ok2 = await confirmDialog({
           title: 'Часть товара уже продана',
           message: `${err.message}. Всё равно отменить приёмку (остаток уйдёт в минус)?`,
-          confirmLabel: 'Да, списать в минус',
+          confirmLabel: 'Отменить со списанием',
           danger: true
         });
         if (ok2) await handleUnpostReceipt(true);
@@ -1137,7 +1137,7 @@ export function ReceivingView({
                         type="button"
                         onClick={() => void deleteItem(it)}
                         aria-label={`Удалить строку ${it.product_name}`}
-                        className="h-9 w-9 shrink-0 rounded-full inline-flex items-center justify-center text-muted hover:bg-danger-soft hover:text-danger cursor-pointer"
+                        className="h-11 w-11 -mr-1.5 shrink-0 rounded-full inline-flex items-center justify-center text-muted hover:bg-danger-soft hover:text-danger cursor-pointer"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
@@ -1304,17 +1304,21 @@ export function ReceivingView({
                           />
                         </div>
                       )}
-                      <input
-                        disabled={!editable}
-                        defaultValue={it.batch || ''}
-                        placeholder="Партия (необязательно)"
-                        maxLength={40}
-                        onBlur={(e) => {
-                          if (e.target.value.trim() !== (it.batch || '')) void patchItem(it.id, { batch: e.target.value.trim() });
-                        }}
-                        aria-label={`Партия: ${it.product_name}`}
-                        className="t-input col-span-2 !h-10 text-[13px]"
-                      />
+                      <label className="col-span-2 block">
+                        <span className="t-label !mb-1 !text-[12px]">
+                          Номер партии <span className="font-normal text-faint">(необязательно)</span>
+                        </span>
+                        <input
+                          disabled={!editable}
+                          defaultValue={it.batch || ''}
+                          placeholder="Например: П-12"
+                          maxLength={40}
+                          onBlur={(e) => {
+                            if (e.target.value.trim() !== (it.batch || '')) void patchItem(it.id, { batch: e.target.value.trim() });
+                          }}
+                          className="t-input w-full !h-10 text-[13px]"
+                        />
+                      </label>
                     </div>
                   )}
                 </li>
@@ -1397,7 +1401,7 @@ export function ReceivingView({
                                 disabled={uploadingPhotoId === it.id}
                                 title={it.photo ? 'Заменить фото' : 'Добавить фото'}
                                 aria-label={it.photo ? `Заменить фото: ${it.product_name}` : `Добавить фото: ${it.product_name}`}
-                                className={`group h-10 w-10 rounded-[8px] overflow-hidden shrink-0 hidden sm:flex flex-col items-center justify-center mt-0.5 cursor-pointer transition-colors ${
+                                className={`group h-11 w-11 rounded-[8px] overflow-hidden shrink-0 hidden sm:flex flex-col items-center justify-center mt-0.5 cursor-pointer transition-colors ${
                                   it.photo
                                     ? 'border border-line/60 hover:ring-2 hover:ring-accent/40'
                                     : 'border border-dashed border-line-strong bg-fill hover:border-accent hover:bg-accent-soft/60'
@@ -1589,18 +1593,21 @@ export function ReceivingView({
                               if (next !== (it.expiry_date || '')) void patchItem(it.id, { expiry_date: next });
                             }}
                           />
-                          <input
-                            disabled={!editable}
-                            defaultValue={it.batch || ''}
-                            placeholder="Партия"
-                            onBlur={(e) => {
-                              if (e.target.value.trim() !== (it.batch || '')) {
-                                void patchItem(it.id, { batch: e.target.value.trim() });
-                              }
-                            }}
-                            aria-label={`Партия: ${it.product_name}`}
-                            className="mt-1 w-full bg-transparent text-[11px] text-muted placeholder:text-faint focus:outline-none focus:text-ink"
-                          />
+                          <label className="mt-1 flex items-center gap-1.5 text-[12px] text-muted">
+                            <span className="shrink-0">Партия:</span>
+                            <input
+                              disabled={!editable}
+                              defaultValue={it.batch || ''}
+                              placeholder="не указана"
+                              onBlur={(e) => {
+                                if (e.target.value.trim() !== (it.batch || '')) {
+                                  void patchItem(it.id, { batch: e.target.value.trim() });
+                                }
+                              }}
+                              aria-label={`Партия: ${it.product_name}`}
+                              className="min-w-0 flex-1 bg-transparent text-[12px] text-ink placeholder:text-faint focus:outline-none"
+                            />
+                          </label>
                         </td>
 
                         {acc.canPrice && (
@@ -1615,14 +1622,15 @@ export function ReceivingView({
                         )}
 
                         {editable && (
-                          <td className="text-right align-top pt-2">
+                          <td className="text-right align-top pt-1.5">
                             <button
                               type="button"
                               onClick={() => void deleteItem(it)}
                               aria-label={`Удалить строку ${it.product_name}`}
-                              className="h-8 w-8 rounded-full inline-flex items-center justify-center text-muted hover:bg-danger-soft hover:text-danger cursor-pointer"
+                              className="inline-flex min-h-11 items-center gap-1 rounded-[10px] px-2.5 text-[13px] font-medium text-muted hover:bg-danger-soft hover:text-danger cursor-pointer"
                             >
-                              <Trash2 className="h-4 w-4" />
+                              <Trash2 className="h-4 w-4 shrink-0" />
+                              <span>Убрать</span>
                             </button>
                           </td>
                         )}
@@ -1884,11 +1892,11 @@ export function ReceivingView({
         <button
           type="button"
           onClick={() => (topTab === 'receipts' ? setReceiptForm('new') : setSupplierForm({ open: true, supplier: null }))}
-          aria-label={topTab === 'receipts' ? 'Новая приёмка' : 'Новый поставщик'}
           data-tour="recv-add"
-          className="t-btn-primary max-lg:!w-12 max-lg:!px-0"
+          className="t-btn-primary"
         >
           <Plus className="h-5 w-5 lg:h-4 lg:w-4" />
+          <span className="lg:hidden">{topTab === 'receipts' ? 'Приёмка' : 'Добавить'}</span>
           <span className="max-lg:hidden">{topTab === 'receipts' ? 'Новая приёмка' : 'Новый поставщик'}</span>
         </button>
       </div>
@@ -1911,12 +1919,34 @@ export function ReceivingView({
               <tbody>
                 {filteredReceipts.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="text-center !py-12 text-[14px] text-muted">
-                      {receipts.length === 0
-                        ? 'Приёмок ещё нет. Начните новую, когда приедет товар'
-                        : search.trim()
-                        ? 'Ничего не найдено'
-                        : 'Здесь пока пусто'}
+                    <td colSpan={7} className="text-center !py-10 px-4 text-[14px] text-muted">
+                      {receipts.length === 0 ? (
+                        <div className="mx-auto max-w-md space-y-2">
+                          <div className="text-[16px] font-semibold text-ink">Приёмок пока нет</div>
+                          <div>Откройте новую приёмку, когда приедет машина от поставщика, и сканируйте коробки или штуки.</div>
+                          <button type="button" onClick={() => setReceiptForm('new')} className="t-btn-primary mt-1">
+                            <Plus className="h-4 w-4" />
+                            Начать новую приёмку
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="mx-auto max-w-md space-y-2">
+                          <div className="text-[16px] font-semibold text-ink">
+                            {search.trim() ? 'Приёмки по запросу не найдены' : 'В этом фильтре приёмок нет'}
+                          </div>
+                          <div>Проверьте номер документа, имя поставщика или покажите все статусы приёмок.</div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSearch('');
+                              setReceiptFilter('all');
+                            }}
+                            className="t-btn-secondary mt-1"
+                          >
+                            Показать все приёмки
+                          </button>
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ) : (
@@ -2002,12 +2032,47 @@ export function ReceivingView({
               <tbody>
                 {filteredSuppliers.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="text-center !py-12 text-[14px] text-muted">
-                      {suppliers.length === 0
-                        ? 'Поставщиков ещё нет. Добавьте первого, чтобы вести долги за поставки'
-                        : onlyDebtSuppliers && !search.trim()
-                        ? 'Всем заплатили, долгов нет'
-                        : 'Ничего не найдено'}
+                    <td colSpan={6} className="text-center !py-10 px-4 text-[14px] text-muted">
+                      {suppliers.length === 0 ? (
+                        <div className="mx-auto max-w-md space-y-2">
+                          <div className="text-[16px] font-semibold text-ink">Список поставщиков пока пуст</div>
+                          <div>Добавьте первого поставщика, чтобы вести закупки и оплаты по поставкам.</div>
+                          <button
+                            type="button"
+                            onClick={() => setSupplierForm({ open: true, supplier: null })}
+                            className="t-btn-primary mt-1"
+                          >
+                            <Plus className="h-4 w-4" />
+                            Добавить поставщика
+                          </button>
+                        </div>
+                      ) : onlyDebtSuppliers && !search.trim() ? (
+                        <div className="mx-auto max-w-md space-y-2">
+                          <div className="text-[16px] font-semibold text-ink">Долгов перед поставщиками нет</div>
+                          <div>По всем проведённым приёмкам расчёты закрыты.</div>
+                          <button type="button" onClick={() => setOnlyDebtSuppliers(false)} className="t-btn-secondary mt-1">
+                            Показать всех поставщиков
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="mx-auto max-w-md space-y-2">
+                          <div className="text-[16px] font-semibold text-ink">Поставщик не найден</div>
+                          <div>Проверьте название или БИН либо создайте карточку нового поставщика.</div>
+                          <div className="flex flex-wrap justify-center gap-2 pt-1">
+                            <button type="button" onClick={() => setSearch('')} className="t-btn-secondary">
+                              Сбросить поиск
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSupplierForm({ open: true, supplier: null })}
+                              className="t-btn-primary"
+                            >
+                              <Plus className="h-4 w-4" />
+                              Добавить поставщика
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ) : (

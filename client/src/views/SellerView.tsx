@@ -41,7 +41,7 @@ import { MAX_LINE_QTY, MAX_ORDER_TOTAL, barcodeError, normalizeBarcode } from '.
 import { haptic } from '../lib/haptics';
 import { HoldButton, stepTo, useNumberPop } from '../components/HoldButton';
 import { formatPhone, useAccess } from '../lib/auth';
-import { MoreRow, useListPart } from '../components/ui';
+import { EmptyState, MoreRow, useListPart } from '../components/ui';
 import { emptyProductDraft, type ProductCardDraft } from '../lib/productDraft';
 import { useHotkeys } from '../hooks/useHotkeys';
 import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
@@ -939,10 +939,10 @@ export function SellerView({
                 type="button"
                 onClick={() => setScannerOpen(true)}
                 aria-label="Сканировать камерой"
-                className="t-btn-secondary !h-12 shrink-0 !px-4"
+                className="t-btn-secondary !h-12 shrink-0 !px-3.5"
               >
                 <Camera className="h-5 w-5" />
-                <span className="hidden sm:inline">Камера</span>
+                <span>Камера</span>
               </button>
             </div>
             <div className="t-chips max-lg:!flex-nowrap max-lg:overflow-x-auto max-lg:-mx-3 max-lg:px-3 max-lg:sm:-mx-5 max-lg:sm:px-5 max-lg:-my-1.5 max-lg:py-1.5 no-scrollbar">
@@ -979,8 +979,30 @@ export function SellerView({
               <tbody>
                 {filteredProducts.length === 0 ? (
                   <tr>
-                    <td colSpan={3} className="text-center py-10 text-[14px] text-muted">
-                      Ничего не найдено. Проверьте название или штрихкод.
+                    <td colSpan={3} className="!p-0">
+                      <EmptyState
+                        title={products.length === 0 ? 'В каталоге пока нет товаров' : 'По вашему запросу товары не найдены'}
+                        hint={
+                          products.length === 0
+                            ? 'Добавьте товары через «Приёмку» или раздел «Товары», чтобы оформлять продажи.'
+                            : 'Проверьте название или штрихкод либо сбросьте выбранную категорию.'
+                        }
+                        actions={
+                          (scanQuery.trim() || category !== 'Все') && products.length > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setScanQuery('');
+                                setCategory('Все');
+                                scanInputRef.current?.focus();
+                              }}
+                              className="t-btn-secondary"
+                            >
+                              Сбросить поиск
+                            </button>
+                          ) : undefined
+                        }
+                      />
                     </td>
                   </tr>
                 ) : (
@@ -1227,7 +1249,7 @@ export function SellerView({
                         aria-label="Меньше на 1"
                         disabled={line.qty <= 1}
                         onStep={(size, held) => stepCart(line.product, -1, size, held)}
-                        className="h-11 w-11 lg:h-9 lg:w-9 rounded-full flex items-center justify-center text-ink hover:bg-white cursor-pointer disabled:text-faint disabled:hover:bg-transparent disabled:cursor-not-allowed"
+                        className="h-11 w-11 rounded-full flex items-center justify-center text-ink hover:bg-white cursor-pointer disabled:text-faint disabled:hover:bg-transparent disabled:cursor-not-allowed"
                       >
                         <Minus className="h-4 w-4" strokeWidth={2.5} />
                       </HoldButton>
@@ -1240,17 +1262,17 @@ export function SellerView({
                         aria-label="Больше на 1"
                         disabled={line.qty >= qtyLimitRef.current(line.product).limit}
                         onStep={(size, held) => stepCart(line.product, 1, size, held)}
-                        className="h-11 w-11 lg:h-9 lg:w-9 rounded-full flex items-center justify-center text-ink hover:bg-white cursor-pointer disabled:text-faint disabled:hover:bg-transparent disabled:cursor-not-allowed"
+                        className="h-11 w-11 rounded-full flex items-center justify-center text-ink hover:bg-white cursor-pointer disabled:text-faint disabled:hover:bg-transparent disabled:cursor-not-allowed"
                       >
                         <Plus className="h-4 w-4" strokeWidth={2.5} />
                       </HoldButton>
                     </div>
                     <button
                       type="button"
-                      aria-label={`Удалить: ${line.product.name}`}
+                      aria-label={`Удалить из накладной: ${line.product.name}`}
                       title="Убрать из накладной"
                       onClick={() => updateCartQty(line.product, 0)}
-                      className="cart-line-del inline-flex h-11 w-11 -mr-2.5 lg:h-9 lg:w-9 lg:mr-0 rounded-full items-center justify-center text-muted hover:text-danger hover:bg-danger-soft active:text-danger active:bg-danger-soft cursor-pointer"
+                      className="cart-line-del inline-flex h-11 w-11 -mr-1.5 lg:mr-0 rounded-full items-center justify-center text-muted hover:text-danger hover:bg-danger-soft active:text-danger active:bg-danger-soft cursor-pointer"
                     >
                       <Trash2 className="h-[18px] w-[18px]" />
                     </button>
@@ -1320,15 +1342,19 @@ export function SellerView({
               )}
             </div>
           )}
-          <input
-            id="seller-comment"
-            aria-label="Комментарий к накладной"
-            type="text"
-            value={comment}
-            onChange={(e) => setComment(e.target.value)}
-            placeholder="Комментарий (необязательно)"
-            className="t-input w-full"
-          />
+          <div className="space-y-1">
+            <label htmlFor="seller-comment" className="t-label !mb-1">
+              Комментарий к накладной <span className="font-normal text-faint">(необязательно)</span>
+            </label>
+            <input
+              id="seller-comment"
+              type="text"
+              value={comment}
+              onChange={(e) => setComment(e.target.value)}
+              placeholder="Например: отгрузить через задние ворота"
+              className="t-input w-full"
+            />
+          </div>
         </section>
 
         </div>

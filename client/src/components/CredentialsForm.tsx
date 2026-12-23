@@ -42,7 +42,8 @@ export function PhoneInput({ value, onChange, id, autoFocus, onEnter }: PhoneInp
 }
 
 /** Подсказка под номером, пока его набирают */
-export const phoneProblem = (digits: string) => (digits.length > 0 && digits[0] !== '7' ? 'Номер в Казахстане начинается с 7' : null);
+export const phoneProblem = (digits: string) =>
+  digits.length > 0 && digits[0] !== '7' ? 'Номер в Казахстане начинается с 7 — проверьте первую цифру' : null;
 
 interface PasswordInputProps {
   value: string;
@@ -104,10 +105,27 @@ export function PasswordInput({
 export function passwordProblem(pw: string): string | null {
   const len = [...pw].length;
   if (len === 0) return null;
-  if (len < 6) return `Ещё ${6 - len} ${6 - len === 1 ? 'символ' : 6 - len < 5 ? 'символа' : 'символов'}`;
-  if (!pw.trim()) return 'Одних пробелов мало: добавьте буквы или цифры';
-  if (/^(.)\1+$/u.test(pw) || '01234567890'.includes(pw) || '09876543210'.includes(pw)) return 'Слишком простой';
+  if (len < 6) return `Ещё ${6 - len} ${6 - len === 1 ? 'символ' : 6 - len < 5 ? 'символа' : 'символов'} (нужно минимум 6)`;
+  if (!pw.trim()) return 'Одних пробелов недостаточно — добавьте буквы или цифры';
+  if (/^(.)\1+$/u.test(pw) || '01234567890'.includes(pw) || '09876543210'.includes(pw)) {
+    return 'Слишком простой пароль — не используйте 123456 или одинаковые символы';
+  }
   return null;
+}
+
+/** Требования к паролю видны сразу до ввода, а не только после ошибки */
+export function passwordGuide(pw: string, optional = false): { text: string; tone: 'muted' | 'danger' } {
+  if (pw.length === 0) {
+    return {
+      text: optional
+        ? 'Оставьте пустым, чтобы не менять. Для нового: от 6 символов (буквы или цифры, не 123456)'
+        : 'Минимум 6 символов: буквы или цифры, не подряд (не 123456 и не 111111)',
+      tone: 'muted'
+    };
+  }
+  const problem = passwordProblem(pw);
+  if (problem) return { text: problem, tone: 'danger' };
+  return { text: 'Пароль подходит по требованиям', tone: 'muted' };
 }
 
 /** Номер и новый пароль: одни и те же строки в окне «Сменить пароль» и на экране первого входа */
@@ -122,11 +140,11 @@ function useCredentials(staff: StaffMember, first: boolean, onDone: (token: stri
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (busy) return;
-    if (phone.length !== 10) return setError('В номере нужно 10 цифр после +7');
-    if (!first && !current) return setError('Введите текущий пароль');
-    const problem = passwordProblem(pw) || (pw.length === 0 ? 'придумайте пароль' : null);
+    if (phone.length !== 10) return setError('Укажите полный номер телефона: 10 цифр после +7 (например, 707 123 45 67)');
+    if (!first && !current) return setError('Введите текущий пароль, чтобы подтвердить смену');
+    const problem = passwordProblem(pw) || (pw.length === 0 ? 'введите новый пароль от 6 символов' : null);
     if (problem) return setError(`Новый пароль: ${problem.toLowerCase()}`);
-    if (pw !== pw2) return setError('Пароли не совпадают');
+    if (pw !== pw2) return setError('Пароли не совпадают — проверьте оба поля');
     setBusy(true);
     setError('');
     try {
@@ -136,16 +154,19 @@ function useCredentials(staff: StaffMember, first: boolean, onDone: (token: stri
       });
       onDone(res.token, res.staff);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не сохранилось. Повторите ещё раз');
+      setError(err instanceof Error ? err.message : 'Не удалось сохранить пароль. Проверьте связь с сервером и попробуйте ещё раз');
     } finally {
       setBusy(false);
     }
   };
 
+  const pwGuide = passwordGuide(pw);
+  const repeatMismatch = pw2.length > 0 && pw !== pw2 ? 'Пароли не совпадают — введите тот же пароль ещё раз' : undefined;
+
   const fields = (
     <>
       <FormGroup note={first ? 'По этому номеру и паролю вы будете входить. PIN больше не нужен.' : undefined}>
-        <FormRow label="Телефон" htmlFor="cr-phone" note={phoneProblem(phone)} noteTone="danger">
+        <FormRow label="Телефон" htmlFor="cr-phone" note={phoneProblem(phone) || '10 цифр после +7'} noteTone={phoneProblem(phone) ? 'danger' : 'muted'}>
           <PhoneInput id="cr-phone" value={phone} onChange={setPhone} autoFocus={first && !phone} />
         </FormRow>
         {!first && (
@@ -155,10 +176,10 @@ function useCredentials(staff: StaffMember, first: boolean, onDone: (token: stri
         )}
       </FormGroup>
       <FormGroup>
-        <FormRow label="Новый пароль" htmlFor="cr-pw" note={passwordProblem(pw)}>
+        <FormRow label="Новый пароль" htmlFor="cr-pw" note={pwGuide.text} noteTone={pwGuide.tone}>
           <PasswordInput id="cr-pw" value={pw} onChange={setPw} autoComplete="new-password" />
         </FormRow>
-        <FormRow label="Ещё раз" htmlFor="cr-pw2">
+        <FormRow label="Повторите пароль" htmlFor="cr-pw2" note={repeatMismatch} noteTone="danger">
           <PasswordInput id="cr-pw2" value={pw2} onChange={setPw2} autoComplete="new-password" placeholder="Тот же пароль" />
         </FormRow>
       </FormGroup>

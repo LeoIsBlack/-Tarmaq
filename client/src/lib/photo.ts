@@ -21,7 +21,7 @@ export async function compressImageFile(file: File): Promise<string> {
       canvas.height = height;
       const ctx = canvas.getContext('2d');
       if (!ctx) {
-        reject(new Error('Не удалось обработать фото'));
+        reject(new Error('Не удалось обработать снимок. Выберите другое изображение в формате JPG или PNG'));
         return;
       }
       ctx.fillStyle = '#FFFFFF';
@@ -31,7 +31,7 @@ export async function compressImageFile(file: File): Promise<string> {
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error('Файл не похож на изображение'));
+      reject(new Error('Этот файл не открывается как картинка. Выберите фото в формате JPG, PNG или WebP'));
     };
     img.src = url;
   });

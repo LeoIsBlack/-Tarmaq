@@ -275,17 +275,20 @@ export function ReportsPanel({
 
       {!shown ? (
         failed ? (
-          <div className="t-panel flex flex-col items-center gap-3 py-16 text-center text-[15px] text-muted">
-            Отчёт не загрузился: нет связи с сервером
+          <div className="t-panel flex flex-col items-center gap-2 px-4 py-14 text-center">
+            <div className="text-[16px] font-semibold text-ink">Не удалось загрузить отчёт</div>
+            <div className="max-w-md text-[14px] text-muted">
+              Нет ответа от складского компьютера. Проверьте подключение к Wi-Fi и повторите попытку.
+            </div>
             <button
               type="button"
               onClick={() => {
                 setFailed(false);
                 setAttempt((n) => n + 1);
               }}
-              className="t-btn-secondary"
+              className="t-btn-secondary mt-2"
             >
-              Повторить
+              Повторить загрузку
             </button>
           </div>
         ) : (
@@ -405,7 +408,23 @@ const EmptyRow = ({ colSpan, children }: { colSpan: number; children: ReactNode 
   </tr>
 );
 
-const nothing = (query: string, otherwise: string) => (query.trim() ? `Ничего не нашли по «${query.trim()}»` : otherwise);
+const nothing = (query: string, otherwise: string, onReset?: () => void): ReactNode =>
+  query.trim() ? (
+    <div className="mx-auto max-w-md space-y-2">
+      <div className="text-[15px] font-semibold text-ink">По запросу «{query.trim()}» ничего не найдено</div>
+      <div className="text-[13px] text-muted">Проверьте написание, очистите поиск или выберите другой период отчёта выше.</div>
+      {onReset && (
+        <button type="button" onClick={onReset} className="t-btn-secondary mt-1">
+          Очистить поиск
+        </button>
+      )}
+    </div>
+  ) : (
+    <div className="mx-auto max-w-md space-y-1">
+      <div className="text-[15px] font-semibold text-ink">{otherwise}</div>
+      <div className="text-[13px] text-muted">Выберите более широкий период вверху экрана (например, «30 дней» или «Всё время»).</div>
+    </div>
+  );
 
 /* ───── Сводка ───── */
 
@@ -1151,9 +1170,10 @@ function TurnoverReport({
                           e.stopPropagation();
                           onOpen(t);
                         }}
-                        className="grid h-9 w-9 cursor-pointer place-items-center rounded-full text-faint hover:bg-fill hover:text-ink"
+                        className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-1 rounded-[10px] px-2.5 text-[13px] font-medium text-muted hover:bg-fill hover:text-ink"
                         aria-label={`История товара ${withVariant(t.name, t.variant)}`}
                       >
+                        <span className="max-xl:hidden">История</span>
                         <ChevronRight className="h-4 w-4" />
                       </button>
                     )}
@@ -1232,7 +1252,7 @@ function MovesReport({ data, source }: { data: FullReportPayload; source: Source
   );
 }
 
-function MovesTable({ list, partKey, empty, oneProduct = false }: { list: ReportMove[]; partKey: string; empty: string; oneProduct?: boolean }) {
+function MovesTable({ list, partKey, empty, oneProduct = false }: { list: ReportMove[]; partKey: string; empty: ReactNode; oneProduct?: boolean }) {
   const part = useListPart(list, partKey);
   const cols = oneProduct ? 4 : 5;
   return (

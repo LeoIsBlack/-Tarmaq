@@ -226,7 +226,7 @@ function ProductCard({
         const ok = await confirmDialog({
           title: 'Такой штрихкод уже есть в каталоге',
           message: `${err.message}. Если это другой вариант того же товара, например «Оригинал» и «Копия», подтвердите: при скане продавец выберет нужный.`,
-          confirmLabel: 'Да, это другой вариант',
+          confirmLabel: 'Сохранить как вариант',
           cancelLabel: 'Изменить код'
         });
         if (!ok) return;
@@ -243,7 +243,11 @@ function ProductCard({
         setTab('about');
         setRevealMore((x) => x + 1);
       }
-      onNotify('error', 'Не сохранилось', err instanceof Error ? err.message : undefined);
+      onNotify(
+        'error',
+        'Изменения карточки не сохранились',
+        err instanceof Error ? err.message : 'Проверьте связь с сервером и нажмите «Сохранить» ещё раз'
+      );
     } finally {
       setSaving(false);
     }
@@ -519,10 +523,11 @@ function ProductCard({
                       <button
                         type="button"
                         onClick={() => patch({ extra_barcodes: draft.extra_barcodes.filter((x) => x.code !== eb.code) })}
-                        aria-label={`Убрать код ${eb.code}`}
-                        className="-mr-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted cursor-pointer hover:bg-danger-soft hover:text-danger"
+                        aria-label={`Удалить код ${eb.code}`}
+                        className="-mr-1 inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-[10px] px-2.5 text-[13px] font-medium text-muted cursor-pointer hover:bg-danger-soft hover:text-danger"
                       >
-                        <Trash2 className="h-4 w-4" />
+                        <Trash2 className="h-4 w-4 shrink-0" />
+                        <span>Удалить</span>
                       </button>
                     )}
                   </div>
@@ -765,10 +770,11 @@ function ProductCard({
           {tab === 'history' &&
             (historyFailed ? (
               <div className="form-box">
-                <div className="px-4 py-8 text-center text-[15px] text-muted">
-                  История не загрузилась.{' '}
-                  <button type="button" onClick={() => void loadHistory()} className="font-semibold text-accent cursor-pointer">
-                    Повторить
+                <div className="px-4 py-8 text-center space-y-2">
+                  <div className="text-[15px] font-semibold text-ink">Не удалось загрузить историю движения товара</div>
+                  <div className="text-[13px] text-muted">Проверьте связь с сервером и обновите вкладку.</div>
+                  <button type="button" onClick={() => void loadHistory()} className="t-btn-secondary mt-1">
+                    Повторить загрузку
                   </button>
                 </div>
               </div>

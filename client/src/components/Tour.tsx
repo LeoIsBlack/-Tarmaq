@@ -162,9 +162,11 @@ export function Tour({
             type="button"
             onClick={onClose}
             aria-label="Закрыть обучение"
-            className="relative h-7 w-7 shrink-0 rounded-full bg-fill flex items-center justify-center text-muted hover:bg-fill-2 cursor-pointer after:absolute after:-inset-2"
+            className="h-11 w-11 -mr-2 -mt-2 shrink-0 rounded-full flex items-center justify-center text-muted hover:bg-fill cursor-pointer"
           >
-            <X className="h-4 w-4" strokeWidth={2.5} />
+            <span className="h-7 w-7 rounded-full bg-fill flex items-center justify-center">
+              <X className="h-4 w-4" strokeWidth={2.5} />
+            </span>
           </button>
         </div>
         <p className="mt-1.5 text-[15px] text-ink-2 leading-snug" aria-live="polite">

@@ -102,15 +102,18 @@ export function CommandPalette({
               type="button"
               onClick={() => onOpenChange(false)}
               aria-label="Закрыть поиск"
-              className="relative after:absolute after:-inset-2 h-7 w-7 shrink-0 rounded-full bg-fill text-muted hover:bg-fill-2 flex items-center justify-center cursor-pointer"
+              className="h-11 w-11 -mr-2 shrink-0 rounded-full text-muted hover:bg-fill flex items-center justify-center cursor-pointer"
             >
-              <X className="h-3.5 w-3.5" strokeWidth={2.5} />
+              <span className="h-7 w-7 rounded-full bg-fill flex items-center justify-center">
+                <X className="h-3.5 w-3.5" strokeWidth={2.5} />
+              </span>
             </button>
           </div>
 
           <Command.List className="max-h-[390px] overflow-y-auto p-2 text-[14px]">
-            <Command.Empty className="py-10 text-center text-[14px] text-muted">
-              Ничего не найдено
+            <Command.Empty className="py-10 px-4 text-center space-y-1">
+              <div className="text-[15px] font-semibold text-ink">По этому запросу ничего не найдено</div>
+              <div className="text-[13px] text-muted">Введите название товара, штрихкод, номер накладной или имя клиента</div>
             </Command.Empty>
 
             <Command.Group heading="Разделы" className={groupHeadingCls}>

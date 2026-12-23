@@ -810,7 +810,7 @@ function MainApp() {
     </>
   );
   const statusChipClass =
-    'inline-flex items-center gap-1.5 h-8 rounded-full bg-surface px-2.5 text-[13px] font-semibold text-ink t-ring';
+    'inline-flex items-center gap-1.5 min-h-11 rounded-full bg-surface px-3 text-[13px] font-semibold text-ink t-ring';
 
   const canTourAll = acc.can('sales');
   // Смотрим, есть ли о чём подсказать, только когда открыто меню
@@ -1106,8 +1106,14 @@ function MainApp() {
                 ))
               )}
               {role !== 'home' && (
-                <button type="button" onClick={() => setCommandOpen(true)} aria-label="Поиск" className="bar-btn">
-                  <Search className="h-5 w-5" />
+                <button
+                  type="button"
+                  onClick={() => setCommandOpen(true)}
+                  aria-label="Поиск"
+                  className="bar-btn px-3 text-[14px] font-semibold"
+                >
+                  <Search className="h-4 w-4" />
+                  <span className="max-[379px]:hidden">Поиск</span>
                 </button>
               )}
               <div className="relative">
@@ -1247,7 +1253,7 @@ function MainApp() {
                 type="button"
                 onClick={dismissWelcomeOffer}
                 aria-label="Не показывать"
-                className="h-10 w-10 shrink-0 rounded-full text-muted hover:bg-fill flex items-center justify-center cursor-pointer"
+                className="h-11 w-11 shrink-0 rounded-full text-muted hover:bg-fill flex items-center justify-center cursor-pointer"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -1486,18 +1492,18 @@ function MainApp() {
                     t.action?.run();
                     dismissToast(t.id);
                   }}
-                  className="-my-1 h-9 shrink-0 cursor-pointer rounded-full bg-accent-soft px-3.5 text-[14px] font-semibold text-accent active:bg-accent-soft-2"
+                  className="-my-1.5 min-h-11 shrink-0 cursor-pointer rounded-full bg-accent-soft px-3.5 text-[14px] font-semibold text-accent active:bg-accent-soft-2"
                 >
                   {t.action.label}
                 </button>
               )}
               <button
                 type="button"
-                aria-label="Скрыть"
+                aria-label="Скрыть уведомление"
                 onClick={() => dismissToast(t.id)}
-                className="relative after:absolute after:-inset-2.5 h-6 w-6 rounded-full text-muted hover:bg-black/5 flex items-center justify-center cursor-pointer"
+                className="h-11 w-11 -mr-2.5 -my-2 shrink-0 rounded-full text-muted hover:bg-black/5 flex items-center justify-center cursor-pointer"
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-4 w-4" />
               </button>
             </div>
           );

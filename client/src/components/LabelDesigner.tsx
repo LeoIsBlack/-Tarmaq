@@ -267,12 +267,14 @@ export function LabelDesigner({
                     {!inline && <AlignGroup<LabelAlign> value={e.align} onChange={(v) => setEl(e.id, { align: v })} />}
                     {e.id !== 'barcode' && (
                       <ToggleChip active={e.bold} title="Жирный шрифт" onClick={() => setEl(e.id, { bold: !e.bold })}>
-                        <span className="text-[15px] font-extrabold">Ж</span>
+                        <span className="text-[14px] font-extrabold">Ж</span>
+                        <span className="text-[12px] font-semibold">Жирный</span>
                       </ToggleChip>
                     )}
                     {canInline && (
                       <ToggleChip active={e.inline} title="В одну строку с предыдущей" onClick={() => setEl(e.id, { inline: !e.inline })}>
-                        <Columns2 className="h-4 w-4" />
+                        <Columns2 className="h-4 w-4 shrink-0" />
+                        <span className="text-[12px] font-semibold">В строку</span>
                       </ToggleChip>
                     )}
                     <OrderButtons title={info.title} index={idx} count={template.elements.length} onMove={(to) => move(idx, to)} />

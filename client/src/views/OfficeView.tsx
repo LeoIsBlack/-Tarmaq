@@ -25,7 +25,7 @@ import { useHotkeys } from '../hooks/useHotkeys';
 import { MAX_PRICE } from '../lib/limits';
 import { InvoiceA4Modal } from '../components/InvoiceA4Modal';
 import { QrCodeImg } from '../components/QrCodeImg';
-import { FormGroup, FormRow, KpiCard, MoreRow, TarmaqModal, useIsPhone, useListPart } from '../components/ui';
+import { EmptyState, FormGroup, FormRow, KpiCard, MoreRow, TarmaqModal, useIsPhone, useListPart } from '../components/ui';
 import { InlineListSkeleton } from '../components/StoreSkeleton';
 import { NewClientSheet } from '../components/NewClientSheet';
 import { Select } from '../components/Select';
@@ -561,10 +561,10 @@ export function OfficeView({
             <button
               type="button"
               onClick={() => setNewClientOpen(true)}
-              aria-label="Новый клиент"
-              className="t-btn-primary max-sm:!w-12 max-sm:!px-0"
+              className="t-btn-primary"
             >
               <Plus className="h-5 w-5 sm:h-4 sm:w-4" />
+              <span className="sm:hidden">Добавить</span>
               <span className="max-sm:hidden">Новый клиент</span>
             </button>
           </>
@@ -590,8 +590,37 @@ export function OfficeView({
               <tbody>
                 {filteredOrders.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="text-center !py-10 text-[14px] text-muted">
-                      {search.trim() ? 'Ничего не найдено' : 'Здесь пока пусто'}
+                    <td colSpan={8} className="!p-0">
+                      <EmptyState
+                        title={
+                          search.trim()
+                            ? 'Накладные по запросу не найдены'
+                            : orders.length === 0
+                            ? 'Накладных пока нет'
+                            : 'В этом статусе накладных нет'
+                        }
+                        hint={
+                          search.trim()
+                            ? 'Проверьте номер документа или имя покупателя либо сбросьте фильтр.'
+                            : orders.length === 0
+                            ? 'Оформленные в разделе «Новая продажа» заказы сразу появятся здесь для оплаты и печати.'
+                            : 'Переключите фильтр на «Все накладные», чтобы увидеть остальные документы.'
+                        }
+                        actions={
+                          search.trim() || statusFilter !== 'all' ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSearch('');
+                                setStatusFilter('all');
+                              }}
+                              className="t-btn-secondary"
+                            >
+                              Показать все накладные
+                            </button>
+                          ) : undefined
+                        }
+                      />
                     </td>
                   </tr>
                 ) : (
@@ -658,20 +687,21 @@ export function OfficeView({
                         </td>
                         <td className="text-right whitespace-nowrap max-sm:hidden">
                           <ChevronRight className="lg:hidden h-5 w-5 text-faint inline-block" aria-hidden="true" />
-                          <div className="max-lg:hidden inline-flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                          <div className="max-lg:hidden inline-flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
                             <button
                               type="button"
                               onClick={() => openOrder(o.id, true)}
                               aria-label={`Печать накладной ${o.order_number}`}
                               title="Напечатать накладную"
-                              className="t-btn-secondary t-btn-sm !px-2.5 max-[1440px]:hidden"
+                              className="t-btn-secondary !min-h-11 !px-3 !text-[13px] max-[1440px]:hidden"
                             >
                               <Printer className="h-4 w-4 text-muted" />
+                              <span>Печать</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => openOrder(o.id)}
-                              className={`t-btn-secondary t-btn-sm ${o.status === 'new' ? 'is-tint' : ''}`}
+                              className={`t-btn-secondary !min-h-11 !px-3.5 !text-[13px] ${o.status === 'new' ? 'is-tint' : ''}`}
                             >
                               {o.status === 'new' ? 'Принять оплату' : 'Открыть'}
                             </button>
@@ -703,8 +733,45 @@ export function OfficeView({
               <tbody>
                 {filteredClients.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="text-center !py-10 text-[14px] text-muted">
-                      {search.trim() ? 'Никого не нашли' : onlyDebtors ? 'Никто не должен' : 'Клиентов пока нет'}
+                    <td colSpan={6} className="!p-0">
+                      <EmptyState
+                        title={
+                          search.trim()
+                            ? 'Покупатель не найден'
+                            : onlyDebtors
+                            ? 'Должников сейчас нет'
+                            : 'Список клиентов пока пуст'
+                        }
+                        hint={
+                          search.trim()
+                            ? 'Проверьте имя или телефон либо добавьте нового постоянного покупателя.'
+                            : onlyDebtors
+                            ? 'Все клиенты рассчитались по своим накладным.'
+                            : 'Добавьте покупателя, чтобы вести расчёты в долг и закреплять индивидуальные цены.'
+                        }
+                        actions={
+                          <>
+                            {(search.trim() || onlyDebtors) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSearch('');
+                                  setOnlyDebtors(false);
+                                }}
+                                className="t-btn-secondary"
+                              >
+                                Показать всех клиентов
+                              </button>
+                            )}
+                            {(!onlyDebtors || search.trim()) && (
+                              <button type="button" onClick={() => setNewClientOpen(true)} className="t-btn-primary">
+                                <Plus className="h-4 w-4" />
+                                Добавить клиента
+                              </button>
+                            )}
+                          </>
+                        }
+                      />
                     </td>
                   </tr>
                 ) : (
@@ -1219,28 +1286,41 @@ export function OfficeView({
                         {formatTenge(base)}
                       </span>
                     </label>
-                    <input
-                      id={`cp-${p.id}`}
-                      type="number"
-                      inputMode="numeric"
-                      min={0}
-                      max={MAX_PRICE}
-                      data-clamp
-                      aria-label={`Своя цена: ${p.name}`}
-                      value={priceDrafts[p.id] ?? ''}
-                      onChange={(e) => setPriceDrafts((prev) => ({ ...prev, [p.id]: e.target.value }))}
-                      onBlur={() => saveCustomPrice(p.id)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-                      }}
-                      placeholder="Своя, ₸"
-                      className={`t-input w-28 shrink-0 text-right tabular-nums ${saved !== undefined ? '!font-semibold text-accent' : ''}`}
-                    />
+                    <div className="flex flex-col items-end gap-0.5 shrink-0">
+                      <span className="text-[11px] font-medium text-muted">Своя цена, ₸</span>
+                      <input
+                        id={`cp-${p.id}`}
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        max={MAX_PRICE}
+                        data-clamp
+                        aria-label={`Своя цена: ${p.name}`}
+                        value={priceDrafts[p.id] ?? ''}
+                        onChange={(e) => setPriceDrafts((prev) => ({ ...prev, [p.id]: e.target.value }))}
+                        onBlur={() => saveCustomPrice(p.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                        }}
+                        placeholder={String(base)}
+                        className={`t-input w-28 text-right tabular-nums ${saved !== undefined ? '!font-semibold text-accent' : ''}`}
+                      />
+                    </div>
                   </div>
                 );
               })}
               {visiblePriceProducts.length === 0 && (
-                <div className="px-4 py-8 text-center text-[15px] text-muted">Ничего не найдено</div>
+                <EmptyState
+                  title="Товар не найден"
+                  hint="Проверьте название или очистите строку поиска выше."
+                  actions={
+                    priceSearch.trim() ? (
+                      <button type="button" onClick={() => setPriceSearch('')} className="t-btn-secondary">
+                        Очистить поиск
+                      </button>
+                    ) : undefined
+                  }
+                />
               )}
             </FormGroup>
           </div>

@@ -635,7 +635,7 @@ function NameList({
           htmlFor={`xl-name-${p.key}`}
           label={
             <span className="tabular-nums">
-              {p.row.barcode ? prettyCode(p.row.barcode) : p.row.sku}, {formatTenge(p.row.wholesale_price)}
+              Название товара ({p.row.barcode ? prettyCode(p.row.barcode) : p.row.sku}, {formatTenge(p.row.wholesale_price)})
             </span>
           }
         >
@@ -644,7 +644,7 @@ function NameList({
             value={typed[p.key] ?? p.found?.name ?? ''}
             maxLength={200}
             onChange={(e) => onType(p.key, e.target.value)}
-            placeholder="Название"
+            placeholder="Например: Чай Пиала 250 г"
             className="t-input w-full"
           />
         </FormRow>

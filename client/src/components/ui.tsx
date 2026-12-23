@@ -618,7 +618,7 @@ export function TarmaqModal({
             type="button"
             onClick={onClose}
             aria-label="Закрыть"
-            className={`relative after:absolute after:-inset-1.5 h-8 w-8 shrink-0 rounded-full ${
+            className={`relative h-11 w-11 -mr-1.5 -mt-1 shrink-0 rounded-full ${
               grouped ? 'bg-fill-2 hover:bg-line' : 'bg-fill hover:bg-fill-2'
             } text-muted flex items-center justify-center cursor-pointer`}
           >
@@ -701,6 +701,27 @@ export function MoreRow({ rest, onMore, colSpan, step = 100 }: { rest: number; o
         {button}
       </td>
     </tr>
+  );
+}
+
+/**
+ * Пустое состояние списка или поиска: всегда объясняет, почему пусто и что сделать дальше.
+ */
+export function EmptyState({
+  title,
+  hint,
+  actions
+}: {
+  title: ReactNode;
+  hint?: ReactNode;
+  actions?: ReactNode;
+}) {
+  return (
+    <div className="mx-auto max-w-md px-4 py-8 text-center space-y-2">
+      <div className="text-[15px] font-semibold text-ink leading-snug">{title}</div>
+      {hint && <div className="text-[13px] text-muted leading-snug">{hint}</div>}
+      {actions && <div className="pt-1.5 flex flex-wrap items-center justify-center gap-2">{actions}</div>}
+    </div>
   );
 }
 

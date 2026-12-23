@@ -6,7 +6,7 @@ import { barcodeError, normalizeBarcode } from '../lib/limits';
 import type { Product, SectionStart } from '../types';
 import { apiFetch, formatMarkup, formatTenge, goodsCount, hasPhysicalKeyboard, lowStockLimit, markupPercent, productLabel, stockHint, showName } from '../lib/api';
 import { lookupAllFast, searchProductsFast } from '../lib/db';
-import { KpiCard, MoreRow, ProductImage, useIsPhone, useListPart } from '../components/ui';
+import { EmptyState, KpiCard, MoreRow, ProductImage, useIsPhone, useListPart } from '../components/ui';
 import { Select } from '../components/Select';
 import { chooseDialog, confirmDialog } from '../components/ConfirmDialog';
 import { ScanButton } from '../components/ScanButton';
@@ -199,7 +199,7 @@ export function ProductsView({ products, start, onRefreshAll, onNotify }: Produc
     const ok = await confirmDialog({
       title: `Удалить «${p.name}»?`,
       message: 'Товар пропадёт из каталога. Накладные, где он уже есть, не изменятся.',
-      confirmLabel: 'Удалить',
+      confirmLabel: 'Удалить товар',
       danger: true
     });
     if (!ok) return;
@@ -208,7 +208,11 @@ export function ProductsView({ products, start, onRefreshAll, onNotify }: Produc
       await onRefreshAll();
       onNotify('info', 'Товар удалён', p.name);
     } catch (err) {
-      onNotify('error', 'Не удалось удалить', err instanceof Error ? err.message : undefined);
+      onNotify(
+        'error',
+        'Не удалось удалить товар',
+        err instanceof Error ? err.message : 'Проверьте связь со складским компьютером и попробуйте ещё раз'
+      );
     }
   };
 
@@ -262,7 +266,7 @@ export function ProductsView({ products, start, onRefreshAll, onNotify }: Produc
             className="t-input w-full !pl-9"
           />
         </div>
-        <ScanButton onCode={openByBarcode} title="Найти товар по штрихкоду" />
+        <ScanButton onCode={openByBarcode} title="Найти товар по штрихкоду" label="Скан" />
 
         <div className="max-sm:order-3 max-sm:w-full flex items-center gap-2">
           <Select
@@ -299,12 +303,11 @@ export function ProductsView({ products, start, onRefreshAll, onNotify }: Produc
             <button
               type="button"
               onClick={() => setDraft(emptyProductDraft(categoryNames.includes(category) ? category : ''))}
-              className="t-btn-primary max-lg:!w-12 max-lg:!px-0"
-              aria-label="Новый товар"
-              title="Новый товар"
+              className="t-btn-primary"
               data-tour="prod-add"
             >
               <Plus className="h-5 w-5 lg:h-4 lg:w-4" />
+              <span className="lg:hidden">Добавить</span>
               <span className="max-lg:hidden">Новый товар</span>
             </button>
           </div>
@@ -329,14 +332,82 @@ export function ProductsView({ products, start, onRefreshAll, onNotify }: Produc
             <tbody>
               {filteredProducts.length === 0 ? (
                 <tr>
-                  <td colSpan={isAdmin ? 8 : 7} className="text-center !py-10 text-[14px] text-muted">
-                    {products.length === 0
-                      ? 'Каталог пуст. Отсканируйте первый товар или загрузите Excel'
-                      : search.trim() || category !== 'Все'
-                      ? 'Ничего не найдено'
-                      : stockFilter === 'low'
-                      ? 'Всего хватает'
-                      : 'Всё в наличии'}
+                  <td colSpan={isAdmin ? 8 : 7} className="!p-0">
+                    {products.length === 0 ? (
+                      <EmptyState
+                        title="В каталоге пока нет товаров"
+                        hint="Создайте первую карточку вручную, примите поставку сканером или загрузите прайс из Excel."
+                        actions={
+                          isAdmin ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setDraft(emptyProductDraft(''))}
+                                className="t-btn-primary"
+                              >
+                                <Plus className="h-4 w-4" />
+                                Создать товар
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setImportModalOpen(true)}
+                                className="t-btn-secondary"
+                              >
+                                <ExcelIcon className="h-4 w-4" />
+                                Загрузить из Excel
+                              </button>
+                            </>
+                          ) : undefined
+                        }
+                      />
+                    ) : search.trim() || category !== 'Все' ? (
+                      <EmptyState
+                        title="По вашему запросу товары не найдены"
+                        hint="Проверьте название или штрихкод, снимите фильтр категории либо добавьте новый товар."
+                        actions={
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSearch('');
+                                setCategory('Все');
+                                setStockFilter('all');
+                              }}
+                              className="t-btn-secondary"
+                            >
+                              Сбросить поиск и фильтры
+                            </button>
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDraft({
+                                    ...emptyProductDraft(categoryNames.includes(category) ? category : ''),
+                                    ...(/^\d{8,14}$/.test(normalizeBarcode(search.trim()))
+                                      ? { barcode: normalizeBarcode(search.trim()) }
+                                      : { name: search.trim() })
+                                  })
+                                }
+                                className="t-btn-primary"
+                              >
+                                <Plus className="h-4 w-4" />
+                                Новый товар
+                              </button>
+                            )}
+                          </>
+                        }
+                      />
+                    ) : (
+                      <EmptyState
+                        title={stockFilter === 'low' ? 'Товаров с низким остатком нет' : 'Нулевых остатков нет'}
+                        hint="Запасов по всем позициям на складе достаточно."
+                        actions={
+                          <button type="button" onClick={() => setStockFilter('all')} className="t-btn-secondary">
+                            Показать весь каталог
+                          </button>
+                        }
+                      />
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -426,28 +497,30 @@ export function ProductsView({ products, start, onRefreshAll, onNotify }: Produc
                         <div className="text-[11px] font-normal text-muted max-sm:hidden">мин. {limit}</div>
                       </td>
                       <td className="text-right whitespace-nowrap max-[1440px]:hidden">
-                        <div className="inline-flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                          <Tooltip content="Открыть карточку" hasHoverIndication={false}>
+                        <div className="inline-flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                          <Tooltip content="Открыть карточку товара" hasHoverIndication={false}>
                             <button
                               type="button"
                               onClick={() => setDraft(productToDraft(p))}
                               aria-label={`Изменить: ${p.name}`}
-                              className="h-9 w-9 rounded-full inline-flex items-center justify-center text-muted hover:bg-fill hover:text-accent cursor-pointer"
+                              className="inline-flex min-h-11 items-center gap-1.5 rounded-[10px] bg-fill px-3 text-[13px] font-semibold text-ink hover:bg-fill-2 hover:text-accent cursor-pointer"
                             >
-                              <Pencil className="h-4 w-4" />
+                              <Pencil className="h-3.5 w-3.5 shrink-0" />
+                              <span>Изменить</span>
                             </button>
                           </Tooltip>
                           {isAdmin && (
-                          <Tooltip content="Удалить товар" hasHoverIndication={false}>
-                            <button
-                              type="button"
-                              onClick={() => deleteProduct(p)}
-                              aria-label={`Удалить: ${p.name}`}
-                              className="h-9 w-9 rounded-full inline-flex items-center justify-center text-muted hover:bg-danger-soft hover:text-danger cursor-pointer"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </Tooltip>
+                            <Tooltip content="Удалить товар из каталога" hasHoverIndication={false}>
+                              <button
+                                type="button"
+                                onClick={() => deleteProduct(p)}
+                                aria-label={`Удалить: ${p.name}`}
+                                className="inline-flex min-h-11 items-center gap-1.5 rounded-[10px] px-3 text-[13px] font-semibold text-muted hover:bg-danger-soft hover:text-danger cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                                <span>Удалить</span>
+                              </button>
+                            </Tooltip>
                           )}
                         </div>
                       </td>

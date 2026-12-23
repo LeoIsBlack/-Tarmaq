@@ -222,7 +222,7 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
               }}
             />
           </div>
-          <ScanButton onCode={addByBarcode} title="Выбрать товар сканом" />
+          <ScanButton onCode={addByBarcode} title="Выбрать товар сканом" label="Скан" />
 
           <div className="max-sm:w-full flex items-center gap-2">
             <Select<string>
@@ -257,12 +257,11 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
             <button
               type="button"
               onClick={() => setDesignOpen(true)}
-              aria-label="Макет этикетки"
               title="Макет этикетки: что печатать, размер шрифта, порядок строк"
-              className="t-btn-secondary shrink-0 max-xl:!w-12 max-xl:!px-0"
+              className="t-btn-secondary shrink-0"
             >
-              <LayoutTemplate className="h-5 w-5 xl:h-4 xl:w-4" />
-              <span className="max-xl:hidden">Макет</span>
+              <LayoutTemplate className="h-4 w-4" />
+              <span>Макет</span>
             </button>
           </div>
 
@@ -334,16 +333,28 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
                 <tbody>
                   {filtered.length === 0 && (
                     <tr>
-                      <td colSpan={4} className="text-center !py-12 text-[14px] text-muted">
+                      <td colSpan={4} className="text-center !py-10 px-4 text-[14px] text-muted">
                         {query.trim() ? (
-                          'Ничего не найдено'
+                          <div className="mx-auto max-w-md space-y-2">
+                            <div className="text-[16px] font-semibold text-ink">Товар по запросу не найден</div>
+                            <div>Проверьте название или штрихкод либо очистите поиск.</div>
+                            <button type="button" onClick={() => setQuery('')} className="t-btn-secondary mt-1">
+                              Сбросить поиск
+                            </button>
+                          </div>
                         ) : tab === 'picked' ? (
-                          <>
-                            <div className="text-[16px] font-semibold text-ink">Пока ничего не выбрано</div>
-                            <div className="mt-1">Отсканируйте товар или отметьте его в списке</div>
-                          </>
+                          <div className="mx-auto max-w-md space-y-2">
+                            <div className="text-[16px] font-semibold text-ink">Пока ничего не выбрано для печати</div>
+                            <div>Отсканируйте товар сканером или выберите позиции во вкладке «Все».</div>
+                            <button type="button" onClick={() => setTab('all')} className="t-btn-secondary mt-1">
+                              Перейти ко всем товарам
+                            </button>
+                          </div>
                         ) : (
-                          'Товаров пока нет'
+                          <div className="mx-auto max-w-md space-y-1">
+                            <div className="text-[16px] font-semibold text-ink">Каталог товаров пока пуст</div>
+                            <div>Добавьте товары через «Приёмку» или раздел «Товары», чтобы печатать этикетки.</div>
+                          </div>
                         )}
                       </td>
                     </tr>

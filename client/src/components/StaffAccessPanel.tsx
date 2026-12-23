@@ -19,7 +19,7 @@ import {
 } from '../lib/auth';
 import { Select } from './Select';
 import { confirmDialog } from './ConfirmDialog';
-import { PasswordInput, PhoneInput, passwordProblem, phoneProblem } from './CredentialsForm';
+import { PasswordInput, PhoneInput, passwordGuide, passwordProblem, phoneProblem } from './CredentialsForm';
 import { FormGroup, FormMore, FormRow, LinkRow, TarmaqModal, useIsPhone } from './ui';
 import { InlineListSkeleton } from './StoreSkeleton';
 
@@ -194,7 +194,7 @@ export function StaffAccessPanel({
         message: alone
           ? 'Вы единственный сотрудник. Приложение снова откроется всем без входа.'
           : 'Сотрудник сразу выйдет на всех устройствах и не сможет войти. Его история в журнале останется.',
-        confirmLabel: 'Отключить',
+        confirmLabel: alone ? 'Выключить вход' : 'Отключить сотрудника',
         danger: true
       });
       if (!ok) return;
@@ -218,18 +218,17 @@ export function StaffAccessPanel({
   };
 
   if (!data) {
-    return (
-      <div className="t-panel px-4 py-10 text-center text-[15px] text-muted">
-        {failed ? (
-          <>
-            <p>Сотрудники не загрузились: нет связи с сервером</p>
-            <button type="button" onClick={load} className="t-btn-secondary mt-3">
-              Повторить
-            </button>
-          </>
-        ) : (
-          'Загружаем сотрудников…'
-        )}
+    return failed ? (
+      <div className="t-panel px-4 py-10 text-center text-[15px] text-muted space-y-2">
+        <p className="font-semibold text-ink">Не удалось загрузить список сотрудников</p>
+        <p className="text-[14px]">Нет ответа от складского компьютера. Проверьте подключение к Wi-Fi и повторите попытку.</p>
+        <button type="button" onClick={load} className="t-btn-secondary mt-2">
+          Повторить загрузку
+        </button>
+      </div>
+    ) : (
+      <div className="form-box">
+        <InlineListSkeleton label="Загружаем сотрудников…" rows={4} />
       </div>
     );
   }
@@ -584,13 +583,18 @@ function OwnerSetup({ onNotify, onDone }: { onNotify: Notify; onDone: (token: st
             autoComplete="name"
           />
         </FormRow>
-        <FormRow label="Телефон" htmlFor="own-phone" note={phoneProblem(phone)} noteTone="danger">
+        <FormRow label="Телефон" htmlFor="own-phone" note={phoneProblem(phone) || '10 цифр после +7'} noteTone={phoneProblem(phone) ? 'danger' : 'muted'}>
           <PhoneInput id="own-phone" value={phone} onChange={setPhone} />
         </FormRow>
-        <FormRow label="Пароль" htmlFor="own-pw" note={passwordProblem(pw)}>
+        <FormRow label="Пароль" htmlFor="own-pw" note={passwordGuide(pw).text} noteTone={passwordGuide(pw).tone}>
           <PasswordInput id="own-pw" value={pw} onChange={setPw} autoComplete="new-password" />
         </FormRow>
-        <FormRow label="Ещё раз" htmlFor="own-pw2">
+        <FormRow
+          label="Повторите пароль"
+          htmlFor="own-pw2"
+          note={pw2.length > 0 && pw !== pw2 ? 'Пароли не совпадают — введите тот же пароль' : undefined}
+          noteTone="danger"
+        >
           <PasswordInput id="own-pw2" value={pw2} onChange={setPw2} autoComplete="new-password" placeholder="Тот же пароль" />
         </FormRow>
       </FormGroup>
@@ -734,11 +738,16 @@ function StaffSheet({
                 autoFocus={isNew}
               />
             </FormRow>
-            <FormRow label="Телефон" htmlFor="st-phone" note={phoneProblem(phone)} noteTone="danger">
+            <FormRow label="Телефон" htmlFor="st-phone" note={phoneProblem(phone) || '10 цифр после +7'} noteTone={phoneProblem(phone) ? 'danger' : 'muted'}>
               <PhoneInput id="st-phone" value={phone} onChange={setPhone} />
             </FormRow>
             {!locked && (
-              <FormRow label={isNew ? 'Пароль' : 'Новый пароль'} htmlFor="st-pw" note={passwordProblem(pw)}>
+              <FormRow
+                label={isNew ? 'Пароль' : 'Новый пароль'}
+                htmlFor="st-pw"
+                note={passwordGuide(pw, !isNew).text}
+                noteTone={passwordGuide(pw, !isNew).tone}
+              >
                 <PasswordInput id="st-pw" value={pw} onChange={setPw} autoComplete="new-password" placeholder={isNew ? 'От 6 символов' : 'Не менять'} />
               </FormRow>
             )}
@@ -890,8 +899,9 @@ function AuditSheet({ staff, startWith, onClose }: { staff: StaffRow[]; startWit
           </FormRow>
         </FormGroup>
         {failed && (
-          <div className="px-4 text-[14px] text-danger" role="alert">
-            Журнал не загрузился: нет связи с сервером
+          <div className="form-box px-4 py-4 text-center space-y-2" role="alert">
+            <div className="text-[15px] font-semibold text-ink">Не удалось загрузить журнал действий</div>
+            <div className="text-[13px] text-muted">Проверьте подключение к Wi-Fi склада и обновите страницу.</div>
           </div>
         )}
         {!entries && !failed && (
@@ -899,7 +909,12 @@ function AuditSheet({ staff, startWith, onClose }: { staff: StaffRow[]; startWit
             <InlineListSkeleton label="Загружаем журнал событий…" rows={4} />
           </div>
         )}
-        {entries && entries.length === 0 && <div className="px-4 py-6 text-center text-[15px] text-muted">Записей пока нет</div>}
+        {entries && entries.length === 0 && (
+          <div className="form-box px-4 py-6 text-center space-y-1">
+            <div className="text-[15px] font-semibold text-ink">Записей по выбранному фильтру пока нет</div>
+            <div className="text-[13px] text-muted">Выберите «Все сотрудники» или включите показ входов выше.</div>
+          </div>
+        )}
         {days.map((d) => (
           <FormGroup key={`${d.title}-${d.items[0].id}`} title={d.title}>
             {d.items.map((e) => (

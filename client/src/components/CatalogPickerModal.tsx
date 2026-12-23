@@ -246,20 +246,44 @@ export function CatalogPickerModal({ open, products, inReceipt, onClose, onAdd, 
         </div>
 
         {filtered.length === 0 ? (
-          <div className="py-12 text-center space-y-3">
-            <div className="text-[14px] text-muted">
-              {products.length === 0 ? 'Каталог пока пуст' : 'Ничего не нашли'}
-              {trimmedQuery && !queryIsCode ? ` по «${trimmedQuery}»` : ''}
+          <div className="py-10 px-4 text-center space-y-3">
+            <div className="space-y-1">
+              <div className="text-[15px] font-semibold text-ink">
+                {products.length === 0
+                  ? 'В каталоге пока нет товаров'
+                  : `По запросу${trimmedQuery && !queryIsCode ? ` «${trimmedQuery}»` : ''} ничего не найдено`}
+              </div>
+              <div className="text-[13px] text-muted">
+                {products.length === 0
+                  ? 'Заведите первый товар прямо сейчас, и он сразу добавится в документ.'
+                  : category !== ALL
+                  ? 'Снимите фильтр категории или заведите новый товар в каталог.'
+                  : 'Проверьте название или заведите новую карточку товара.'}
+              </div>
             </div>
-            <button
-              type="button"
-              disabled={adding}
-              onClick={() => void createNew(queryIsCode ? { code: normalizeBarcode(trimmedQuery) } : { name: trimmedQuery })}
-              className="t-btn-secondary max-w-full"
-            >
-              <PackagePlus className="h-4 w-4 shrink-0" />
-              <span className="truncate">{trimmedQuery && !queryIsCode ? `Завести «${trimmedQuery.slice(0, 40)}»` : 'Завести новый товар'}</span>
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {(trimmedQuery || category !== ALL) && products.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery('');
+                    setCategory(ALL);
+                  }}
+                  className="t-btn-secondary"
+                >
+                  Сбросить поиск
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={adding}
+                onClick={() => void createNew(queryIsCode ? { code: normalizeBarcode(trimmedQuery) } : { name: trimmedQuery })}
+                className="t-btn-primary max-w-full"
+              >
+                <PackagePlus className="h-4 w-4 shrink-0" />
+                <span className="truncate">{trimmedQuery && !queryIsCode ? `Завести «${trimmedQuery.slice(0, 40)}»` : 'Завести новый товар'}</span>
+              </button>
+            </div>
           </div>
         ) : (
           <ul ref={listRef} className="-mx-5 divide-y divide-line">

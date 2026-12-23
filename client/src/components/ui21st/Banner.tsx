@@ -52,8 +52,8 @@ export const Banner = React.forwardRef<HTMLDivElement, BannerProps>(
                 <button
                   type="button"
                   onClick={onClose}
-                  aria-label="Закрыть"
-                  className="h-7 w-7 rounded-full text-muted hover:bg-black/5 flex items-center justify-center cursor-pointer"
+                  aria-label="Закрыть уведомление"
+                  className="h-11 w-11 -mr-2 -my-1.5 rounded-full text-muted hover:bg-black/5 flex items-center justify-center cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>

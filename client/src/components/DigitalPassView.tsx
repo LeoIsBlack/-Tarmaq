@@ -78,9 +78,15 @@ export function DigitalPassView({ token }: { token: string }) {
   if (!data) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-fill p-4">
-        <div className="max-w-sm w-full t-panel p-6 text-center space-y-2">
-          <h1 className="text-[19px] font-bold text-ink">Накладная не найдена</h1>
-          <p className="text-[14px] text-muted">Проверьте ссылку или спросите продавца.</p>
+        <div className="max-w-sm w-full t-panel p-6 text-center space-y-3">
+          <h1 className="text-[19px] font-bold text-ink">Не удалось открыть накладную</h1>
+          <p className="text-[14px] text-muted">
+            {error || 'Проверьте ссылку из WhatsApp или попросите продавца отправить актуальный QR-код.'}
+          </p>
+          <button type="button" onClick={() => void loadPass(false)} className="t-btn-secondary w-full">
+            <RefreshCw className="h-4 w-4" />
+            Повторить загрузку
+          </button>
         </div>
       </div>
     );
@@ -95,7 +101,7 @@ export function DigitalPassView({ token }: { token: string }) {
     <div className="min-h-screen bg-fill">
       <TopLoadBar />
       <header className="glass sticky top-0 z-10 border-b border-line safe-top">
-        <div className="mx-auto max-w-md h-12 px-4 flex items-center justify-between gap-3">
+        <div className="mx-auto max-w-md min-h-13 px-4 py-1 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <TarmaqLogo variant="light" compact />
             <span className="text-[14px] font-medium text-ink truncate">{company.name}</span>
@@ -103,10 +109,10 @@ export function DigitalPassView({ token }: { token: string }) {
           <button
             type="button"
             onClick={() => void loadPass(false)}
-            aria-label="Обновить"
-            className="h-9 w-9 rounded-full flex items-center justify-center text-muted hover:bg-fill cursor-pointer"
+            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold text-muted hover:bg-fill hover:text-ink cursor-pointer"
           >
             <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
+            <span>Обновить</span>
           </button>
         </div>
       </header>

@@ -673,11 +673,11 @@ export function WarehouseView({ start, orders, settings, onRefreshAll, onNotify 
           <button
             type="button"
             onClick={() => setScannerOpen(true)}
-            aria-label="Сканировать QR накладной"
-            className="t-btn-primary max-sm:!w-12 max-sm:!px-0"
+            className="t-btn-primary"
             data-tour="wh-camera"
           >
             <QrCode className="h-5 w-5 sm:h-4 sm:w-4" />
+            <span className="sm:hidden">Скан QR</span>
             <span className="max-sm:hidden">Сканировать QR</span>
           </button>
         )}
@@ -700,18 +700,30 @@ export function WarehouseView({ start, orders, settings, onRefreshAll, onNotify 
             <tbody>
               {displayedOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="text-center !py-12 text-[14px] text-muted">
+                  <td colSpan={7} className="text-center !py-10 px-4 text-[14px] text-muted">
                     {query ? (
-                      'Ничего не найдено'
+                      <div className="mx-auto max-w-md space-y-2">
+                        <div className="text-[16px] font-semibold text-ink">Накладная не найдена</div>
+                        <div>Проверьте номер документа, имя клиента или отсканируйте QR-код с бумажной накладной.</div>
+                        <button type="button" onClick={() => setSearch('')} className="t-btn-secondary mt-1">
+                          Сбросить поиск
+                        </button>
+                      </div>
                     ) : filter === 'today' || filter === 'issued' ? (
-                      'Сегодня ещё ничего не выдали'
+                      <div className="mx-auto max-w-md space-y-2">
+                        <div className="text-[16px] font-semibold text-ink">Сегодня выдач ещё не было</div>
+                        <div>Отсканируйте QR оплаченной накладной клиента или перейдите к очереди к выдаче.</div>
+                        <button type="button" onClick={() => setFilter('ready')} className="t-btn-secondary mt-1">
+                          Показать очередь к выдаче
+                        </button>
+                      </div>
                     ) : (
-                      <>
+                      <div className="mx-auto max-w-md space-y-1">
                         <div className="text-[16px] font-semibold text-ink">
-                          {filter === 'new' ? 'Все накладные оплачены' : 'Выдавать нечего'}
+                          {filter === 'new' ? 'Все накладные уже оплачены' : 'Очередь к выдаче пуста'}
                         </div>
-                        <div className="mt-1">Новая накладная появится здесь сама</div>
-                      </>
+                        <div>Когда касса подтвердит оплату заказа, накладная сразу появится здесь.</div>
+                      </div>
                     )}
                   </td>
                 </tr>

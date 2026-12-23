@@ -10,9 +10,9 @@ export function LayoutSaveStatus({ state, onRetry }: { state: SaveState; onRetry
     <span className="mr-auto text-[13px] text-muted empty:hidden" role="status">
       {state === 'saving' ? 'Сохраняем…' : state === 'saved' ? 'Сохранено' : null}
       {state === 'error' && (
-        <span className="flex flex-wrap items-center gap-x-3">
-          <span className="text-danger">Не сохранилось</span>
-          <button type="button" onClick={onRetry} className="relative after:absolute after:-inset-2.5 font-medium text-accent cursor-pointer">
+        <span className="flex flex-wrap items-center gap-x-2.5">
+          <span className="text-danger">Макет не сохранился — проверьте связь с сервером</span>
+          <button type="button" onClick={onRetry} className="inline-flex min-h-11 items-center px-2 font-semibold text-accent cursor-pointer">
             Повторить
           </button>
         </span>
@@ -114,9 +114,9 @@ export function AlignGroup<T extends 'left' | 'center' | 'right'>({ value, onCha
       label="Выравнивание"
       value={value}
       options={[
-        { value: 'left' as T, icon: <AlignLeft className="h-4 w-4" />, title: 'Слева' },
-        { value: 'center' as T, icon: <AlignCenter className="h-4 w-4" />, title: 'По центру' },
-        { value: 'right' as T, icon: <AlignRight className="h-4 w-4" />, title: 'Справа' }
+        { value: 'left' as T, icon: <AlignLeft className="h-4 w-4 shrink-0" />, title: 'Слева', shortLabel: 'Слева' },
+        { value: 'center' as T, icon: <AlignCenter className="h-4 w-4 shrink-0" />, title: 'По центру', shortLabel: 'Центр' },
+        { value: 'right' as T, icon: <AlignRight className="h-4 w-4 shrink-0" />, title: 'Справа', shortLabel: 'Справа' }
       ]}
       onChange={onChange}
     />
@@ -125,12 +125,14 @@ export function AlignGroup<T extends 'left' | 'center' | 'right'>({ value, onCha
 
 export function OrderButtons({ title, index, count, onMove }: { title: string; index: number; count: number; onMove: (to: number) => void }) {
   return (
-    <span className="ml-auto flex gap-1">
-      <ToggleChip active={false} disabled={index === 0} title={`Выше: ${title}`} onClick={() => onMove(index - 1)}>
-        <ArrowUp className="h-4 w-4" />
+    <span className="ml-auto flex gap-1.5">
+      <ToggleChip active={false} disabled={index === 0} title={`Поднять выше: ${title}`} onClick={() => onMove(index - 1)}>
+        <ArrowUp className="h-4 w-4 shrink-0" />
+        <span className="text-[12px] font-semibold">Выше</span>
       </ToggleChip>
-      <ToggleChip active={false} disabled={index === count - 1} title={`Ниже: ${title}`} onClick={() => onMove(index + 1)}>
-        <ArrowDown className="h-4 w-4" />
+      <ToggleChip active={false} disabled={index === count - 1} title={`Опустить ниже: ${title}`} onClick={() => onMove(index + 1)}>
+        <ArrowDown className="h-4 w-4 shrink-0" />
+        <span className="text-[12px] font-semibold">Ниже</span>
       </ToggleChip>
     </span>
   );
@@ -144,11 +146,11 @@ export function IconGroup<T extends string>({
 }: {
   label: string;
   value: T;
-  options: { value: T; icon: ReactNode; title: string }[];
+  options: { value: T; icon: ReactNode; title: string; shortLabel?: string }[];
   onChange: (v: T) => void;
 }) {
   return (
-    <span role="radiogroup" aria-label={label} className="inline-flex rounded-[10px] bg-fill-2 p-0.5">
+    <span role="radiogroup" aria-label={label} className="inline-flex gap-0.5 rounded-[12px] bg-fill-2 p-0.5">
       {options.map((o) => (
         <button
           key={o.value}
@@ -158,11 +160,12 @@ export function IconGroup<T extends string>({
           title={o.title}
           aria-label={o.title}
           onClick={() => onChange(o.value)}
-          className={`h-7 min-w-7 pointer-coarse:h-10 pointer-coarse:min-w-10 px-1.5 rounded-[8px] flex items-center justify-center cursor-pointer transition-colors ${
-            value === o.value ? 'bg-white text-ink shadow-[0_1px_3px_rgba(0,0,0,0.12)]' : 'text-muted hover:text-ink'
+          className={`min-h-11 min-w-11 px-2.5 gap-1.5 rounded-[10px] flex items-center justify-center cursor-pointer transition-colors ${
+            value === o.value ? 'bg-white text-ink font-semibold shadow-[0_1px_3px_rgba(0,0,0,0.12)]' : 'text-muted hover:text-ink'
           }`}
         >
           {o.icon}
+          <span className="text-[12px] font-medium">{o.shortLabel || o.title}</span>
         </button>
       ))}
     </span>
@@ -190,7 +193,7 @@ export function ToggleChip({
       title={title}
       aria-label={title}
       onClick={onClick}
-      className={`h-8 min-w-8 pointer-coarse:h-11 pointer-coarse:min-w-11 px-2 rounded-[10px] flex items-center justify-center cursor-pointer transition-colors ${
+      className={`min-h-11 min-w-11 px-3 gap-1.5 rounded-[10px] flex items-center justify-center cursor-pointer transition-colors ${
         active ? 'bg-accent text-white' : 'bg-fill text-ink-2 hover:text-ink disabled:opacity-35'
       }`}
     >

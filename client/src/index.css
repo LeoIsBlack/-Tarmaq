@@ -531,12 +531,12 @@
     font-feature-settings: "tnum" 1;
   }
 
-  /* Показать пароль: глаз внутри поля справа */
+  /* Показать пароль: глаз внутри поля справа (зона нажатия 44×44 px) */
   .pw-eye {
     position: absolute;
-    right: 4px;
-    width: 36px;
-    height: 36px;
+    right: 0;
+    width: 44px;
+    height: 44px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -545,27 +545,27 @@
     cursor: pointer;
   }
   .form-row .pw-eye {
-    right: -8px;
+    right: -10px;
   }
   .form-row .t-input.has-eye {
-    padding-right: 34px;
+    padding-right: 36px;
   }
   .t-input.has-eye {
-    padding-right: 42px;
+    padding-right: 44px;
   }
 
-  /* Количество: − число + */
+  /* Количество: − число + (не меньше 44×44 px на любом экране) */
   .stepper {
     display: inline-flex;
     align-items: center;
-    gap: 2px;
+    gap: 4px;
     flex: none;
   }
   .stepper > button,
   .round-step {
     flex: none;
-    width: 36px;
-    height: 36px;
+    width: 44px;
+    height: 44px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -736,13 +736,14 @@
     margin-bottom: 6px;
   }
 
-  /* Кнопки */
+  /* Кнопки (область нажатия не меньше 44 px на всех экранах) */
   .t-btn-primary,
   .t-btn-secondary,
   .t-btn-dark,
   .t-btn-success,
   .t-btn-danger {
-    height: 40px;
+    min-height: 44px;
+    height: 44px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -834,10 +835,11 @@
     font-size: 17px !important;
   }
   .t-btn-sm {
-    height: 32px !important;
+    min-height: 44px !important;
+    height: 44px !important;
     padding: 0 12px !important;
     font-size: 13px !important;
-    border-radius: 8px !important;
+    border-radius: 10px !important;
   }
 
   /* Переключатель как в iOS: белая «таблетка» на сером */
@@ -1186,12 +1188,6 @@
   @media (hover: hover) {
     .bar-btn:hover {
       background-color: var(--color-row-hover);
-    }
-  }
-  @media (min-width: 1024px) {
-    .bar-btn {
-      height: 40px;
-      min-width: 40px;
     }
   }
 
