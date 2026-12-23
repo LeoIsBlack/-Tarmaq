@@ -1,0 +1,54 @@
+name: iPhone
+on:
+  push:
+    branches: [ios-app]
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check address rules
+        run: |
+          swiftc Sources/ServerAddress.swift ci/address/main.swift -o "$RUNNER_TEMP/address"
+          "$RUNNER_TEMP/address"
+      - name: Generate the Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+          xcodebuild -version
+      - name: Build the IPA (unsigned)
+        run: |
+          xcodebuild -project Tarmaq.xcodeproj -scheme Tarmaq -configuration Release \
+            -destination generic/platform=iOS -derivedDataPath build -quiet \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          mkdir -p dist/Payload
+          cp -R build/Build/Products/Release-iphoneos/Tarmaq.app dist/Payload/
+          (cd dist && zip -qry Tarmaq.ipa Payload)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Tarmaq-iPhone
+          path: ios/dist/Tarmaq.ipa
+          if-no-files-found: error
+      - name: Build for the simulator
+        run: |
+          xcodebuild -project Tarmaq.xcodeproj -scheme Tarmaq -configuration Debug \
+            -destination "generic/platform=iOS Simulator" -derivedDataPath build -quiet \
+            CODE_SIGNING_ALLOWED=NO build
+      - name: Open every screen in the simulator
+        run: bash ci/simulator.sh build/Build/Products/Debug-iphonesimulator/Tarmaq.app screens
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screens
+          path: ios/screens
