@@ -59,7 +59,7 @@
     <string name="connect_no_network">Устройство не подключено к сети. Подключитесь к Wi‑Fi склада и нажмите «Искать снова».</string>
     <string name="connect_rescan">Искать снова</string>
     <string name="connect_qr">Сканировать QR с компьютера</string>
-    <string name="connect_qr_hint">QR-код на компьютере: «Отчёты и настройки» → «Телефоны и ТСД». На ТСД можно просто нажать кнопку сканера.</string>
+    <string name="connect_qr_hint">QR-код на компьютере: «Кабинет» → «Телефоны и ТСД». На ТСД можно просто нажать кнопку сканера.</string>
     <string name="connect_manual_title">Адрес вручную</string>
     <string name="connect_input_hint">Например, 192.168.1.10:3000</string>
     <string name="connect_go">Подключить</string>

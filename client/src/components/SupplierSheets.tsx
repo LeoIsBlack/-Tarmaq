@@ -6,6 +6,7 @@ import { formatPhone } from '../lib/auth';
 import { cleanPhoneInput, phoneError } from '../lib/limits';
 import { PayIcon, payIconModeOfMethod } from './PayIcon';
 import { FormGroup, FormRow, TarmaqModal } from './ui';
+import { InlineListSkeleton } from './StoreSkeleton';
 
 type Notify = (type: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
 
@@ -313,7 +314,7 @@ export function SupplierCard({
 
           <FormGroup title="Приёмки и оплаты">
             {rows === null ? (
-              <div className="px-4 py-8 text-center text-[15px] text-muted">Загружаем…</div>
+              <InlineListSkeleton label="Загружаем приёмки и оплаты…" rows={3} />
             ) : rows.length === 0 ? (
               <div className="px-4 py-8 text-center text-[15px] text-muted">Приёмок от этого поставщика ещё не было</div>
             ) : (

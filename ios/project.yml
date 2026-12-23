@@ -1,0 +1,61 @@
+# Проект Xcode собирается из этого файла на GitHub: xcodegen generate
+name: Tarmaq
+options:
+  bundleIdPrefix: kz.tarmaq
+  deploymentTarget:
+    iOS: "16.4"
+  developmentLanguage: ru
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0.3"
+    CURRENT_PROJECT_VERSION: "4"
+targets:
+  Tarmaq:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+      - Assets.xcassets
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: kz.tarmaq.app
+        PRODUCT_NAME: Tarmaq
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Tarmaq
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: ru
+        CFBundleLocalizations: [ru]
+        LSRequiresIPhoneOS: true
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIUserInterfaceStyle: Light
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Main
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).SceneDelegate
+        # Программа стоит на компьютере в той же сети и отвечает по http.
+        # Другие ключи ATS рядом не ставить: с ними iOS этот не учитывает.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSCameraUsageDescription: Камера сканирует штрихкоды и снимает фото товаров.
+        NSLocalNetworkUsageDescription: Программа Tarmaq работает на компьютере в вашей сети Wi‑Fi. Без этого доступа приложение её не откроет.
+        NSPhotoLibraryUsageDescription: Чтобы выбрать фото товара.
+        NSPhotoLibraryAddUsageDescription: Чтобы сохранить картинку в Фото.

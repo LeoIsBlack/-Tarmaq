@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, RefreshCw } from 'lucide-react';
 import { apiFetch, formatDateTime, formatTenge, showName } from '../lib/api';
 import { QrCodeImg } from './QrCodeImg';
+import { DigitalPassSkeleton, TopLoadBar } from './StoreSkeleton';
 import { TarmaqLogo } from './TarmaqLogo';
 import { OrderPayBadge } from './PayIcon';
 
@@ -49,10 +50,10 @@ export function DigitalPassView({ token }: { token: string }) {
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
-  const loadPass = useCallback(async () => {
+  const loadPass = useCallback(async (silent = false) => {
     setRefreshing(true);
     try {
-      const res = await apiFetch<PassData>(`/api/public/pass/${encodeURIComponent(token)}`);
+      const res = await apiFetch<PassData>(`/api/public/pass/${encodeURIComponent(token)}`, { silent });
       setData(res);
       setError(null);
     } catch (err) {
@@ -63,15 +64,15 @@ export function DigitalPassView({ token }: { token: string }) {
   }, [token]);
 
   useEffect(() => {
-    loadPass();
+    void loadPass(false);
     const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') loadPass();
+      if (document.visibilityState === 'visible') void loadPass(true);
     }, 10000);
     return () => clearInterval(timer);
   }, [loadPass]);
 
   if (!data && !error) {
-    return <div className="min-h-screen flex items-center justify-center bg-fill p-4 text-[15px] text-muted">Загружаем накладную…</div>;
+    return <DigitalPassSkeleton />;
   }
 
   if (!data) {
@@ -92,6 +93,7 @@ export function DigitalPassView({ token }: { token: string }) {
 
   return (
     <div className="min-h-screen bg-fill">
+      <TopLoadBar />
       <header className="glass sticky top-0 z-10 border-b border-line safe-top">
         <div className="mx-auto max-w-md h-12 px-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -100,7 +102,7 @@ export function DigitalPassView({ token }: { token: string }) {
           </div>
           <button
             type="button"
-            onClick={loadPass}
+            onClick={() => void loadPass(false)}
             aria-label="Обновить"
             className="h-9 w-9 rounded-full flex items-center justify-center text-muted hover:bg-fill cursor-pointer"
           >

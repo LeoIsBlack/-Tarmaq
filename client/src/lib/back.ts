@@ -1,7 +1,7 @@
 /*
   «Назад»: кнопка в шапке, кнопка телефона или ТСД, жест от края экрана, кнопка браузера.
   Сначала закрывается верхнее окно, потом открытая страница раздела (приёмка, накладная на складе),
-  и только когда закрывать нечего — сама программа.
+  потом раздел — на главный экран, и только когда закрывать нечего — сама программа.
 */
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 
@@ -71,6 +71,15 @@ export function useShellPage(title: string | null, onBack: () => void) {
   }, [open]);
 }
 
+/* ---------------- Главный экран ---------------- */
+
+let goHome: (() => void) | null = null;
+
+/** Открыт раздел: «Назад» ведёт на главный экран. null — мы уже на нём */
+export function setHomeBack(fn: (() => void) | null) {
+  goHome = fn;
+}
+
 /* ---------------- Закрыть верхнее ---------------- */
 
 const OVERLAYS = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
@@ -87,8 +96,9 @@ export function closeTop(): boolean {
   if (!top) {
     stubborn = null;
     const page = topPage();
-    if (!page) return false;
-    page.onBack();
+    const leave = page ? page.onBack : goHome;
+    if (!leave) return false;
+    leave();
     return true;
   }
   // Окно не закрылось от прошлого «Назад» (не слушает Esc) — не держим человека внутри
@@ -115,7 +125,8 @@ export function closeTop(): boolean {
  */
 export function installBrowserBack(): void {
   const isOurs = () => Boolean((window.history.state as { tarmaqBack?: boolean } | null)?.tarmaqBack);
-  const somethingOpen = () => pages.length > 0 || openOverlays('[role="dialog"], [role="alertdialog"]').length > 0;
+  const somethingOpen = () =>
+    goHome !== null || pages.length > 0 || openOverlays('[role="dialog"], [role="alertdialog"]').length > 0;
   // Место в списке возвращаем сами (useShellPage): браузер запомнил бы прокрутку уже открытой страницы
   window.history.scrollRestoration = 'manual';
   let ours = isOurs();

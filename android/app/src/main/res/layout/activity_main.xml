@@ -12,37 +12,10 @@
         android:layout_height="match_parent"
         android:background="@color/fill" />
 
-    <LinearLayout
+    <kz.tarmaq.app.SplashSkeletonView
         android:id="@+id/splash"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:background="@color/fill"
-        android:gravity="center"
-        android:orientation="vertical">
-
-        <ImageView
-            android:id="@+id/splash_logo"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:contentDescription="@string/app_name"
-            android:src="@drawable/tarmaq_logo" />
-
-        <ProgressBar
-            style="?android:attr/progressBarStyleHorizontal"
-            android:layout_width="140dp"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:indeterminate="true"
-            android:indeterminateTint="@color/accent" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="@string/splash_connecting"
-            android:textColor="@color/muted"
-            android:textSize="14sp" />
-    </LinearLayout>
+        android:layout_height="match_parent" />
 
     <ScrollView
         android:id="@+id/error_view"

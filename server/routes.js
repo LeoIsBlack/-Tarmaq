@@ -34,6 +34,8 @@ import {
   toNum
 } from './catalog.js';
 import { createInventoryRoutes } from './inventory.js';
+import { activeStocktakeWith, createStocktakeRoutes } from './stocktake.js';
+import { reportRange } from './period.js';
 import { createBarcodeLookupRoutes } from './barcodeLookup.js';
 
 export { HttpError };
@@ -46,7 +48,7 @@ function dbErrorMessage(err) {
 }
 
 const STOCK_REASONS = {
-  inventory: 'Инвентаризация',
+  inventory: 'Ревизия',
   defect: 'Брак',
   expired: 'Просрочка',
   lost: 'Недостача',
@@ -437,6 +439,8 @@ export function createApiRouter(port) {
     if (openReceipt) {
       throw new HttpError(409, 'IN_RECEIPT', `Товар есть в непроведённой приёмке ${openReceipt.receipt_number}`);
     }
+    const stocktake = activeStocktakeWith(id);
+    if (stocktake) throw new HttpError(409, 'IN_STOCKTAKE', `Товар посчитан в незаконченной ревизии ${stocktake}`);
     db.prepare('DELETE FROM products WHERE id = ?').run(id);
     removePhotoFile(p.photo);
     broadcast('products_updated', { deletedId: id });
@@ -596,6 +600,7 @@ export function createApiRouter(port) {
   });
 
   createInventoryRoutes(router);
+  createStocktakeRoutes(router);
   createBarcodeLookupRoutes(router);
 
   // ---------------- CLIENTS & DEBTS ----------------
@@ -1414,40 +1419,6 @@ export function createApiRouter(port) {
   });
 
   // ---------------- REPORTS ----------------
-  // Один разбор периода для сводки и полного отчёта: иначе KPI и таблицы считались бы за разное время
-  function reportRange(query) {
-    const period = cleanStr(query.period, 'month');
-    const fromQ = cleanStr(query.from);
-    const toQ = cleanStr(query.to);
-    const now = Date.now();
-    let cutoffIso = null;
-    let untilIso = null;
-    if (fromQ && /^\d{4}-\d{2}-\d{2}$/.test(fromQ)) {
-      cutoffIso = new Date(`${fromQ}T00:00:00`).toISOString();
-    } else if (period === 'day') {
-      const d = new Date();
-      d.setHours(0, 0, 0, 0);
-      cutoffIso = d.toISOString();
-    } else if (period === 'week') {
-      cutoffIso = new Date(now - 7 * 24 * 3600 * 1000).toISOString();
-    } else if (period === 'month') {
-      cutoffIso = new Date(now - 30 * 24 * 3600 * 1000).toISOString();
-    }
-    if (toQ && /^\d{4}-\d{2}-\d{2}$/.test(toQ)) {
-      untilIso = new Date(`${toQ}T23:59:59.999`).toISOString();
-    }
-    const inRange = (iso) => {
-      if (!iso) return false;
-      if (cutoffIso && iso < cutoffIso) return false;
-      if (untilIso && iso > untilIso) return false;
-      return true;
-    };
-    // Для SQL: границы без NULL, чтобы условие было одним выражением
-    const sqlFrom = cutoffIso || '0000';
-    const sqlTo = untilIso || '9999';
-    return { period, cutoffIso, untilIso, inRange, sqlFrom, sqlTo };
-  }
-
   router.get('/reports/summary', (req, res) => {
     const { period, inRange } = reportRange(req.query);
 

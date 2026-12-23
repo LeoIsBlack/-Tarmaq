@@ -3,7 +3,7 @@ import { Html5Qrcode } from 'html5-qrcode';
 import { Camera } from 'lucide-react';
 import { TarmaqModal } from './ui';
 import { hasPhysicalKeyboard } from '../lib/api';
-import { isNativeApp, scanWithNativeCamera } from '../lib/native';
+import { isIosApp, isNativeApp, scanWithNativeCamera } from '../lib/native';
 
 interface BarcodeScannerModalProps {
   open: boolean;
@@ -157,7 +157,7 @@ export function BarcodeScannerModal({
         <div className="space-y-3">
           {nativeState === 'denied' && (
             <p role="alert" className="text-[14px] text-muted">
-              Нет доступа к камере. Разрешите камеру для Tarmaq в настройках Android или введите код вручную.
+              Нет доступа к камере. Разрешите камеру для Tarmaq в настройках {isIosApp() ? 'iPhone' : 'Android'} или введите код вручную.
             </p>
           )}
           <form onSubmit={submitManual} className="flex gap-2">
@@ -192,7 +192,7 @@ export function BarcodeScannerModal({
       <div className="space-y-3">
         {!cameraError && <p className="text-[14px] text-muted">{hint}</p>}
 
-        {cameraError ? (
+        {cameraError && (
           <div className="space-y-2.5">
             <p className="text-[14px] text-muted">{cameraError}</p>
             <button
@@ -219,16 +219,14 @@ export function BarcodeScannerModal({
             />
             <div id={`${regionId}-photo`} className="hidden" />
           </div>
-        ) : (
-          <div className="relative overflow-hidden rounded-[14px] bg-black min-h-[210px] flex items-center justify-center">
-            <div id={regionId} className="w-full" />
-            {!cameraActive && (
-              <div className="absolute inset-0 flex items-center justify-center text-[14px] text-white/70">
-                Включаем камеру…
-              </div>
-            )}
-          </div>
         )}
+        {/* Место под видео остаётся и после отказа камеры: следующее открытие ищет его сразу */}
+        <div className={cameraError ? 'hidden' : 'relative overflow-hidden rounded-[14px] bg-black min-h-[210px] flex items-center justify-center'}>
+          <div id={regionId} className="w-full" />
+          {!cameraActive && (
+            <div className="absolute inset-0 flex items-center justify-center text-[14px] text-white/70">Включаем камеру…</div>
+          )}
+        </div>
 
         <form onSubmit={submitManual} className="flex gap-2">
           <input

@@ -119,7 +119,8 @@ export function sectionsFor(can: (p: Perm) => boolean): Role[] {
   if (can('warehouse')) out.push('warehouse');
   if (can('receiving')) out.push('receiving');
   if (can('labels')) out.push('labels');
-  if (can('reports') || can('settings') || can('staff')) out.push('owner');
+  if (can('reports')) out.push('owner');
+  if (can('settings') || can('staff')) out.push('cabinet');
   return out;
 }
 

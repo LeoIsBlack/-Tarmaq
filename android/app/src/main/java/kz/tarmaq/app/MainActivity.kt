@@ -66,9 +66,7 @@ class MainActivity : Activity() {
 
     private lateinit var prefs: Prefs
     private lateinit var webContainer: FrameLayout
-    private lateinit var splash: View
-    private lateinit var splashLogo: View
-    private var splashFading = false
+    private lateinit var splash: SplashSkeletonView
     private lateinit var errorView: View
     private lateinit var errorMessage: TextView
     private lateinit var errorDetail: TextView
@@ -113,7 +111,6 @@ class MainActivity : Activity() {
         SystemBars.setup(this, findViewById(R.id.root), light = true)
         webContainer = findViewById(R.id.web_container)
         splash = findViewById(R.id.splash)
-        splashLogo = findViewById(R.id.splash_logo)
         errorView = findViewById(R.id.error_view)
         errorMessage = findViewById(R.id.error_message)
         errorDetail = findViewById(R.id.error_detail)
@@ -320,6 +317,12 @@ class MainActivity : Activity() {
     }
 
     private inner class Chrome : WebChromeClient() {
+        override fun onProgressChanged(view: WebView, newProgress: Int) {
+            if (!errorShown && isServerUrl(view.url)) {
+                splash.onWebProgress(newProgress)
+            }
+        }
+
         override fun onShowFileChooser(
             webView: WebView,
             filePathCallback: ValueCallback<Array<Uri>>,
@@ -471,29 +474,12 @@ class MainActivity : Activity() {
     // ---------------- Заставка ----------------
 
     private fun showSplash() {
-        splash.animate().cancel()
-        splashLogo.animate().cancel()
-        resetSplash()
-        splash.visibility = View.VISIBLE
+        splash.start()
     }
 
-    /** Заставка тает, а логотип чуть приближается — как запуск приложения в iOS */
+    /** Заставка доводит полоску до 100 % и мягко растворяется над открытой программой */
     private fun hideSplash() {
-        if (splash.visibility != View.VISIBLE || splashFading) return
-        splashFading = true
-        val ease = Motion.ease(this)
-        splashLogo.animate().scaleX(1.06f).scaleY(1.06f).setDuration(320).setInterpolator(ease).start()
-        splash.animate().alpha(0f).setDuration(320).setInterpolator(ease).withEndAction {
-            splash.visibility = View.GONE
-            resetSplash()
-        }.start()
-    }
-
-    private fun resetSplash() {
-        splashFading = false
-        splash.alpha = 1f
-        splashLogo.scaleX = 1f
-        splashLogo.scaleY = 1f
+        splash.finish()
     }
 
     // ---------------- Нет связи ----------------

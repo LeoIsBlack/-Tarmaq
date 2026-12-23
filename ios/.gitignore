@@ -1,0 +1,6 @@
+# Создаётся при сборке из project.yml
+Tarmaq.xcodeproj/
+Info.plist
+build/
+dist/
+screens/

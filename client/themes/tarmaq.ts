@@ -46,6 +46,8 @@ export const tarmaqTheme = defineTheme({
   components: {
     // Дорожка переключателя — тот же серый, что у .t-tabs, а не нейтральный серый Astryx
     'segmented-control': { base: { backgroundColor: 'var(--color-fill-2)' } },
+    // Дорожка полоски загрузки — спокойный бетон Tarmaq под синим заполнением
+    'progress-bar-track': { base: { backgroundColor: 'var(--color-fill-2)' } },
     // Поле даты — серая заливка без тёмной рамки, как у остальных полей (.t-input); рамка только у ошибки
     'date-input': {
       base: { backgroundColor: 'var(--color-fill)', borderColor: 'transparent' },

@@ -475,6 +475,11 @@ export const tarmaqTheme = {
         "padding": "var(--spacing-3)"
       }
     },
+    "progress-bar-track": {
+      "base": {
+        "backgroundColor": "var(--color-fill-2)"
+      }
+    },
     "date-input": {
       "base": {
         "backgroundColor": "var(--color-fill)",

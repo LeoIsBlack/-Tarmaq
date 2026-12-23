@@ -6,6 +6,8 @@ import crypto from 'node:crypto';
 import express from 'express';
 import { db, getAllSettings, runInTransaction } from './db.js';
 import { HttpError, cleanStr } from './catalog.js';
+import { reportRange } from './period.js';
+import { onlineStaffIds, signOutStaff } from './sse.js';
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS staff (
@@ -88,7 +90,7 @@ const PERM_LABEL = {
   catalog: 'Товары и остатки',
   labels: 'Печать этикеток',
   costs: 'Закуп и прибыль',
-  prices: 'Цены и проведение приёмки',
+  prices: 'Цены, проведение приёмки и ревизии',
   reports: 'Отчёты',
   settings: 'Настройки магазина',
   staff: 'Сотрудники и доступы'
@@ -325,6 +327,13 @@ const RULES = [
   ['DELETE', /^\/receipts\/\d+\/items\/\d+(\/photo)?$/, 'receiving'],
   ['POST', /^\/receipts\/\d+\/(post|unpost)$/, 'prices'],
 
+  // Считает склад, а исправляет остатки тот, кто проводит и приёмки
+  ['GET', /^\/stocktakes(\/\d+)?$/, 'catalog'],
+  ['POST', /^\/stocktakes$/, 'catalog'],
+  ['POST', /^\/stocktakes\/\d+\/(count|submit|reopen|cancel)$/, 'catalog'],
+  ['DELETE', /^\/stocktakes\/\d+\/items\/\d+$/, 'catalog'],
+  ['POST', /^\/stocktakes\/\d+\/(post|unpost)$/, 'prices'],
+
   ['*', /^\/reports\//, 'reports']
 ];
 
@@ -340,7 +349,7 @@ export function missingPerm(role, perms, method, p, body) {
 }
 
 // Без «Закуп и прибыль» не показываем закуп, себестоимость, прибыль
-const HIDDEN_WITHOUT_COSTS = ['purchase_price', 'cost_price', 'total_cost', 'unit_cost', 'cost', 'profit', 'current_purchase'];
+const HIDDEN_WITHOUT_COSTS = ['purchase_price', 'cost_price', 'total_cost', 'unit_cost', 'cost', 'profit', 'current_purchase', 'short_sum', 'over_sum'];
 // Без «Цен» эти поля нельзя поменять, даже если прислать
 const LOCKED_WITHOUT_PRICES = [
   'purchase_price',
@@ -612,6 +621,7 @@ export function createAuthRoutes() {
       db.prepare('DELETE FROM staff_sessions WHERE staff_id = ?').run(me.id);
       return newSession(me.id);
     });
+    signOutStaff(me.id, me.token_hash);
     res.json({ token, staff: publicStaff(getStaff(me.id)) });
   });
 
@@ -641,6 +651,82 @@ export function createAuthRoutes() {
     };
   };
 
+  /**
+   * Что каждый сделал за период. В накладных, выдаче и приёмке записано имя, а не номер сотрудника,
+   * поэтому тёзкам цифры не приписываем: лучше не показать, чем показать чужое.
+   * Суммы — только тому, кому открыты отчёты: эти адреса идут мимо общей проверки доступов.
+   */
+  const workOf = (rows, period, withSums) => {
+    const { sqlFrom, sqlTo } = reportRange({ period });
+    const now = new Map();
+    for (const r of rows) {
+      const list = now.get(r.name) || [];
+      now.set(r.name, [...list, r]);
+    }
+    const byName = new Map();
+    for (const [name, list] of now) {
+      const active = list.filter((r) => r.active);
+      const pick = active.length ? active : list;
+      byName.set(name, pick.length === 1 ? pick[0].id : null);
+    }
+    // Переименовали — то, что сделано под прежним именем, остаётся за этим же человеком.
+    // Прежнее имя носит кто-то ещё — за период с переименованием продажи двоих перемешаны, не показываем никому
+    for (const a of db.prepare("SELECT at, target_id, before_json, after_json FROM staff_audit WHERE action = 'profile_changed' AND before_json IS NOT NULL").all()) {
+      let was = '';
+      let became = '';
+      try {
+        was = JSON.parse(a.before_json).name || '';
+        became = JSON.parse(a.after_json).name || '';
+      } catch {
+        /* запись без имени */
+      }
+      if (!was || was === became) continue;
+      if (now.has(was)) {
+        if (a.at >= sqlFrom && now.get(was).some((r) => r.id !== a.target_id)) byName.set(was, null);
+        continue;
+      }
+      byName.set(was, byName.has(was) && byName.get(was) !== a.target_id ? null : a.target_id);
+    }
+    const work = new Map();
+    const other = { sales: 0, sum: 0 };
+    const total = { sales: 0, sum: 0 };
+    const add = (name, patch) => {
+      const id = byName.get(name);
+      if (!id) return false;
+      const w = work.get(id) || { sales: 0, sum: 0, issued: 0, receipts: 0 };
+      for (const [k, v] of Object.entries(patch)) w[k] += v;
+      work.set(id, w);
+      return true;
+    };
+    const range = [sqlFrom, sqlTo];
+    for (const o of db
+      .prepare("SELECT seller_name AS name, COUNT(*) AS n, SUM(total_amount) AS sum FROM orders WHERE status <> 'cancelled' AND created_at BETWEEN ? AND ? GROUP BY seller_name")
+      .all(...range)) {
+      total.sales += o.n;
+      total.sum += o.sum || 0;
+      if (!add(o.name, { sales: o.n, sum: o.sum || 0 })) {
+        other.sales += o.n;
+        other.sum += o.sum || 0;
+      }
+    }
+    for (const o of db
+      .prepare("SELECT issued_by AS name, COUNT(*) AS n FROM orders WHERE status = 'issued' AND issued_at BETWEEN ? AND ? GROUP BY issued_by")
+      .all(...range)) {
+      add(o.name, { issued: o.n });
+    }
+    for (const o of db
+      .prepare("SELECT created_by AS name, COUNT(*) AS n FROM receipts WHERE status <> 'cancelled' AND created_at BETWEEN ? AND ? GROUP BY created_by")
+      .all(...range)) {
+      add(o.name, { receipts: o.n });
+    }
+    const clean = (w) => (withSums ? w : { ...w, sum: undefined });
+    return {
+      of: (r) => (byName.get(r.name) === r.id ? clean(work.get(r.id) || { sales: 0, sum: 0, issued: 0, receipts: 0 }) : null),
+      other: clean(other),
+      total: clean(total)
+    };
+  };
+
   router.get('/staff', (req, res) => {
     const mgr = managerOf(req);
     const rows = db
@@ -649,9 +735,24 @@ export function createAuthRoutes() {
         ORDER BY s.active DESC, s.access = 'owner' DESC, s.access = 'admin' DESC, s.name ASC
       `)
       .all();
+    const period = ['day', 'week', 'month'].includes(req.query.period) ? req.query.period : 'day';
+    const work = workOf(rows, period, mgr.perms.includes('reports'));
+    const online = onlineStaffIds();
+    const seen = new Map(
+      db.prepare('SELECT staff_id, MAX(last_seen_at) AS at FROM staff_sessions GROUP BY staff_id').all().map((r) => [r.staff_id, r.at])
+    );
+    const row = listRow(mgr);
     res.json({
       enabled: isAccessEnabled(),
-      staff: rows.map(listRow(mgr)),
+      staff: rows.map((r) => ({
+        ...row(r),
+        online: Boolean(r.active) && online.has(r.id),
+        last_seen_at: seen.get(r.id) || r.last_login_at || null,
+        work: work.of(r)
+      })),
+      period,
+      total: work.total,
+      other: work.other,
       me: { id: mgr.staff?.id ?? null, perms: mgr.perms, roles: grantableRoles(mgr) },
       presets: ROLE_PRESETS
     });
@@ -728,6 +829,7 @@ export function createAuthRoutes() {
     }
     const newPassword = body.password !== undefined && body.password !== '' ? readPassword(body.password, phone) : null;
 
+    let signOut = null;
     runInTransaction(() => {
       const before = snapshot(s);
       db.prepare('UPDATE staff SET name = ?, phone = ?, access = ?, perms = ?, active = ?, updated_at = ? WHERE id = ?').run(
@@ -777,12 +879,11 @@ export function createAuthRoutes() {
       // Сменили пароль, номер, доступы или отключили — старые входы этого сотрудника больше не действуют
       // Себя (владелец правит свою карточку) не выкидываем с этого устройства — только с остальных
       if (newPassword || before.phone !== after.phone || before.role !== after.role || JSON.stringify(before.perms) !== JSON.stringify(after.perms) || !after.active) {
-        db.prepare('DELETE FROM staff_sessions WHERE staff_id = ? AND token_hash <> ?').run(
-          id,
-          mgr.staff && id === mgr.staff.id ? sha256(tokenOf(req)) : ''
-        );
+        signOut = mgr.staff && id === mgr.staff.id ? sha256(tokenOf(req)) : '';
+        db.prepare('DELETE FROM staff_sessions WHERE staff_id = ? AND token_hash <> ?').run(id, signOut);
       }
     });
+    if (signOut !== null) signOutStaff(id, signOut);
     res.json({ staff: publicStaff(getStaff(id)) });
   });
 
@@ -812,6 +913,7 @@ export function createAuthRoutes() {
         note: isAccessEnabled() ? null : 'Последний владелец отключён: приложение снова открыто без входа'
       });
     });
+    signOutStaff(id);
     res.json({ ok: true, enabled: isAccessEnabled() });
   });
 

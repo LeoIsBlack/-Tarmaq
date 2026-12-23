@@ -1,9 +1,9 @@
 // Числовые поля как в Kaspi: при фокусе значение выделяется, и первая цифра заменяет «0»,
-// а ведущие нули убираются сами («0500» → «500»). Работает для всех полей приложения.
+// а ведущие нули убираются сами («0500» → «500»). Работает для всех чисел и цен (MoneyInput).
+// Телефон, БИН, даты и штрихкоды правят по одной цифре: их целиком не выделяем.
 
 const isNumericInput = (el: EventTarget | null): el is HTMLInputElement =>
-  el instanceof HTMLInputElement &&
-  (el.type === 'number' || el.inputMode === 'numeric' || el.inputMode === 'decimal');
+  el instanceof HTMLInputElement && (el.type === 'number' || el.dataset.money !== undefined);
 
 // Нативный сеттер: React заметит изменение и вызовет onChange
 const setNativeValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;

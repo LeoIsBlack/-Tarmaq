@@ -3,7 +3,7 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { useFreshKeys } from '../hooks/useFreshKeys';
 import { OrderPayBadge, PayIcon, payIconModeOfMethod } from '../components/PayIcon';
 import { ChevronRight, Plus, Printer, Search } from 'lucide-react';
-import type { Client, ClientPrice, DebtTransaction, Order, OrderItem, Product, Settings } from '../types';
+import type { Client, ClientPrice, DebtTransaction, Order, OrderItem, Product, SectionStart, Settings } from '../types';
 import {
   apiFetch,
   formatDateTime,
@@ -26,11 +26,13 @@ import { MAX_PRICE } from '../lib/limits';
 import { InvoiceA4Modal } from '../components/InvoiceA4Modal';
 import { QrCodeImg } from '../components/QrCodeImg';
 import { FormGroup, FormRow, KpiCard, MoreRow, TarmaqModal, useIsPhone, useListPart } from '../components/ui';
+import { InlineListSkeleton } from '../components/StoreSkeleton';
 import { NewClientSheet } from '../components/NewClientSheet';
 import { Select } from '../components/Select';
 import { confirmDialog } from '../components/ConfirmDialog';
 
 interface OfficeViewProps {
+  start?: SectionStart | null;
   orders: Order[];
   clients: Client[];
   products: Product[];
@@ -81,6 +83,7 @@ const LEDGER_LABELS: Record<DebtTransaction['type'], string> = {
 };
 
 export function OfficeView({
+  start,
   orders,
   clients,
   products,
@@ -90,9 +93,9 @@ export function OfficeView({
   onNotify
 }: OfficeViewProps) {
   const isPhone = useIsPhone();
-  const [tab, setTab] = useState<'orders' | 'clients'>('orders');
+  const [tab, setTab] = useState<'orders' | 'clients'>(start?.view === 'debtors' || start?.clientId ? 'clients' : 'orders');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [onlyDebtors, setOnlyDebtors] = useState(false);
+  const [onlyDebtors, setOnlyDebtors] = useState(start?.view === 'debtors');
   const [search, setSearch] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   // Строку подсвечиваем и открываем по Enter, только если её выбрали стрелками или что-то ввели в поиск
@@ -115,7 +118,7 @@ export function OfficeView({
   const [savingRepay, setSavingRepay] = useState(false);
 
   // Карточка клиента: долг, телефон, свои цены и история
-  const [cardId, setCardId] = useState<number | null>(null);
+  const [cardId, setCardId] = useState<number | null>(start?.clientId ?? null);
   const cardClient = clients.find((c) => c.id === cardId) ?? null;
   const [ledgerRows, setLedgerRows] = useState<DebtTransaction[] | null>(null);
 
@@ -231,6 +234,14 @@ export function OfficeView({
       onNotify('error', 'Не удалось открыть накладную', err instanceof Error ? err.message : undefined);
     }
   };
+
+  const startOrder = useRef(start?.orderId);
+  useEffect(() => {
+    const id = startOrder.current;
+    startOrder.current = undefined;
+    if (id) void openOrder(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const closeOrder = () => {
     setSelected(null);
@@ -1048,7 +1059,7 @@ export function OfficeView({
 
             <FormGroup title="Долг и оплаты">
               {ledgerRows === null ? (
-                <div className="px-4 py-8 text-center text-[15px] text-muted">Загружаем…</div>
+                <InlineListSkeleton label="Загружаем расчёты с клиентом…" rows={3} />
               ) : ledgerRows.length === 0 ? (
                 <div className="px-4 py-8 text-center text-[15px] text-muted">В долг ничего не брал</div>
               ) : (

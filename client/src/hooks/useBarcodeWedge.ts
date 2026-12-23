@@ -1,6 +1,18 @@
 import { useEffect, useRef } from 'react';
 import { NATIVE_SCAN_EVENT, isEchoOfNativeScan, type NativeScanDetail } from '../lib/native';
 
+let listening = 0;
+
+/**
+ * Код с кнопки «Скан» внизу экрана отдаём открытому разделу тем же путём, что и ручной сканер.
+ * false — раздел сейчас сканы не ждёт
+ */
+export function passScan(code: string): boolean {
+  if (listening === 0) return false;
+  window.dispatchEvent(new CustomEvent<NativeScanDetail>(NATIVE_SCAN_EVENT, { detail: { code } as NativeScanDetail }));
+  return true;
+}
+
 /**
  * Detects rapid keyboard-wedge barcode scans from Android TSD (Urovo/Newland/Zebra)
  * or Bluetooth scanners even when a search input isn't explicitly focused.
@@ -15,6 +27,7 @@ export function useBarcodeWedge(
 
   useEffect(() => {
     if (!enabled) return;
+    listening += 1;
 
     let buffer = '';
     let lastTime = 0;
@@ -65,6 +78,7 @@ export function useBarcodeWedge(
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener(NATIVE_SCAN_EVENT, handleNativeScan);
     return () => {
+      listening -= 1;
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener(NATIVE_SCAN_EVENT, handleNativeScan);
     };

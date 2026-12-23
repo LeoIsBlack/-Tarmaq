@@ -1,23 +1,22 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Barcode, Building2, ReceiptText, Smartphone } from 'lucide-react';
 import type { AndroidAppInfo, NetworkUrl, Order, OrderItem, Product, Settings } from '../types';
 import { apiFetch, formatDay, plural, publicOrigin } from '../lib/api';
 import { formatPhone } from '../lib/auth';
 import { cleanPhoneInput } from '../lib/limits';
-import { isNativeApp, nativeAppInfo, openAppSettings } from '../lib/native';
+import { isIosApp, isNativeApp, nativeAppInfo, openAppSettings } from '../lib/native';
 import { QrCodeImg } from './QrCodeImg';
 import { ReceiptDesigner } from './ReceiptDesigner';
-import { StaffAccessPanel } from './StaffAccessPanel';
-import { FormGroup, FormRow, LinkRow } from './ui';
+import { FormGroup, FormRow, GrowingTextarea, LinkRow, TarmaqModal } from './ui';
 
 type Notify = (type: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
 
 const FIELDS = ['company_name', 'bin', 'city', 'phone', 'address', 'invoice_note'] as const;
 type Field = (typeof FIELDS)[number];
 
-/** Настройки: реквизиты и чек, сотрудники, подключение телефонов. На широком экране в две колонки */
-export function SettingsPanel({
+/** «Магазин» в кабинете: каждая настройка — строка, за строкой своё окно */
+export function StoreSettings({
   canSettings,
-  canStaff,
   products,
   settings,
   networkUrls,
@@ -26,7 +25,6 @@ export function SettingsPanel({
   onNotify
 }: {
   canSettings: boolean;
-  canStaff: boolean;
   products: Product[];
   settings: Settings;
   networkUrls: NetworkUrl[];
@@ -34,49 +32,94 @@ export function SettingsPanel({
   onRefreshAll: () => Promise<void>;
   onNotify: Notify;
 }) {
-  const [designerOpen, setDesignerOpen] = useState(false);
+  const [open, setOpen] = useState<'company' | 'receipt' | 'devices' | 'names' | null>(null);
+  const close = () => setOpen(null);
   const sample = useSampleOrder(products);
+  const noBin = !/^\d{12}$/.test(settings.bin || '');
 
   return (
-    <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12 lg:gap-4">
-      <div className="form-stack min-w-0 lg:col-span-7">
-        {canSettings && <CompanyForm settings={settings} onRefreshAll={onRefreshAll} onNotify={onNotify} />}
+    <>
+      <FormGroup title="Магазин">
         {canSettings && (
-          <FormGroup title="Чек и накладная">
-            <LinkRow label="Вид чека и логотип" hint="Бумага 58 и 80 мм, A5 и A4: что печатать и в каком порядке" onClick={() => setDesignerOpen(true)} />
-          </FormGroup>
+          <LinkRow
+            icon={<Building2 className="h-5 w-5" />}
+            label="Реквизиты"
+            hint={noBin ? <span className="text-warning">Не заполнен БИН или ИИН</span> : settings.company_name}
+            onClick={() => setOpen('company')}
+          />
         )}
-        {canStaff && <StaffAccessPanel onNotify={onNotify} />}
-      </div>
+        {canSettings && (
+          <LinkRow
+            icon={<ReceiptText className="h-5 w-5" />}
+            label="Вид чека и логотип"
+            hint="Чек 58 и 80 мм, накладная A5 и A4"
+            onClick={() => setOpen('receipt')}
+          />
+        )}
+        <div data-tour="settings-devices" className="form-row">
+          <LinkRow
+            icon={<Smartphone className="h-5 w-5" />}
+            label="Телефоны и ТСД"
+            hint="Подключить по QR-коду, скачать приложение"
+            onClick={() => setOpen('devices')}
+          />
+        </div>
+        <LinkRow
+          icon={<Barcode className="h-5 w-5" />}
+          label="Названия по штрихкоду"
+          hint="Откуда программа их берёт"
+          onClick={() => setOpen('names')}
+        />
+      </FormGroup>
 
-      <div className="form-stack min-w-0 lg:col-span-5">
-        <ConnectDevices networkUrls={networkUrls} />
-        <AndroidAppGroup app={androidApp} origin={publicOrigin()} />
+      <CompanyModal open={open === 'company'} settings={settings} onClose={close} onRefreshAll={onRefreshAll} onNotify={onNotify} />
+      <TarmaqModal open={open === 'devices'} grouped title="Телефоны и ТСД" onClose={close} maxWidthClass="max-w-lg">
+        <div className="form-stack">
+          <ConnectDevices networkUrls={networkUrls} />
+          <AndroidAppGroup app={androidApp} origin={publicOrigin()} />
+        </div>
+      </TarmaqModal>
+      <TarmaqModal open={open === 'names'} grouped title="Названия по штрихкоду" onClose={close} maxWidthClass="max-w-lg">
         <BarcodeBase />
-      </div>
-
+      </TarmaqModal>
       {canSettings && (
         <ReceiptDesigner
-          open={designerOpen}
+          open={open === 'receipt'}
           order={sample.order}
           items={sample.items}
           client={null}
           settings={settings}
           testPrint
-          onClose={() => setDesignerOpen(false)}
+          onClose={close}
           onNotify={(title, detail) => onNotify('error', title, detail)}
         />
       )}
-    </div>
+    </>
   );
 }
 
 /* ───── Реквизиты ───── */
 
-function CompanyForm({ settings, onRefreshAll, onNotify }: { settings: Settings; onRefreshAll: () => Promise<void>; onNotify: Notify }) {
+function CompanyModal({
+  open,
+  settings,
+  onClose,
+  onRefreshAll,
+  onNotify
+}: {
+  open: boolean;
+  settings: Settings;
+  onClose: () => void;
+  onRefreshAll: () => Promise<void>;
+  onNotify: Notify;
+}) {
   // Храним только то, что человек изменил: обновление с другого устройства не сотрёт набранное
   const [draft, setDraft] = useState<Partial<Record<Field, string>>>({});
   const [saving, setSaving] = useState(false);
+  // Закрыли, не сохранив, и открыли снова: в полях то, что сохранено
+  useEffect(() => {
+    if (open) setDraft({});
+  }, [open]);
   const value = (f: Field) => draft[f] ?? (f === 'phone' ? formatPhone(settings.phone) : settings[f]) ?? '';
   const set = (f: Field) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const next = e.target.value;
@@ -96,8 +139,8 @@ function CompanyForm({ settings, onRefreshAll, onNotify }: { settings: Settings;
         body: JSON.stringify(Object.fromEntries(changed.map((f) => [f, draft[f]!.trim()])))
       });
       await onRefreshAll();
-      setDraft({});
       onNotify('success', 'Реквизиты сохранены');
+      onClose();
     } catch (err) {
       onNotify('error', 'Реквизиты не сохранены', err instanceof Error ? err.message : undefined);
     } finally {
@@ -106,81 +149,91 @@ function CompanyForm({ settings, onRefreshAll, onNotify }: { settings: Settings;
   };
 
   return (
-    <form onSubmit={save} noValidate>
-      <FormGroup title="Реквизиты" note="Печатаются на чеках и накладных.">
-        <FormRow label="Название" htmlFor="set-name" note={nameMissing ? 'Без названия накладную не напечатать' : undefined} noteTone="danger">
-          <input
-            id="set-name"
-            value={value('company_name')}
-            onChange={set('company_name')}
-            maxLength={120}
-            placeholder="ТОО «Оптовая база»"
-            className="t-input w-full"
-          />
-        </FormRow>
-        <FormRow label="БИН или ИИН" htmlFor="set-bin" note={bin && bin.length !== 12 ? `Нужно 12 цифр, сейчас ${bin.length}` : undefined} noteTone="danger">
-          <input
-            id="set-bin"
-            inputMode="numeric"
-            value={bin}
-            onChange={(e) => {
-              const digits = e.target.value.replace(/\D/g, '').slice(0, 12);
-              setDraft((d) => ({ ...d, bin: digits }));
-            }}
-            placeholder="12 цифр"
-            className="t-input w-full tabular-nums"
-          />
-        </FormRow>
-        <FormRow label="Телефон" htmlFor="set-phone">
-          <input
-            id="set-phone"
-            type="tel"
-            value={value('phone')}
-            onChange={(e) => {
-              const phone = cleanPhoneInput(e.target.value);
-              setDraft((d) => ({ ...d, phone }));
-            }}
-            onBlur={() => draft.phone && setDraft((d) => ({ ...d, phone: formatPhone(d.phone) }))}
-            placeholder="+7 707 123 45 67"
-            className="t-input w-full tabular-nums"
-          />
-        </FormRow>
-        <FormRow label="Город" htmlFor="set-city">
-          <input id="set-city" value={value('city')} onChange={set('city')} maxLength={80} placeholder="Алматы" className="t-input w-full" />
-        </FormRow>
-        <FormRow label="Адрес" htmlFor="set-address" stacked>
-          <input
-            id="set-address"
-            value={value('address')}
-            onChange={set('address')}
-            maxLength={200}
-            placeholder="Где забирать товар"
-            className="t-input w-full"
-          />
-        </FormRow>
-        <FormRow label="Текст внизу чека" htmlFor="set-note" stacked>
-          <textarea
-            id="set-note"
-            rows={2}
-            value={value('invoice_note')}
-            onChange={set('invoice_note')}
-            maxLength={400}
-            placeholder="Например: возврат в течение 14 дней"
-            className="t-input w-full resize-none leading-snug"
-          />
-        </FormRow>
-      </FormGroup>
-      {changed.length > 0 && (
-        <div className="mt-3 flex gap-2 sm:justify-end">
-          <button type="button" onClick={() => setDraft({})} className="t-btn-secondary !bg-surface">
-            Не менять
+    <TarmaqModal
+      open={open}
+      grouped
+      title="Реквизиты"
+      subtitle="Печатаются на чеках и накладных"
+      onClose={onClose}
+      dirty={changed.length > 0}
+      maxWidthClass="max-w-lg"
+      footer={
+        <>
+          <button type="button" onClick={onClose} className="t-btn-secondary !bg-fill-2 max-sm:hidden">
+            Отмена
           </button>
-          <button type="submit" disabled={saving || nameMissing} className="t-btn-primary max-sm:flex-1">
+          <button type="submit" form="company-form" disabled={saving || nameMissing || changed.length === 0} className="t-btn-primary">
             {saving ? 'Сохраняем…' : 'Сохранить'}
           </button>
-        </div>
-      )}
-    </form>
+        </>
+      }
+    >
+      <form id="company-form" onSubmit={save} noValidate>
+        <FormGroup>
+          <FormRow label="Название" htmlFor="set-name" note={nameMissing ? 'Без названия накладную не напечатать' : undefined} noteTone="danger">
+            <input
+              id="set-name"
+              value={value('company_name')}
+              onChange={set('company_name')}
+              maxLength={120}
+              placeholder="ТОО «Оптовая база»"
+              className="t-input w-full"
+            />
+          </FormRow>
+          <FormRow label="БИН или ИИН" htmlFor="set-bin" note={bin && bin.length !== 12 ? `Нужно 12 цифр, сейчас ${bin.length}` : undefined} noteTone="danger">
+            <input
+              id="set-bin"
+              inputMode="numeric"
+              value={bin}
+              onChange={(e) => {
+                const digits = e.target.value.replace(/\D/g, '').slice(0, 12);
+                setDraft((d) => ({ ...d, bin: digits }));
+              }}
+              placeholder="12 цифр"
+              className="t-input w-full tabular-nums"
+            />
+          </FormRow>
+          <FormRow label="Телефон" htmlFor="set-phone">
+            <input
+              id="set-phone"
+              type="tel"
+              value={value('phone')}
+              onChange={(e) => {
+                const phone = cleanPhoneInput(e.target.value);
+                setDraft((d) => ({ ...d, phone }));
+              }}
+              onBlur={() => draft.phone && setDraft((d) => ({ ...d, phone: formatPhone(d.phone) }))}
+              placeholder="+7 707 123 45 67"
+              className="t-input w-full tabular-nums"
+            />
+          </FormRow>
+          <FormRow label="Город" htmlFor="set-city">
+            <input id="set-city" value={value('city')} onChange={set('city')} maxLength={80} placeholder="Алматы" className="t-input w-full" />
+          </FormRow>
+          <FormRow label="Адрес" htmlFor="set-address" stacked>
+            <input
+              id="set-address"
+              value={value('address')}
+              onChange={set('address')}
+              maxLength={200}
+              placeholder="Где забирать товар"
+              className="t-input w-full"
+            />
+          </FormRow>
+          <FormRow label="Текст внизу чека" htmlFor="set-note" stacked>
+            <GrowingTextarea
+              id="set-note"
+              rows={2}
+              value={value('invoice_note')}
+              onChange={set('invoice_note')}
+              maxLength={400}
+              placeholder="Например: возврат в течение 14 дней"
+              className="t-input w-full resize-none leading-snug"
+            />
+          </FormRow>
+        </FormGroup>
+      </form>
+    </TarmaqModal>
   );
 }
 
@@ -190,25 +243,23 @@ function ConnectDevices({ networkUrls }: { networkUrls: NetworkUrl[] }) {
   const url = publicOrigin();
   const others = networkUrls.filter((u) => u.url !== url);
   return (
-    <div data-tour="settings-devices">
-      <FormGroup
-        title="Подключить телефон или ТСД"
-        note={
-          <>
-            Устройство должно быть в том же Wi-Fi, что и этот компьютер. Нужен Chrome 111 или новее, сканер ТСД в режиме «Эмуляция клавиатуры».
-            {others.length > 0 && ` Другие адреса этого компьютера: ${others.map((u) => `${u.url} (${u.interface})`).join(', ')}.`}
-          </>
-        }
-      >
-        <div className="flex flex-col items-center gap-3 px-4 py-5 text-center">
-          <QrCodeImg value={url} size={176} alt="Адрес Tarmaq в этой сети" />
-          <div>
-            <div className="text-[15px] text-ink">Наведите камеру или введите адрес в браузере</div>
-            <div className="break-all text-[17px] font-semibold tabular-nums text-ink">{url}</div>
-          </div>
+    <FormGroup
+      title="Подключить телефон или ТСД"
+      note={
+        <>
+          Устройство должно быть в том же Wi-Fi, что и этот компьютер. Нужен Chrome 111 или новее, сканер ТСД в режиме «Эмуляция клавиатуры».
+          {others.length > 0 && ` Другие адреса этого компьютера: ${others.map((u) => `${u.url} (${u.interface})`).join(', ')}.`}
+        </>
+      }
+    >
+      <div className="flex flex-col items-center gap-3 px-4 py-5 text-center">
+        <QrCodeImg value={url} size={176} alt="Адрес Tarmaq в этой сети" />
+        <div>
+          <div className="text-[15px] text-ink">Наведите камеру или введите адрес в браузере</div>
+          <div className="break-all text-[17px] font-semibold tabular-nums text-ink">{url}</div>
         </div>
-      </FormGroup>
-    </div>
+      </div>
+    </FormGroup>
   );
 }
 
@@ -223,6 +274,15 @@ function AndroidAppGroup({ app, origin }: { app: AndroidAppInfo | null; origin: 
   const info = native ? nativeAppInfo() : null;
   const apkUrl = `${origin}/download/tarmaq.apk`;
   const newer = Boolean(app && info && app.versionCode > info.versionCode);
+  const settingsRow = info && (
+    <LinkRow
+      label="Настройки приложения"
+      hint={`На этом устройстве Tarmaq ${info.versionName}${info.device ? `, ${info.device}` : ''}`}
+      onClick={openAppSettings}
+    />
+  );
+  // На iPhone файл apk не ставится: остаётся только вход в настройки
+  if (isIosApp()) return <FormGroup title="Приложение для iPhone">{settingsRow}</FormGroup>;
 
   return (
     <FormGroup
@@ -253,13 +313,7 @@ function AndroidAppGroup({ app, origin }: { app: AndroidAppInfo | null; origin: 
           </span>
         </a>
       )}
-      {info && (
-        <LinkRow
-          label="Настройки приложения"
-          hint={`На этом устройстве Tarmaq ${info.versionName}${info.device ? `, ${info.device}` : ''}`}
-          onClick={openAppSettings}
-        />
-      )}
+      {settingsRow}
       {!app && !info && <div className="px-4 py-4 text-[15px] text-muted">Не собрано</div>}
     </FormGroup>
   );
@@ -285,10 +339,9 @@ function BarcodeBase() {
       alive = false;
     };
   }, []);
-  if (!info) return null;
+  if (!info) return <div className="py-6 text-center text-[15px] text-muted">Загружаем…</div>;
   return (
     <FormGroup
-      title="Названия по штрихкоду"
       note={
         info.installed
           ? 'Нового товара нет в вашем каталоге: название ищем в базе на этом компьютере, потом в Национальном каталоге Казахстана и Open Food Facts через интернет.'

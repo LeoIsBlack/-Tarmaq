@@ -1,4 +1,6 @@
 const clients = new Set();
+// Кто за каким подключением: по нему видно, у кого Tarmaq открыт прямо сейчас
+const owners = new Map();
 
 /**
  * Register SSE client connection and keepalive heartbeat.
@@ -12,6 +14,10 @@ export function sseHandler(req, res) {
   res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, time: new Date().toISOString() })}\n\n`);
 
   clients.add(res);
+  if (req.staff) {
+    owners.set(res, { staffId: req.staff.id, session: req.staff.token_hash });
+    broadcast('staff_online');
+  }
 
   const heartbeat = setInterval(() => {
     try {
@@ -25,7 +31,26 @@ export function sseHandler(req, res) {
   req.on('close', () => {
     clearInterval(heartbeat);
     clients.delete(res);
+    if (owners.delete(res)) broadcast('staff_online');
   });
+}
+
+/** id сотрудников, у которых программа сейчас открыта и на связи */
+export function onlineStaffIds() {
+  return new Set([...owners.values()].map((o) => o.staffId));
+}
+
+/** Сотрудника отключили или сменили ему доступ: открытые у него экраны сразу уходят на вход. keepSession — это устройство оставить */
+export function signOutStaff(staffId, keepSession = '') {
+  for (const [res, o] of [...owners]) {
+    if (o.staffId !== staffId || o.session === keepSession) continue;
+    try {
+      res.write('event: signed_out\ndata: {}\n\n');
+      res.end();
+    } catch {
+      /* устройство уже ушло со связи */
+    }
+  }
 }
 
 /**

@@ -160,7 +160,7 @@ function ChoiceHost() {
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/35 sm:backdrop-blur-[2px] sm:p-6 ios-backdrop"
+      className="kb-fit fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/35 sm:backdrop-blur-[2px] sm:p-6 ios-backdrop"
       onClick={() => finish(null)}
       role="presentation"
     >
@@ -239,7 +239,7 @@ export function ConfirmHost() {
     <>
     <ChoiceHost />
     <div
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/35 backdrop-blur-[2px] p-6"
+      className="kb-fit fixed inset-0 z-[80] flex items-center justify-center bg-black/35 backdrop-blur-[2px] p-6"
       onClick={() => finish(false)}
       role="presentation"
     >

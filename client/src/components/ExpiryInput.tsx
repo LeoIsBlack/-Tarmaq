@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { createPortal } from 'react-dom';
 import { DateInput } from '@astryxdesign/core/DateInput';
 import { Slider } from '@astryxdesign/core/Slider';
@@ -41,6 +41,25 @@ const days = (n: number) => `${n.toLocaleString('ru-RU')} ${plural(n, 'день'
 const ruDate = (d: Date) => `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}`;
 
 const asIso = (v: string) => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? (v as ISODateString) : undefined);
+
+/**
+ * Календарь Astryx запоминает месяц, в котором появился. Дату поменяли не в нём (ползунком, кнопкой ±1 день,
+ * расчётом срока) — он открывался бы на старом месяце, и выбранное число ушло бы туда. Поэтому создаём его заново.
+ */
+function DateField(props: ComponentProps<typeof DateInput>) {
+  const known = useRef({ value: props.value, version: 0 });
+  if (known.current.value !== props.value) known.current = { value: props.value, version: known.current.version + 1 };
+  return (
+    <DateInput
+      {...props}
+      key={known.current.version}
+      onChange={(v) => {
+        known.current.value = v;
+        props.onChange?.(v);
+      }}
+    />
+  );
+}
 
 type ShelfUnit = 'd' | 'm';
 interface ShelfLife {
@@ -206,7 +225,7 @@ function ShelfLifeCalculator({
               <Minus className="h-5 w-5" strokeWidth={2.5} />
             </button>
             <div className="min-w-0 flex-1">
-              <DateInput
+              <DateField
                 label="Дата производства"
                 isLabelHidden
                 size="sm"
@@ -215,6 +234,7 @@ function ShelfLifeCalculator({
                 onChange={(v) => v && setProd(fromIso(v) > now ? now : fromIso(v))}
                 presentation="adaptive-bottom-sheet"
                 weekStartsOn="mon"
+                max={toIso(now)}
                 format={formatRu}
                 placeholder="дд.мм.гггг"
               />
@@ -240,6 +260,7 @@ function ShelfLifeCalculator({
               onChange={(v: number) => setProd(addDays(now, v))}
               formatValue={(v) => ruDate(addDays(now, v))}
               marks={sliderMarks}
+              valueDisplay="none"
               width="100%"
             />
           </div>
@@ -319,7 +340,7 @@ export function ExpiryInput({
       : undefined;
 
   const field = (
-    <DateInput
+    <DateField
       label={label}
       isLabelHidden
       size="sm"

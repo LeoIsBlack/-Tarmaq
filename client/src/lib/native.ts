@@ -2,7 +2,8 @@ import * as XLSX from 'xlsx';
 import { closeTop } from './back';
 
 /**
- * Связь с приложением Tarmaq для Android и ТСД (папка android/).
+ * Связь с приложением Tarmaq: Android и ТСД (папка android/), iPhone (папка ios/).
+ * Мост у обоих один и тот же и называется window.TarmaqAndroid.
  *
  * Приложение открывает эту же программу во встроенном браузере и добавляет то, чего браузер
  * по http не умеет: камеру-сканер, встроенный сканер ТСД, печать, сохранение файлов.
@@ -17,6 +18,8 @@ interface AndroidBridge {
   saveFile(fileName: string, base64: string, mime: string): void;
   copyText(text: string): void;
   openSettings(): void;
+  /** Отклик под пальцем; есть только в приложении для iPhone, с версии 1.0.2 */
+  haptic?(kind: string): void;
 }
 
 export interface NativeAppInfo {
@@ -27,6 +30,8 @@ export interface NativeAppInfo {
   android: string;
   /** Устройство похоже на ТСД со встроенным сканером */
   tsd: boolean;
+  /** Есть только в приложении для iPhone (папка ios/) */
+  platform?: 'ios';
 }
 
 declare global {
@@ -41,7 +46,7 @@ declare global {
 
 const bridge = (): AndroidBridge | undefined => (typeof window === 'undefined' ? undefined : window.TarmaqAndroid);
 
-/** Программа открыта в приложении Tarmaq на Android, а не в браузере */
+/** Программа открыта в приложении Tarmaq (Android или iPhone), а не в браузере */
 export function isNativeApp(): boolean {
   return Boolean(bridge());
 }
@@ -57,6 +62,19 @@ export function nativeAppInfo(): NativeAppInfo | null {
     infoCache = null;
   }
   return infoCache;
+}
+
+/** Приложение для iPhone: файла apk и ТСД там нет */
+export function isIosApp(): boolean {
+  return nativeAppInfo()?.platform === 'ios';
+}
+
+/** true — приложение отклик умеет и уже дало его */
+export function nativeHaptic(kind: string): boolean {
+  const b = bridge();
+  if (!b || typeof b.haptic !== 'function') return false;
+  b.haptic(kind);
+  return true;
 }
 
 export function openAppSettings(): void {
@@ -316,7 +334,7 @@ export async function copyText(text: string): Promise<boolean> {
 /** Подключить события приложения. Вызывается один раз при запуске (main.tsx) */
 export function installNativeHooks(): void {
   if (!isNativeApp()) return;
-  document.documentElement.dataset.app = 'android';
+  document.documentElement.dataset.app = isIosApp() ? 'ios' : 'android';
   window.addEventListener('keydown', onKeyDownCapture, true);
   window.__tarmaqNative = {
     emit(type, payload) {

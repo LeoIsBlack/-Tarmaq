@@ -1,5 +1,6 @@
 import type { Client, ClientPrice, Product } from '../types';
 import { AUTH_REQUIRED_EVENT, getStaffToken } from './auth';
+import { beginNetworkLoad } from './loadingProgress';
 
 export class ApiError extends Error {
   status: number;
@@ -24,39 +25,50 @@ export class OfflineError extends Error {
   }
 }
 
-export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
+export interface ApiFetchOptions extends RequestInit {
+  /** Фоновое обновление без показа верхней полоски загрузки */
+  silent?: boolean;
+}
+
+export async function apiFetch<T>(url: string, options?: ApiFetchOptions): Promise<T> {
   const token = getStaffToken();
+  const { silent, ...init } = options || {};
+  const endLoad = silent ? null : beginNetworkLoad();
   let res: Response;
   try {
-    res = await fetch(url, {
-      ...options,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { 'X-Tarmaq-Token': token } : {}),
-        ...(options?.headers || {})
-      }
-    });
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') throw err;
-    throw new OfflineError();
-  }
-
-  const data = await res.json().catch(() => undefined);
-  // Ответ оборвался на полпути или ответила не наша программа (страница входа в чужой Wi-Fi)
-  if (res.ok && data === undefined) throw new OfflineError();
-  if (!res.ok) {
-    // Вход сбросили (сменили PIN, отключили сотрудника) — показываем экран входа
-    if (res.status === 401 && data?.error === 'AUTH_REQUIRED' && !url.includes('/api/auth/')) {
-      window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
+    try {
+      res = await fetch(url, {
+        ...init,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { 'X-Tarmaq-Token': token } : {}),
+          ...(init.headers || {})
+        }
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') throw err;
+      throw new OfflineError();
     }
-    throw new ApiError(
-      res.status,
-      data?.error || 'REQUEST_FAILED',
-      data?.message || `Сбой в программе (${res.status}). Повторите ещё раз`,
-      data
-    );
+
+    const data = await res.json().catch(() => undefined);
+    // Ответ оборвался на полпути или ответила не наша программа (страница входа в чужой Wi-Fi)
+    if (res.ok && data === undefined) throw new OfflineError();
+    if (!res.ok) {
+      // Вход сбросили (сменили PIN, отключили сотрудника) — показываем экран входа
+      if (res.status === 401 && data?.error === 'AUTH_REQUIRED' && !url.includes('/api/auth/')) {
+        window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
+      }
+      throw new ApiError(
+        res.status,
+        data?.error || 'REQUEST_FAILED',
+        data?.message || `Сбой в программе (${res.status}). Повторите ещё раз`,
+        data
+      );
+    }
+    return data as T;
+  } finally {
+    endLoad?.();
   }
-  return data as T;
 }
 
 /** «Масло 1 л (Копия)» — так видно, какой из товаров с одним штрихкодом */
@@ -76,6 +88,9 @@ export function markupPercent(price: number, cost: number): number | null {
   if (!(cost > 0) || !(price > 0)) return null;
   return Math.round(((price - cost) / cost) * 1000) / 10;
 }
+
+/** Наценка для списков: «+961,9%» — с запятой, как в карточке товара */
+export const formatMarkup = (pct: number): string => `${pct > 0 ? '+' : ''}${pct.toLocaleString('ru-RU')}%`;
 
 export function formatTenge(value: number | null | undefined): string {
   const num = Math.round(Number(value) || 0);
@@ -304,7 +319,9 @@ export function subscribeEvents(
     'client_updated',
     'settings_updated',
     'receipts_updated',
-    'suppliers_updated'
+    'suppliers_updated',
+    'staff_online',
+    'signed_out'
   ];
 
   const listeners = events.map((evName) => {

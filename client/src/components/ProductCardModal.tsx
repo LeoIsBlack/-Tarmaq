@@ -4,12 +4,13 @@ import { Switch } from '@astryxdesign/core/Switch';
 import { Trash2 } from 'lucide-react';
 import type { Product, ProductBatch, StockMove } from '../types';
 import { ApiError, apiFetch, formatDay, formatTenge, formatWhen, markupPercent, whenInline } from '../lib/api';
-import { MAX_PACK, MAX_PRICE, MAX_STOCK, barcodeError, cleanBarcodeInput, normalizeBarcode } from '../lib/limits';
+import { MAX_PACK, MAX_STOCK, barcodeError, cleanBarcodeInput, normalizeBarcode } from '../lib/limits';
 import { isSameCode, prettyCode } from '../lib/codes';
 import { draftNumbers, draftProblem, isSharedCodeError, saveProductDraft, type ProductCardDraft } from '../lib/productDraft';
 import { useAccess } from '../lib/auth';
 import { useFormScan } from '../hooks/useFormScan';
-import { FormGroup, FormMore, FormRow, Stepper, TarmaqModal } from './ui';
+import { FormGroup, FormMore, FormRow, MoneyInput, Stepper, TarmaqModal } from './ui';
+import { InlineListSkeleton } from './StoreSkeleton';
 import { CodeStrip, NameField, PhotoTile } from './ProductIntake';
 import { CreatableSelect } from './CreatableSelect';
 import { Select } from './Select';
@@ -377,34 +378,24 @@ function ProductCard({
                   }
                 >
                   <FormRow label={`Опт за 1 ${unit}, ₸`} htmlFor="pc-wholesale">
-                    <input
+                    <MoneyInput
                       id="pc-wholesale"
-                      type="number"
-                      inputMode="decimal"
-                      min={0}
-                      max={MAX_PRICE}
-                      step="any"
                       value={draft.wholesale_price}
-                      onChange={(e) => {
+                      onChange={(v) => {
                         setMarkupText(null);
-                        patch({ wholesale_price: e.target.value });
+                        patch({ wholesale_price: v });
                       }}
                       placeholder="Обязательно"
                       className="t-input w-full tabular-nums !font-semibold"
                     />
                   </FormRow>
                   <FormRow label="Закуп, ₸" htmlFor="pc-purchase">
-                    <input
+                    <MoneyInput
                       id="pc-purchase"
-                      type="number"
-                      inputMode="decimal"
-                      min={0}
-                      max={MAX_PRICE}
-                      step="any"
                       value={draft.purchase_price}
-                      onChange={(e) => {
+                      onChange={(v) => {
                         setMarkupText(null);
-                        patch({ purchase_price: e.target.value });
+                        patch({ purchase_price: v });
                       }}
                       placeholder="Придёт из приёмки"
                       className="t-input w-full tabular-nums"
@@ -425,15 +416,10 @@ function ProductCard({
                     </FormRow>
                   )}
                   <FormRow label="Крупный опт, ₸" htmlFor="pc-bulk">
-                    <input
+                    <MoneyInput
                       id="pc-bulk"
-                      type="number"
-                      inputMode="decimal"
-                      min={0}
-                      max={MAX_PRICE}
-                      step="any"
                       value={draft.bulk_price}
-                      onChange={(e) => patch({ bulk_price: e.target.value })}
+                      onChange={(v) => patch({ bulk_price: v })}
                       placeholder="Как опт"
                       className="t-input w-full tabular-nums"
                     />
@@ -787,7 +773,9 @@ function ProductCard({
                 </div>
               </div>
             ) : !history ? (
-              <div className="py-10 text-center text-[15px] text-muted">Загружаем историю…</div>
+              <div className="form-box">
+                <InlineListSkeleton label="Загружаем историю товара…" rows={3} />
+              </div>
             ) : (
               <>
                 {acc.seesCosts && history.receipts.length > 0 && (

@@ -1,4 +1,14 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
+import { HoldButton, stepTo, useNumberPop } from './HoldButton';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type RefObject
+} from 'react';
 import { ChevronDown, ChevronRight, Minus, Plus, X } from 'lucide-react';
 import { openOverlays } from '../lib/back';
 import { CircleProgress } from './ui21st/CircleProgress';
@@ -67,6 +77,81 @@ export function ScrollTabs({ children, className = '' }: { children: ReactNode; 
       <div className="w-max max-sm:min-w-full">{children}</div>
     </div>
   );
+}
+
+/** Фото товара; файла нет или он не открылся — обычный значок вместо «сломанной картинки» */
+export function ProductImage({ src, empty }: { src?: string | null; empty: ReactNode }) {
+  const [broken, setBroken] = useState('');
+  if (!src || broken === src) return <>{empty}</>;
+  return <img src={src} alt="" onError={() => setBroken(src)} className="h-full w-full object-cover" />;
+}
+
+/**
+ * Поле с ценой: пока не печатают — «175 272», как везде в программе; нажали — обычное число без пробелов.
+ * Наружу всегда отдаёт число с точкой, как раньше.
+ */
+export function MoneyInput({
+  value,
+  onChange,
+  onFocus,
+  onBlur,
+  ref,
+  ...rest
+}: Omit<ComponentProps<'input'>, 'value' | 'onChange' | 'type' | 'inputMode'> & { value: string; onChange: (value: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
+  // «175 272» при нажатии сменяется на «175272», и выделение от этого слетает: выделяем заново,
+  // чтобы новая цена заменила старую, а не дописалась к ней
+  useLayoutEffect(() => {
+    if (editing) field.current?.select();
+  }, [editing]);
+  const [whole, cents] = value.split('.');
+  const shown = editing || !/^\d+$/.test(whole) ? value.replace('.', ',') : Number(whole).toLocaleString('ru-RU') + (cents ? `,${cents}` : '');
+  return (
+    <input
+      {...rest}
+      ref={(el) => {
+        field.current = el;
+        if (typeof ref === 'function') ref(el);
+        else if (ref) ref.current = el;
+      }}
+      data-money
+      type="text"
+      inputMode="decimal"
+      autoComplete="off"
+      value={shown}
+      onFocus={(e) => {
+        setEditing(true);
+        onFocus?.(e);
+      }}
+      onBlur={(e) => {
+        setEditing(false);
+        onBlur?.(e);
+      }}
+      onChange={(e) => {
+        const [head, ...tail] = e.target.value.replace(/,/g, '.').replace(/[^\d.]/g, '').split('.');
+        onChange(tail.length ? `${head}.${tail.join('')}` : head);
+      }}
+    />
+  );
+}
+
+/** Поле для текста в несколько строк: растёт вместе с текстом, и видно его целиком */
+export function GrowingTextarea(props: ComponentProps<'textarea'>) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const fit = () => {
+      el.style.height = 'auto';
+      if (el.scrollHeight) el.style.height = `${el.scrollHeight}px`;
+    };
+    fit();
+    // Окно выезжает и меняет ширину, поворот телефона — тоже
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, [props.value]);
+  return <textarea ref={ref} {...props} />;
 }
 
 /* ───── Группы полей, как в «Настройках» iPhone ───── */
@@ -225,13 +310,20 @@ export function Stepper({
 }) {
   const n = Math.floor(Number(value) || 0);
   const set = (next: number) => onChange(String(Math.max(min, Math.min(max, next))));
+  const own = useRef<HTMLInputElement>(null);
+  const field = inputRef ?? own;
+  useNumberPop(field, n);
+  const move = (dir: 1 | -1) => (size: number) => {
+    if (dir > 0 ? n >= max : n <= min) return false;
+    set(size > 1 ? stepTo(n, dir, size * step) : n + dir * step);
+  };
   return (
     <div className="stepper" role="group" aria-label={label}>
-      <button type="button" onClick={() => set(n - step)} disabled={n <= min} aria-label={`${label}: меньше`}>
+      <HoldButton onStep={move(-1)} disabled={n <= min} aria-label={`${label}: меньше`}>
         <Minus className="h-5 w-5" strokeWidth={2.5} />
-      </button>
+      </HoldButton>
       <input
-        ref={inputRef}
+        ref={field}
         id={id}
         type="number"
         inputMode="numeric"
@@ -245,9 +337,9 @@ export function Stepper({
           if (n < min || n > max || String(n) !== value) set(n);
         }}
       />
-      <button type="button" onClick={() => set(n + step)} disabled={n >= max} aria-label={`${label}: больше`}>
+      <HoldButton onStep={move(1)} disabled={n >= max} aria-label={`${label}: больше`}>
         <Plus className="h-5 w-5" strokeWidth={2.5} />
-      </button>
+      </HoldButton>
     </div>
   );
 }
@@ -472,12 +564,13 @@ export function TarmaqModal({
     return true;
   });
 
-  if (!shown) return null;
+  // Содержимое появляется сразу вместе с open: окно камеры ищет в нём своё место в тот же миг
+  if (!open && !shown) return null;
 
   return (
     <div
       ref={backdropRef}
-      className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/35 sm:backdrop-blur-[2px] sm:p-4 ${
+      className={`kb-fit fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/35 sm:backdrop-blur-[2px] sm:p-4 ${
         closing ? 'ios-backdrop-out pointer-events-none' : 'ios-backdrop'
       }`}
       data-closing={closing ? '' : undefined}
@@ -501,7 +594,7 @@ export function TarmaqModal({
         aria-label={view.title}
         className={`${
           closing ? 'ios-sheet-out' : nudge === 0 ? 'ios-sheet' : nudge % 2 ? 'modal-nudge-a' : 'modal-nudge-b'
-        } w-full ${maxWidthClass} max-h-[92vh] flex flex-col rounded-t-[22px] sm:rounded-[22px] ${
+        } kb-sheet w-full ${maxWidthClass} max-h-[92vh] flex flex-col rounded-t-[22px] sm:rounded-[22px] ${
           grouped ? 'bg-fill' : 'bg-white'
         } overflow-hidden shadow-[0_20px_60px_rgba(0,0,0,0.18)] safe-bottom`}
         onClick={(e) => e.stopPropagation()}
@@ -647,8 +740,9 @@ export function KpiCard({ label, value, hint, tone = 'default', progress, classN
     >
       {/* Подпись занимает всё лишнее место: числа в соседних ячейках стоят на одной линии, даже если подпись в две строки */}
       <div className="flex flex-1 items-start justify-between gap-2 min-h-5">
-        {/* В узкой плитке подпись чуть мельче, но слово видно целиком: «Заканчиваются» не упирается в край */}
-        <div className={`text-[clamp(11px,13.2cqw,13px)] font-medium leading-5 ${selected ? 'text-white/75' : 'text-muted'}`}>{label}</div>
+        {/* В узкой плитке подпись чуть мельче, но слово видно целиком: «Заканчиваются» не упирается в край,
+            «Выдано сегодня» не переносится */}
+        <div className={`${label.length > 13 ? 'text-[clamp(11px,11.4cqw,13px)]' : 'text-[clamp(11px,13.2cqw,13px)]'} font-medium leading-5 ${selected ? 'text-white/75' : 'text-muted'}`}>{label}</div>
         {!selected && progress !== undefined && progress > 0 && (
           <CircleProgress
             progress={progress}

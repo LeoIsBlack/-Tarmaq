@@ -231,7 +231,7 @@ export function Select<T extends string | number>({
         createPortal(
           mobile ? (
             <div
-              className="fixed inset-0 z-[70] flex items-end bg-black/35 ios-backdrop"
+              className="kb-fit fixed inset-0 z-[70] flex items-end bg-black/35 ios-backdrop"
               onClick={() => close()}
               role="presentation"
             >

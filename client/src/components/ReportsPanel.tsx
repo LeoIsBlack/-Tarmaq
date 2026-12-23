@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { ChevronRight, Search } from 'lucide-react';
-import type { Order, Product, ReportSummary, Settings } from '../types';
+import type { Order, Product, ReportPeriod, ReportSummary, Settings } from '../types';
 import { apiFetch, formatTenge, formatWhen, goodsCount, lowStockLimit, paymentMethodLabel, plural, whenInline, showName } from '../lib/api';
 import { formatPhone } from '../lib/auth';
 import { useShellPage } from '../lib/back';
@@ -30,6 +30,7 @@ import {
   type TurnoverRow
 } from '../lib/reportExcel';
 import { FormGroup, KpiCard, LinkRow, MoreRow, ScrollTabs, useIsPhone, useListPart } from './ui';
+import { ReportsSkeleton, SmartLoadBar } from './StoreSkeleton';
 import { ExcelIcon } from './ExcelIcon';
 import { MenuButton } from './Menu';
 import { PayIcon, type PayIconMode } from './PayIcon';
@@ -86,14 +87,14 @@ interface Loaded {
 }
 
 export function ReportsPanel({
-  tabs,
+  startPeriod = 'month',
   products,
   orders,
   settings,
   onNotify
 }: {
-  /** Переключатель «Отчёты / Настройки» — стоит в той же строке */
-  tabs: ReactNode;
+  /** За какое время открыть; обычно за 30 дней */
+  startPeriod?: ReportPeriod;
   products: Product[];
   orders: Order[];
   settings: Settings;
@@ -104,7 +105,7 @@ export function ReportsPanel({
   // С плитки «Должны клиенты» раздел открывается сразу с должниками
   const [startFilter, setStartFilter] = useState('');
   const [history, setHistory] = useState<TurnoverRow | null>(null);
-  const [period, setPeriod] = useState<Period>('month');
+  const [period, setPeriod] = useState<Period>(startPeriod);
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
 
@@ -193,8 +194,7 @@ export function ReportsPanel({
   return (
     <div className="space-y-3">
       <div className="t-toolbar">
-        {!pageOpen && tabs}
-        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 max-sm:w-full">
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
           <div data-tour="owner-period" className="min-w-0 max-w-full max-sm:flex-1">
             {isPhone ? (
               <Select ariaLabel="Период отчёта" title="Период" value={period} options={[...PERIODS]} onChange={pickPeriod} className="w-full" />
@@ -206,7 +206,7 @@ export function ReportsPanel({
               </SegmentedControl>
             )}
           </div>
-          <div data-tour="owner-excel">
+          <div data-tour="owner-excel" className="sm:order-1 sm:ml-auto">
             {inside ? (
               <MenuButton
                 label="Excel"
@@ -274,9 +274,9 @@ export function ReportsPanel({
       )}
 
       {!shown ? (
-        <div className="t-panel flex flex-col items-center gap-3 py-16 text-center text-[15px] text-muted">
-          {failed ? 'Отчёт не загрузился: нет связи с сервером' : 'Считаем отчёт…'}
-          {failed && (
+        failed ? (
+          <div className="t-panel flex flex-col items-center gap-3 py-16 text-center text-[15px] text-muted">
+            Отчёт не загрузился: нет связи с сервером
             <button
               type="button"
               onClick={() => {
@@ -287,10 +287,18 @@ export function ReportsPanel({
             >
               Повторить
             </button>
-          )}
-        </div>
+          </div>
+        ) : (
+          <ReportsSkeleton label="Считаем отчёт за выбранный период…" />
+        )
       ) : (
-        <div className={`space-y-3 transition-opacity ${stale ? 'pointer-events-none opacity-50' : ''}`} aria-busy={Boolean(stale)}>
+        <div className="space-y-3">
+          {stale && (
+            <div className="t-panel px-4 py-2.5">
+              <SmartLoadBar label="Обновляем отчёт за выбранный период…" compact />
+            </div>
+          )}
+          <div className={`space-y-3 transition-opacity ${stale ? 'pointer-events-none opacity-55' : ''}`} aria-busy={Boolean(stale)}>
           {history && <ProductHistory row={history} data={shown.full} source={source} />}
           {/* Список под историей товара остаётся на месте: вернулись — поиск и прокрутка те же */}
           <div hidden={history !== null} className="space-y-3">
@@ -307,6 +315,7 @@ export function ReportsPanel({
               <TurnoverReport rows={shown.full.turnover} source={source} active={!history} onOpen={setHistory} />
             )}
             {section === 'moves' && <MovesReport data={shown.full} source={source} />}
+          </div>
           </div>
         </div>
       )}

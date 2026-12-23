@@ -19,7 +19,7 @@ import {
   Tag,
   Trash2
 } from 'lucide-react';
-import type { Product, Receipt, ReceiptDetails, ReceiptItem, Supplier } from '../types';
+import type { Product, Receipt, ReceiptDetails, ReceiptItem, SectionStart, Supplier } from '../types';
 import {
   ApiError,
   apiFetch,
@@ -28,6 +28,7 @@ import {
   formatWhen,
   goodsCount, plural,
   hasPhysicalKeyboard,
+  formatMarkup,
   markupPercent,
   productLabel,
   stockHint,
@@ -44,6 +45,8 @@ import { chooseDialog, confirmDialog } from '../components/ConfirmDialog';
 import { MenuButton } from '../components/Menu';
 import { useBarcodeWedge } from '../hooks/useBarcodeWedge';
 import { Banner } from '../components/ui21st/Banner';
+import { HoldButton, stepTo, useNumberPop } from '../components/HoldButton';
+import { haptic } from '../lib/haptics';
 import { ExpiryInput } from '../components/ExpiryInput';
 import { ReceiptItemSheet } from '../components/ReceiptItemSheet';
 import { ReceiptFormSheet, ReceiptPostSheet } from '../components/ReceiptSheets';
@@ -56,6 +59,7 @@ import { CatalogPickerModal } from '../components/CatalogPickerModal';
 import { formatPhone, useAccess } from '../lib/auth';
 
 interface ReceivingViewProps {
+  start?: SectionStart | null;
   receipts: Receipt[];
   suppliers: Supplier[];
   products: Product[];
@@ -122,6 +126,8 @@ function InlineNumInput({
   onCommit: (next: number | null) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const ref = useRef<HTMLInputElement>(null);
+  useNumberPop(ref, value ?? 0);
   const display = draft !== null ? draft : value !== null && value > 0 ? String(value) : '';
 
   const commit = () => {
@@ -141,6 +147,7 @@ function InlineNumInput({
 
   return (
     <input
+      ref={ref}
       type="number"
       inputMode="decimal"
       min={0}
@@ -161,6 +168,7 @@ function InlineNumInput({
 }
 
 export function ReceivingView({
+  start,
   receipts,
   suppliers,
   products,
@@ -169,7 +177,7 @@ export function ReceivingView({
   onNotify
 }: ReceivingViewProps) {
   const isPhone = useIsPhone();
-  const [topTab, setTopTab] = useState<TopTab>('receipts');
+  const [topTab, setTopTab] = useState<TopTab>(start?.view === 'suppliers' ? 'suppliers' : 'receipts');
   const [receiptFilter, setReceiptFilter] = useState<ReceiptFilter>('all');
   const [search, setSearch] = useState('');
   const [onlyDebtSuppliers, setOnlyDebtSuppliers] = useState(false);
@@ -189,7 +197,7 @@ export function ReceivingView({
   const scanRef = useRef<HTMLInputElement | null>(null);
 
   // Окно «Поставщик и накладная»: новая приёмка или правка открытой
-  const [receiptForm, setReceiptForm] = useState<'new' | 'edit' | null>(null);
+  const [receiptForm, setReceiptForm] = useState<'new' | 'edit' | null>(start?.view === 'new-receipt' ? 'new' : null);
 
   // Лист «Новый товар»: каждое открытие — с чистого листа (key)
   const [itemSheet, setItemSheet] = useState<{ key: number; item: ReceiptItem | null; prefill: { code?: string; name?: string } }>({
@@ -221,14 +229,10 @@ export function ReceivingView({
   const pendingQtyRef = useRef<Record<number, number>>({});
   const qtyTimers = useRef<Record<number, number>>({});
   const seenItemIds = useRef<Set<number> | null>(null);
-  const flashRow = useCallback((id: number, delta: number) => {
+  const flashRow = useCallback((id: number, delta: number, quiet = false) => {
     setLastScanId(id);
     setScanFlash((prev) => ({ id, n: (prev?.n || 0) + 1, delta }));
-    try {
-      navigator.vibrate?.(25);
-    } catch {
-      /* нет вибро */
-    }
+    if (!quiet) haptic('tap');
   }, []);
 
   // Модалка выбора при совпадении штрихкода (оригинал / копия)
@@ -559,7 +563,8 @@ export function ReceivingView({
     const next = Math.max(0, base + delta);
     pendingQtyRef.current = { ...pendingQtyRef.current, [it.id]: next };
     setPendingQty(pendingQtyRef.current);
-    if (delta > 0) flashRow(it.id, delta);
+    // Отклик уже дала сама кнопка
+    if (delta > 0) flashRow(it.id, delta, true);
     window.clearTimeout(qtyTimers.current[it.id]);
     qtyTimers.current[it.id] = window.setTimeout(async () => {
       delete qtyTimers.current[it.id];
@@ -571,6 +576,15 @@ export function ReceivingView({
         setPendingQty(rest);
       }
     }, 450);
+  };
+
+  /** «+» и «−» с удержанием: счёт бежит всё более крупным шагом */
+  const holdQty = (it: ReceiptItem, dir: 1 | -1, size: number): boolean => {
+    const have = pendingQtyRef.current[it.id] ?? it.qty;
+    const next = Math.max(0, stepTo(have, dir, size));
+    if (next === have) return false;
+    stepQty(it, next - have);
+    return true;
   };
 
   const deleteItem = async (item: ReceiptItem) => {
@@ -1133,29 +1147,27 @@ export function ReceivingView({
                   <div className="mt-2.5 flex flex-wrap items-center gap-2">
                     {editable ? (
                       <span className="relative inline-flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => stepQty(it, -1)}
+                        <HoldButton
+                          onStep={(size) => holdQty(it, -1, size)}
                           disabled={qty <= 0}
                           aria-label="Меньше на 1"
                           className="h-11 w-11 rounded-full bg-accent-soft text-accent flex items-center justify-center active:bg-accent-soft-2 disabled:bg-fill disabled:text-faint cursor-pointer"
                         >
                           <Minus className="h-5 w-5" />
-                        </button>
+                        </HoldButton>
                         <InlineNumInput
                           value={qty}
                           ariaLabel={`Количество: ${it.product_name}`}
                           className="!h-11 w-[72px] !text-center !text-[17px] font-bold"
                           onCommit={(n) => void patchItem(it.id, { qty: Math.max(0, Math.floor(n || 0)) })}
                         />
-                        <button
-                          type="button"
-                          onClick={() => stepQty(it, 1)}
+                        <HoldButton
+                          onStep={(size) => holdQty(it, 1, size)}
                           aria-label="Больше на 1"
                           className="h-11 w-11 rounded-full bg-accent-soft text-accent flex items-center justify-center active:bg-accent-soft-2 cursor-pointer"
                         >
                           <Plus className="h-5 w-5" />
-                        </button>
+                        </HoldButton>
                         {isFlash && scanFlash!.delta > 0 && (
                           <span
                             key={scanFlash!.n}
@@ -1174,7 +1186,10 @@ export function ReceivingView({
                     {editable && it.pack_size > 1 && (
                       <button
                         type="button"
-                        onClick={() => stepQty(it, it.pack_size)}
+                        onClick={() => {
+                          haptic('tap');
+                          stepQty(it, it.pack_size);
+                        }}
                         title={`+1 коробка (${it.pack_size} ${it.unit})`}
                         className="h-11 px-2.5 rounded-[10px] bg-fill text-[13px] font-semibold tabular-nums text-ink active:bg-fill-2 cursor-pointer"
                       >
@@ -1534,7 +1549,7 @@ export function ReceivingView({
                                 }
                                 title={mk > 300 ? 'Очень большая наценка. Проверьте, нет ли ошибки в цене' : undefined}
                               >
-                                наценка {mk > 0 ? `+${mk}%` : `${mk}%`}
+                                наценка {formatMarkup(mk)}
                                 {mk > 300 && ', проверьте'}
                               </span>
                             ) : it.current_wholesale ? (

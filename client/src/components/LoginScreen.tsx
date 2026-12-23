@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { ACCESS_LABELS, type StaffMember } from '../lib/auth';
+import { Skeleton } from '@astryxdesign/core/Skeleton';
 import { TarmaqLogo } from './TarmaqLogo';
+import { SmartLoadBar, TopLoadBar } from './StoreSkeleton';
 import { PasswordInput, PhoneInput, phoneProblem } from './CredentialsForm';
 import { FormGroup, FormRow } from './ui';
 
@@ -145,6 +147,7 @@ export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
 
   return (
     <div className="min-h-screen bg-fill flex flex-col items-center justify-center px-4 py-8 safe-top safe-bottom">
+      <TopLoadBar active={!loaded && !loadError} />
       <div className="w-full max-w-sm">
         <div className="mb-7 flex flex-col items-center gap-2 text-center">
           <TarmaqLogo variant="light" height={44} />
@@ -152,7 +155,16 @@ export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
           <h1 className="sr-only">Вход в Tarmaq</h1>
         </div>
 
-        {!loaded && !loadError && <div className="py-10 text-center text-[15px] text-muted">Загружаем…</div>}
+        {!loaded && !loadError && (
+          <div className="t-panel p-4 space-y-3.5" aria-busy="true">
+            <SmartLoadBar label="Подключаемся к магазину…" />
+            <div className="space-y-2.5 pt-1">
+              <Skeleton width="100%" height={46} radius={2} />
+              <Skeleton width="100%" height={46} radius={2} />
+              <Skeleton width="100%" height={46} radius={3} />
+            </div>
+          </div>
+        )}
 
         {loadError && (
           <div className="flex flex-col items-center gap-3 py-6 text-center">

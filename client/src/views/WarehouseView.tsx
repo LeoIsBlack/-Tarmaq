@@ -4,7 +4,7 @@ import { Camera, CheckCircle2, ChevronRight, Minus, PackageCheck, Printer, QrCod
 import { Banner } from '../components/ui21st/Banner';
 import { CircleProgress } from '../components/ui21st/CircleProgress';
 import { OrderPayBadge, PayIcon, payIconModeOfOrder } from '../components/PayIcon';
-import type { Client, Order, OrderItem, Settings } from '../types';
+import type { Client, Order, OrderItem, SectionStart, Settings } from '../types';
 import {
   apiFetch,
   ApiError,
@@ -20,8 +20,10 @@ import {
 } from '../lib/api';
 import { useAccess } from '../lib/auth';
 import { useShellPage } from '../lib/back';
+import { haptic } from '../lib/haptics';
 import { feedbackError, feedbackOk } from '../lib/feedback';
 import { nativeAppInfo } from '../lib/native';
+import { looksLikeOrderCode } from '../lib/scan';
 import { useBarcodeWedge } from '../hooks/useBarcodeWedge';
 import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
 import { InvoiceA4Modal } from '../components/InvoiceA4Modal';
@@ -60,19 +62,17 @@ function saveStaff(name: string) {
   }
 }
 
-const looksLikeOrderCode = (code: string) =>
-  code.includes(':') || code.includes('/pass/') || /^(tm|qo)-\d+$/i.test(code);
-
 const statusRank: Record<string, number> = { ready: 0, new: 1, issued: 2, cancelled: 3 };
 
 interface WarehouseViewProps {
+  start?: SectionStart | null;
   orders: Order[];
   settings: Settings;
   onRefreshAll: () => Promise<void>;
   onNotify: (type: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
 }
 
-export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: WarehouseViewProps) {
+export function WarehouseView({ start, orders, settings, onRefreshAll, onNotify }: WarehouseViewProps) {
   const isPhone = useIsPhone();
   const acc = useAccess();
   // На ТСД сканер свой, на кнопке: большая кнопка камеры там только занимала бы место
@@ -249,6 +249,16 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
   };
 
   useBarcodeWedge(handleCode, !scannerOpen && !invoiceOpen);
+
+  // QR отсканировали или накладную выбрали на главном экране: открываем её сразу
+  const startRef = useRef(start);
+  useEffect(() => {
+    const from = startRef.current;
+    startRef.current = null;
+    if (from?.code) void handleCode(from.code);
+    else if (from?.orderId) void openOrderById(from.orderId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const openOrderById = async (orderId: number) => {
     try {
@@ -521,7 +531,10 @@ export function WarehouseView({ orders, settings, onRefreshAll, onNotify }: Ware
                     {open && it.picked_qty > 0 && (
                       <button
                         type="button"
-                        onClick={() => setPicked(it, it.picked_qty - 1)}
+                        onClick={() => {
+                          haptic('tap');
+                          setPicked(it, it.picked_qty - 1);
+                        }}
                         className="h-11 w-11 shrink-0 rounded-full bg-fill text-ink flex items-center justify-center cursor-pointer hover:bg-line"
                         aria-label={`Убрать 1 шт: ${it.product_name}`}
                         title="Убрать лишний скан"

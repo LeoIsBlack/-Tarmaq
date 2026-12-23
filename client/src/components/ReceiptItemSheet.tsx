@@ -8,7 +8,7 @@ import { findSimilarProducts } from '../lib/productMatch';
 import { suggestUnit } from '../lib/units';
 import { useBarcodeProduct, type FoundFields } from '../hooks/useBarcodeProduct';
 import { useFormScan } from '../hooks/useFormScan';
-import { FormGroup, FormMore, FormRow, Stepper, TarmaqModal } from './ui';
+import { FormGroup, FormMore, FormRow, MoneyInput, ProductImage, Stepper, TarmaqModal } from './ui';
 import { ProductIntakeCard } from './ProductIntake';
 import { ScanButton } from './ScanButton';
 import { CreatableSelect } from './CreatableSelect';
@@ -341,7 +341,7 @@ export function ReceiptItemSheet({
             {existing.map((p) => (
               <div key={p.id} className="form-item">
                 <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-[10px] bg-fill">
-                  {p.photo ? <img src={p.photo} alt="" className="h-full w-full object-cover" /> : <Package className="h-5 w-5 text-faint" />}
+                  <ProductImage src={p.photo} empty={<Package className="h-5 w-5 text-faint" />} />
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="line-clamp-2 text-[15px] font-medium leading-snug text-ink">{showName(productLabel(p))}</span>
@@ -381,15 +381,10 @@ export function ReceiptItemSheet({
               htmlFor="ri-cost"
               note={cost > 0 ? `Всего ${formatTenge(cost * qty)}` : undefined}
             >
-              <input
+              <MoneyInput
                 id="ri-cost"
-                type="number"
-                inputMode="decimal"
-                min={0}
-                max={MAX_PRICE}
-                step="any"
                 value={draft.cost}
-                onChange={(e) => patch({ cost: e.target.value })}
+                onChange={(v) => patch({ cost: v })}
                 placeholder="Заполнит офис"
                 className="t-input w-full tabular-nums"
               />

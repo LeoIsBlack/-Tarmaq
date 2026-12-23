@@ -3,7 +3,7 @@ import { Switch } from '@astryxdesign/core/Switch';
 import { Package } from 'lucide-react';
 import type { Product } from '../types';
 import { ApiError, apiFetch, formatTenge, hasPhysicalKeyboard, markupPercent, productLabel, showName } from '../lib/api';
-import { MAX_PACK, MAX_PRICE, MAX_STOCK, cleanBarcodeInput, normalizeBarcode } from '../lib/limits';
+import { MAX_PACK, MAX_STOCK, cleanBarcodeInput, normalizeBarcode } from '../lib/limits';
 import { isBoxCodeOf, isSameCode, matchCode } from '../lib/codes';
 import { findSimilarProducts } from '../lib/productMatch';
 import { suggestUnit } from '../lib/units';
@@ -17,7 +17,7 @@ import {
 } from '../lib/productDraft';
 import { useBarcodeProduct, type FoundFields } from '../hooks/useBarcodeProduct';
 import { useFormScan } from '../hooks/useFormScan';
-import { FormGroup, FormMore, FormRow, Stepper, TarmaqModal } from './ui';
+import { FormGroup, FormMore, FormRow, MoneyInput, ProductImage, Stepper, TarmaqModal } from './ui';
 import { ProductIntakeCard } from './ProductIntake';
 import { confirmDialog } from './ConfirmDialog';
 import { ScanButton } from './ScanButton';
@@ -273,7 +273,7 @@ function Sheet({
             {existing.map((p) => (
               <div key={p.id} className="form-item">
                 <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-[10px] bg-fill">
-                  {p.photo ? <img src={p.photo} alt="" className="h-full w-full object-cover" /> : <Package className="h-5 w-5 text-faint" />}
+                  <ProductImage src={p.photo} empty={<Package className="h-5 w-5 text-faint" />} />
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="line-clamp-2 text-[15px] font-medium leading-snug text-ink">{showName(productLabel(p))}</span>
@@ -302,7 +302,7 @@ function Sheet({
               n.wholesale < n.purchase ? (
                 <span className="font-medium text-danger">Опт ниже закупа: продажа в убыток.</span>
               ) : (
-                `Наценка ${markup}%, прибыль ${formatTenge(n.wholesale - n.purchase)} с 1 ${unitLabel}`
+                `Наценка ${markup.toLocaleString('ru-RU')}%, прибыль ${formatTenge(n.wholesale - n.purchase)} с 1 ${unitLabel}`
               )
             ) : suggested ? (
               <button type="button" onClick={() => patch({ wholesale_price: String(suggested) })} className="font-semibold text-accent cursor-pointer">
@@ -312,30 +312,20 @@ function Sheet({
           }
         >
           <FormRow label={`Цена опт за 1 ${unitLabel}, ₸`} htmlFor="np-wholesale">
-            <input
+            <MoneyInput
               ref={priceRef}
               id="np-wholesale"
-              type="number"
-              inputMode="decimal"
-              min={0}
-              max={MAX_PRICE}
-              step="any"
               value={draft.wholesale_price}
-              onChange={(e) => patch({ wholesale_price: e.target.value })}
+              onChange={(v) => patch({ wholesale_price: v })}
               placeholder="Обязательно"
               className="t-input w-full tabular-nums !font-semibold"
             />
           </FormRow>
           <FormRow label="Закуп, ₸" htmlFor="np-purchase">
-            <input
+            <MoneyInput
               id="np-purchase"
-              type="number"
-              inputMode="decimal"
-              min={0}
-              max={MAX_PRICE}
-              step="any"
               value={draft.purchase_price}
-              onChange={(e) => patch({ purchase_price: e.target.value })}
+              onChange={(v) => patch({ purchase_price: v })}
               placeholder="Не указан"
               className="t-input w-full tabular-nums"
             />
@@ -455,15 +445,10 @@ function Sheet({
             </FormRow>
           )}
           <FormRow label="Крупный опт, ₸" htmlFor="np-bulk">
-            <input
+            <MoneyInput
               id="np-bulk"
-              type="number"
-              inputMode="decimal"
-              min={0}
-              max={MAX_PRICE}
-              step="any"
               value={draft.bulk_price}
-              onChange={(e) => patch({ bulk_price: e.target.value })}
+              onChange={(v) => patch({ bulk_price: v })}
               placeholder="Как опт"
               className="t-input w-full tabular-nums"
             />

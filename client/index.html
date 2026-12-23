@@ -13,7 +13,186 @@
     <title>Tarmaq — Оптовая торговля и складской учёт</title>
   </head>
   <body class="bg-fill text-ink antialiased">
-    <div id="root"></div>
+    <div id="root">
+      <style>
+        /* Стартовый макет до загрузки JS-бандла (телефоны, ТСД и ПК):
+           при быстром старте (<160 мс) не мелькает, при долгой сети показывает полоску 0→95%→99%,
+           живой счётчик процентов и макет магазина с бликом слева направо */
+        @keyframes boot-reveal { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes boot-shimmer { 0% { transform: translateX(-100%); } 100% { transform: translateX(100%); } }
+        /* Быстрый рывок к 95% за первые ~1,6 с (8% от 20 с), затем плавное движение к 98,8% */
+        @keyframes boot-progress {
+          0% { transform: scaleX(0.12); }
+          2.5% { transform: scaleX(0.55); }
+          5% { transform: scaleX(0.83); }
+          8% { transform: scaleX(0.95); }
+          100% { transform: scaleX(0.988); }
+        }
+        .boot-top {
+          position: fixed; left: 0; right: 0; top: env(safe-area-inset-top, 0px); height: 3px; z-index: 60;
+          overflow: hidden; pointer-events: none;
+          animation: boot-reveal 0.15s ease 0.12s both;
+        }
+        .boot-top-fill {
+          width: 100%; height: 100%; background: #2F6BEA;
+          transform-origin: left center;
+          box-shadow: 0 0 10px rgba(47, 107, 234, 0.45);
+          animation: boot-progress 20s linear forwards;
+        }
+        .boot-shell {
+          min-height: 100vh; background: #EEF0F3;
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+          box-sizing: border-box;
+          padding-top: env(safe-area-inset-top, 0px);
+          animation: boot-reveal 0.22s ease 0.16s both;
+        }
+        .boot-side { display: none; }
+        .boot-main {
+          max-width: 1600px; margin: 0 auto;
+          padding: 4px 12px calc(92px + env(safe-area-inset-bottom, 0px));
+          box-sizing: border-box;
+        }
+        .boot-head { height: 52px; display: flex; align-items: center; justify-content: space-between; padding: 0 4px 4px; }
+        .boot-brand { display: inline-flex; align-items: center; gap: 9px; color: #0F1E36; font-weight: 700; font-size: 20px; letter-spacing: -0.02em; }
+        .boot-panel {
+          background: #FFFFFF; border: 1px solid #DCE0E6; border-radius: 14px;
+          padding: 12px 14px; margin-bottom: 10px;
+        }
+        .boot-bar-row {
+          display: flex; align-items: center; justify-content: space-between; gap: 8px;
+          margin-bottom: 8px; font-size: 14px; color: #66666B; font-weight: 500;
+        }
+        .boot-pct { color: #2F6BEA; font-weight: 600; font-variant-numeric: tabular-nums; font-size: 13px; }
+        .boot-track { height: 6px; border-radius: 999px; background: #E2E5EA; overflow: hidden; }
+        .boot-track-fill {
+          width: 100%; height: 100%; border-radius: 999px; background: #2F6BEA;
+          transform-origin: left center; position: relative; overflow: hidden;
+          animation: boot-progress 20s linear forwards;
+        }
+        .boot-sk { position: relative; overflow: hidden; background: #E2E5EA; border-radius: 8px; }
+        .boot-sk-g { background: #DCE0E6; }
+        .boot-sk::after, .boot-track-fill::after {
+          content: ""; position: absolute; inset: 0; transform: translateX(-100%);
+          background: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.68) 50%, rgba(255,255,255,0) 100%);
+          animation: boot-shimmer 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+        }
+        .boot-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 6px; padding: 4px 0; }
+        .boot-tile { display: flex; flex-direction: column; align-items: center; gap: 7px; }
+        .boot-icon { width: 58px; height: 58px; border-radius: 18px; }
+        .boot-cap { width: 50px; height: 11px; border-radius: 4px; }
+        /* Плавающая нижняя капсула на телефонах и ТСД */
+        .boot-tabs {
+          position: fixed; left: 12px; right: 12px;
+          bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+          max-width: 520px; margin: 0 auto; height: 64px; border-radius: 24px;
+          background: rgba(255, 255, 255, 0.96);
+          box-shadow: 0 0 0 1px rgba(15, 30, 54, 0.06), 0 10px 30px rgba(15, 30, 54, 0.14);
+          display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+          align-items: center; padding: 0 6px; z-index: 30; box-sizing: border-box;
+        }
+        .boot-tab { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+        .boot-scan-circle { width: 50px; height: 50px; border-radius: 999px; margin: 0 auto; }
+        /* Низкий экран ТСД (<= 700px): второй блок сервисов скрываем, чтобы всё помещалось без лишней прокрутки */
+        @media (max-height: 700px) { .boot-extra { display: none; } }
+        @media (max-width: 640px) { .boot-panel { border-color: transparent; } }
+        @media (min-width: 1024px) {
+          .boot-shell { padding-left: 88px; }
+          .boot-side {
+            display: flex; flex-direction: column; gap: 10px;
+            position: fixed; inset: 0 auto 0 0; width: 88px; padding: 18px 12px; box-sizing: border-box;
+          }
+          .boot-main { padding: 16px 32px 40px; }
+          .boot-icon { width: 84px; height: 84px; border-radius: 24px; }
+          .boot-tabs { display: none; }
+        }
+        @media (min-width: 1280px) {
+          .boot-shell { padding-left: 256px; }
+          .boot-side { width: 256px; padding: 18px 16px; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .boot-sk::after, .boot-track-fill::after { animation: none; display: none; }
+        }
+      </style>
+      <div class="boot-top"><div class="boot-top-fill"></div></div>
+      <div class="boot-shell" aria-busy="true">
+        <aside class="boot-side" aria-hidden="true">
+          <div class="boot-sk boot-sk-g" style="height:28px;width:72%;border-radius:8px;margin-bottom:14px"></div>
+          <div class="boot-sk boot-sk-g" style="height:42px;border-radius:12px"></div>
+          <div class="boot-sk boot-sk-g" style="height:42px;border-radius:12px"></div>
+          <div class="boot-sk boot-sk-g" style="height:42px;border-radius:12px"></div>
+          <div class="boot-sk boot-sk-g" style="height:42px;border-radius:12px"></div>
+          <div class="boot-sk boot-sk-g" style="height:42px;border-radius:12px"></div>
+          <div class="boot-sk boot-sk-g" style="height:42px;border-radius:12px"></div>
+        </aside>
+        <div class="boot-main">
+          <div class="boot-head">
+            <span class="boot-brand">Tarmaq</span>
+            <div class="boot-sk boot-sk-g" style="width:38px;height:38px;border-radius:999px"></div>
+          </div>
+          <div class="boot-panel">
+            <div class="boot-bar-row">
+              <span>Загружаем магазин…</span>
+              <span id="boot-pct" class="boot-pct">12%</span>
+            </div>
+            <div class="boot-track"><div class="boot-track-fill"></div></div>
+          </div>
+          <div class="boot-panel" style="display:flex;align-items:center;gap:12px;height:48px;padding:0 16px">
+            <div class="boot-sk" style="width:20px;height:20px;border-radius:999px;flex:none"></div>
+            <div class="boot-sk" style="width:54%;height:15px;border-radius:5px"></div>
+          </div>
+          <div class="boot-panel">
+            <div class="boot-grid">
+              <div class="boot-tile"><div class="boot-sk boot-icon"></div><div class="boot-sk boot-cap"></div></div>
+              <div class="boot-tile"><div class="boot-sk boot-icon"></div><div class="boot-sk boot-cap"></div></div>
+              <div class="boot-tile"><div class="boot-sk boot-icon"></div><div class="boot-sk boot-cap"></div></div>
+              <div class="boot-tile"><div class="boot-sk boot-icon"></div><div class="boot-sk boot-cap"></div></div>
+              <div class="boot-tile"><div class="boot-sk boot-icon"></div><div class="boot-sk boot-cap"></div></div>
+              <div class="boot-tile"><div class="boot-sk boot-icon"></div><div class="boot-sk boot-cap"></div></div>
+              <div class="boot-tile"><div class="boot-sk boot-icon"></div><div class="boot-sk boot-cap"></div></div>
+              <div class="boot-tile"><div class="boot-sk boot-icon"></div><div class="boot-sk boot-cap"></div></div>
+            </div>
+          </div>
+          <div class="boot-panel boot-extra">
+            <div class="boot-sk" style="width:152px;height:16px;margin:2px auto 12px;border-radius:5px"></div>
+            <div class="boot-grid">
+              <div class="boot-tile"><div class="boot-sk boot-icon"></div><div class="boot-sk boot-cap"></div></div>
+              <div class="boot-tile"><div class="boot-sk boot-icon"></div><div class="boot-sk boot-cap"></div></div>
+              <div class="boot-tile"><div class="boot-sk boot-icon"></div><div class="boot-sk boot-cap"></div></div>
+              <div class="boot-tile"><div class="boot-sk boot-icon"></div><div class="boot-sk boot-cap"></div></div>
+            </div>
+          </div>
+        </div>
+        <div id="boot-tabs" class="boot-tabs" aria-hidden="true">
+          <div class="boot-tab"><div class="boot-sk" style="width:22px;height:22px;border-radius:6px"></div><div class="boot-sk" style="width:36px;height:9px;border-radius:3px"></div></div>
+          <div class="boot-tab"><div class="boot-sk" style="width:22px;height:22px;border-radius:6px"></div><div class="boot-sk" style="width:36px;height:9px;border-radius:3px"></div></div>
+          <div id="boot-scan-slot"><div class="boot-sk boot-scan-circle"></div></div>
+          <div class="boot-tab"><div class="boot-sk" style="width:22px;height:22px;border-radius:6px"></div><div class="boot-sk" style="width:36px;height:9px;border-radius:3px"></div></div>
+          <div class="boot-tab"><div class="boot-sk" style="width:22px;height:22px;border-radius:6px"></div><div class="boot-sk" style="width:36px;height:9px;border-radius:3px"></div></div>
+        </div>
+      </div>
+      <script>
+        (function () {
+          try {
+            // На ТСД со встроенным лазером центральной кнопки камеры в нижнем меню нет (4 вкладки)
+            if (window.TarmaqAndroid && window.TarmaqAndroid.getInfo && JSON.parse(window.TarmaqAndroid.getInfo()).tsd) {
+              var s = document.getElementById('boot-scan-slot');
+              var t = document.getElementById('boot-tabs');
+              if (s && t) { s.style.display = 'none'; t.style.gridTemplateColumns = 'repeat(4, minmax(0, 1fr))'; }
+            }
+          } catch (e) {}
+          var t0 = Date.now();
+          var timer = setInterval(function () {
+            var el = document.getElementById('boot-pct');
+            if (!el) { clearInterval(timer); return; }
+            var dt = Date.now() - t0;
+            var p = dt < 1600
+              ? 12 + 83 * (1 - Math.pow(1 - dt / 1600, 3))
+              : 95 + 4.2 * (1 - Math.exp(-(dt - 1600) / 9000));
+            el.textContent = Math.min(99, Math.max(12, Math.round(p))) + '%';
+          }, 80);
+        })();
+      </script>
+    </div>
     <script>
       // Старый браузер (часто на ТСД с Android 7): вместо белого экрана — понятная подсказка.
       // Нарочно на ES5 и без стилей приложения: они там не работают.

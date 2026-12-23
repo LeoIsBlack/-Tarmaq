@@ -6,7 +6,7 @@ import { feedbackError, feedbackOk } from '../lib/feedback';
 import { normalizeBarcode } from '../lib/limits';
 import { matchCode, prettyCode } from '../lib/codes';
 import { matchesProduct, searchTokens } from '../lib/search';
-import { MoreRow, Stepper, TarmaqModal, useListPart } from './ui';
+import { MoreRow, ProductImage, Stepper, TarmaqModal, useListPart } from './ui';
 import { Select } from './Select';
 import { useFormScan } from '../hooks/useFormScan';
 
@@ -281,7 +281,7 @@ export function CatalogPickerModal({ open, products, inReceipt, onClose, onAdd, 
                     aria-label={isPicked ? `Убрать: ${label}` : `Выбрать: ${label}`}
                   >
                     <span className="h-11 w-11 shrink-0 rounded-[10px] bg-fill overflow-hidden flex items-center justify-center">
-                      {p.photo ? <img src={p.photo} alt="" className="h-full w-full object-cover" /> : <Package className="h-5 w-5 text-faint" />}
+                      <ProductImage src={p.photo} empty={<Package className="h-5 w-5 text-faint" />} />
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block line-clamp-2 text-[15px] font-semibold leading-snug text-ink">{showName(label)}</span>

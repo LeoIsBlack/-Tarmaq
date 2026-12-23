@@ -246,6 +246,12 @@ function PasswordSheet({
     >
       <form id="password-form" onSubmit={submit} noValidate className="form-stack">
         {fields}
+        {/* Только владельцу: остальным новый пароль задаёт он сам или администратор */}
+        {staff.access === 'owner' && (
+          <p className="px-4 text-[13px] leading-[18px] text-muted">
+            Если забудете пароль, на складском компьютере в папке программы есть файл reset-owner.bat. Он сбрасывает вход владельца, поэтому не давайте этот компьютер посторонним.
+          </p>
+        )}
       </form>
     </TarmaqModal>
   );

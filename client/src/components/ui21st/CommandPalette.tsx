@@ -11,7 +11,8 @@ import {
   Tag,
   Truck,
   Users,
-  X
+  X,
+  IdCard
 } from 'lucide-react';
 import type { Client, Order, Product, Role } from '../../types';
 import { formatTenge } from '../../lib/api';
@@ -26,6 +27,10 @@ interface CommandPaletteProps {
   /** Разделы, доступные сотруднику; без списка — все */
   allowed?: Role[];
   onQuickAddProduct?: (product: Product) => void;
+  /** Показать товар: цена, остаток и что с ним сделать */
+  onOpenProduct: (product: Product) => void;
+  onOpenOrder: (order: Order) => void;
+  onOpenClient: (client: Client) => void;
 }
 
 /**
@@ -39,7 +44,10 @@ export function CommandPalette({
   clients,
   onNavigate,
   allowed,
-  onQuickAddProduct
+  onQuickAddProduct,
+  onOpenProduct,
+  onOpenOrder,
+  onOpenClient
 }: CommandPaletteProps) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -113,7 +121,8 @@ export function CommandPalette({
                 { role: 'warehouse' as Role, label: 'Выдача со склада', hint: 'Alt+4', icon: PackageCheck },
                 { role: 'receiving' as Role, label: 'Приёмка и поставщики', hint: 'Alt+5', icon: Truck },
                 { role: 'labels' as Role, label: 'Печать этикеток', hint: 'Alt+6', icon: Tag },
-                { role: 'owner' as Role, label: 'Отчёты и настройки', hint: 'Alt+7', icon: BarChart3 }
+                { role: 'owner' as Role, label: 'Отчёты', hint: 'Alt+7', icon: BarChart3 },
+                { role: 'cabinet' as Role, label: 'Кабинет: сотрудники и настройки', hint: 'Alt+8', icon: IdCard }
               ]
                 .filter((nav) => !allowed || allowed.includes(nav.role))
                 .map((nav) => {
@@ -142,11 +151,7 @@ export function CommandPalette({
                   <Command.Item
                     key={o.id}
                     value={`накладная заказ ${o.order_number} ${o.client_name} ${o.qr_token}`}
-                    onSelect={() =>
-                      runAndClose(() =>
-                        onNavigate(o.status === 'ready' || (allowed && !allowed.includes('office')) ? 'warehouse' : 'office')
-                      )
-                    }
+                    onSelect={() => runAndClose(() => onOpenOrder(o))}
                     className={itemCls}
                   >
                     <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -181,7 +186,7 @@ export function CommandPalette({
                   onSelect={() =>
                     runAndClose(() => {
                       if (onQuickAddProduct) onQuickAddProduct(p);
-                      else onNavigate('products');
+                      else onOpenProduct(p);
                     })
                   }
                   className={itemCls}
@@ -204,7 +209,7 @@ export function CommandPalette({
                 <Command.Item
                   key={c.id}
                   value={`клиент ${c.name} ${c.city} ${c.phone}`}
-                  onSelect={() => runAndClose(() => onNavigate('office'))}
+                  onSelect={() => runAndClose(() => onOpenClient(c))}
                   className={itemCls}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">

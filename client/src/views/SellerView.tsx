@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import {
   Barcode,
   Camera,
@@ -38,6 +38,8 @@ import { enqueueOfflineOrderIdb, lookupAllFast, searchProductsFast, type CodeMat
 import { chooseDialog } from '../components/ConfirmDialog';
 import { useBarcodeWedge } from '../hooks/useBarcodeWedge';
 import { MAX_LINE_QTY, MAX_ORDER_TOTAL, barcodeError, normalizeBarcode } from '../lib/limits';
+import { haptic } from '../lib/haptics';
+import { HoldButton, stepTo, useNumberPop } from '../components/HoldButton';
 import { formatPhone, useAccess } from '../lib/auth';
 import { MoreRow, useListPart } from '../components/ui';
 import { emptyProductDraft, type ProductCardDraft } from '../lib/productDraft';
@@ -84,6 +86,16 @@ function scanBeep() {
   }
 }
 
+/** Начатая накладная: остаётся, когда из «Продажи» выходят на главный экран или в другой раздел */
+export interface SaleDraft {
+  cart: Record<number, number>;
+  order: number[];
+  clientId: number;
+  comment: string;
+  payMode: FastPayMode | null;
+  partialPaid: string;
+}
+
 interface SellerViewProps {
   products: Product[];
   clients: Client[];
@@ -91,13 +103,19 @@ interface SellerViewProps {
   settings: Settings;
   online: boolean;
   quickAddSignal?: { product: Product; nonce: number } | null;
+  draft: MutableRefObject<SaleDraft | null>;
   onClientsChanged: () => Promise<void>;
   onProductsChanged: () => Promise<void>;
   onOrdersChanged: () => Promise<void>;
   onOfflineQueued: () => void;
   /** Вызывается до отправки: по offline_id приложение узнаёт свою накладную в общих уведомлениях */
   onOrderSubmitting: (offlineId: string) => void;
-  onNotify: (type: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
+  onNotify: (
+    type: 'success' | 'error' | 'info' | 'warning',
+    title: string,
+    detail?: string,
+    action?: { label: string; run: () => void }
+  ) => void;
 }
 
 export function SellerView({
@@ -107,6 +125,7 @@ export function SellerView({
   settings,
   online,
   quickAddSignal,
+  draft,
   onClientsChanged,
   onProductsChanged,
   onOrdersChanged,
@@ -115,7 +134,7 @@ export function SellerView({
   onNotify
 }: SellerViewProps) {
   // 0 = разовый клиент. Клиента выбирают явно: иначе накладная (и долг!) уходит первому в списке.
-  const [selectedClientId, setSelectedClientId] = useState<number>(0);
+  const [selectedClientId, setSelectedClientId] = useState<number>(() => draft.current?.clientId ?? 0);
   // Кто продаёт: вошёл под своим именем — оно уже известно. Имя спрашиваем, только если входа по паролю нет
   const [typedName, setTypedName] = useState(() => {
     try {
@@ -137,13 +156,13 @@ export function SellerView({
   const [scannerOpen, setScannerOpen] = useState(false);
 
   // Invoice draft
-  const [cart, setCart] = useState<Record<number, number>>({});
+  const [cart, setCart] = useState<Record<number, number>>(() => draft.current?.cart ?? {});
   const cartRef = useRef(cart);
   cartRef.current = cart;
-  const [comment, setComment] = useState('');
+  const [comment, setComment] = useState(() => draft.current?.comment ?? '');
   // Способ оплаты выбирают явно: случайные «наличные» по умолчанию опаснее одного лишнего нажатия
-  const [fastPayMode, setFastPayMode] = useState<FastPayMode | null>(null);
-  const [partialPaid, setPartialPaid] = useState('');
+  const [fastPayMode, setFastPayMode] = useState<FastPayMode | null>(() => draft.current?.payMode ?? null);
+  const [partialPaid, setPartialPaid] = useState(() => draft.current?.partialPaid ?? '');
   const [submitting, setSubmitting] = useState(false);
 
   const [newClientModal, setNewClientModal] = useState(false);
@@ -267,7 +286,7 @@ export function SellerView({
 
   // Порядок строк = порядок добавления. Object.entries сортирует числовые ключи по возрастанию,
   // из-за чего новая позиция с меньшим id «впрыгивала» наверх и сдвигала остальные строки.
-  const cartOrderRef = useRef<number[]>([]);
+  const cartOrderRef = useRef<number[]>(draft.current?.order ?? []);
   const cartLines: CartLine[] = useMemo(() => {
     const present = new Set(Object.keys(cart).map(Number));
     const order = cartOrderRef.current.filter((id) => present.has(id));
@@ -285,6 +304,18 @@ export function SellerView({
     }
     return lines;
   }, [cart, products, selectedClient, clientPrices]);
+
+  // Пока накладная отправляется, черновика нет: вернувшись в раздел, её не отправят второй раз
+  const sending = useRef(false);
+  /** Меняется с каждой новой накладной: «Вернуть» от прошлой уже не действует */
+  const invoiceNo = useRef(0);
+  useEffect(() => {
+    if (sending.current) return;
+    const started = Object.keys(cart).length > 0 || selectedClientId !== 0 || comment.trim() !== '';
+    draft.current = started
+      ? { cart, order: cartOrderRef.current, clientId: selectedClientId, comment, payMode: fastPayMode, partialPaid }
+      : null;
+  }, [cart, selectedClientId, comment, fastPayMode, partialPaid, draft]);
 
   const totalAmount = useMemo(
     () => cartLines.reduce((acc, line) => acc + line.qty * line.unitPrice, 0),
@@ -468,6 +499,21 @@ export function SellerView({
     }
     if (target <= 0) {
       if (have <= 0) return;
+      haptic('remove');
+      // Убрали сразу много одним касанием: ошибку можно тут же вернуть
+      if (have > 1) {
+        const order = cartOrderRef.current;
+        const invoice = invoiceNo.current;
+        onNotify('info', `Удалено ${have.toLocaleString('ru-RU')} ${product.unit}`, productLabel(product), {
+          label: 'Вернуть',
+          run: () => {
+            if (invoice !== invoiceNo.current) return;
+            cartOrderRef.current = order;
+            cartRef.current = { ...cartRef.current, [product.id]: have };
+            setCart((prev) => ({ ...prev, [product.id]: have }));
+          }
+        });
+      }
       // Строка успевает плавно сложиться (200 мс, см. .cart-item-exit), и только потом уходит из состояния
       setRemovingIds((prev) => ({ ...prev, [product.id]: true }));
       window.setTimeout(() => {
@@ -492,7 +538,23 @@ export function SellerView({
     setCart((prev) => ({ ...prev, [product.id]: target }));
   };
 
+  /** «+» и «−»: size — шаг удержания. Удержание «−» останавливается на 1 — убрать товар можно только отдельным нажатием */
+  const stepCart = (product: Product, dir: 1 | -1, size: number, held: boolean): boolean => {
+    const have = cartRef.current[product.id] || 0;
+    if (dir < 0) {
+      if (have <= 0 || (held && have <= 1)) return false;
+      updateCartQty(product, held ? Math.max(1, stepTo(have, -1, size)) : have - 1);
+      return true;
+    }
+    const { limit } = qtyLimitRef.current(product);
+    if (have >= limit) return false;
+    if (held) updateCartQty(product, Math.min(limit, stepTo(have, 1, size)));
+    else addProductQty(product, 1, 'unit');
+    return true;
+  };
+
   const resetDraft = useCallback(() => {
+    invoiceNo.current += 1;
     setCart({});
     setComment('');
     setFastPayMode(null);
@@ -535,6 +597,9 @@ export function SellerView({
         return;
       }
       setSubmitting(true);
+      const kept = draft.current;
+      sending.current = true;
+      draft.current = null;
 
       const payload: OfflineOrderPayload = {
         offline_id: `OFF-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -582,12 +647,15 @@ export function SellerView({
         if (err instanceof ApiError) {
           // Сервер ответил отказом: в очередь не кладём (иначе отказ повторится), корзину сохраняем
           onNotify('error', 'Накладная не проведена', err.message);
+          sending.current = false;
+          draft.current = kept;
           setSubmitting(false);
           return;
         }
         // Нет связи: накладная ещё не создана, сохраняем её на устройстве
         await enqueueOfflineOrderIdb(payload);
         onOfflineQueued();
+        sending.current = false;
         resetDraft();
         onNotify(
           'warning',
@@ -608,6 +676,7 @@ export function SellerView({
         }`
       );
 
+      sending.current = false;
       resetDraft();
       setLastOrderData(created);
       setSubmitting(false);
@@ -675,19 +744,22 @@ export function SellerView({
     { id: 'partial', label: 'Частично' },
     { id: 'later', label: 'Позже' }
   ];
+  const partialSum = Number(partialPaid) || 0;
+  const partialValid = partialSum > 0 && partialSum < totalAmount;
+  const partialFull = partialSum > 0 && partialSum >= totalAmount;
   // Пояснение нужно только там, где есть последствия: долг
   const payHint =
     fastPayMode === 'debt'
       ? `Вся сумма добавится к долгу покупателя${selectedClient && selectedClient.debt > 0 ? ` (сейчас ${formatTenge(selectedClient.debt)})` : ''}.`
       : fastPayMode === 'partial'
-      ? 'Остаток добавится к долгу покупателя.'
+      ? partialFull
+        ? 'Это вся сумма. Выберите, чем заплатили.'
+        : 'Остаток добавится к долгу покупателя.'
       : fastPayMode === 'later'
       ? 'Склад увидит «Ждёт оплаты» и не выдаст товар, пока оплату не примут в «Заказах».'
       : !selectedClient
       ? '«В долг» и «Частично» доступны только покупателю из списка.'
       : '';
-  const partialSum = Number(partialPaid) || 0;
-  const partialValid = partialSum > 0 && partialSum < totalAmount;
   const mainActionLabel = cartLines.length === 0
     ? 'Добавьте товары'
     : !online
@@ -927,7 +999,10 @@ export function SellerView({
                           setActiveRowIdx(idx);
                           setRowPicked(true);
                         }}
-                        onDoubleClick={() => addProductQty(p, 1, 'unit')}
+                        onDoubleClick={(e) => {
+                          // Два быстрых «+» — это два шага, а не ещё и двойной щелчок по строке
+                          if (!(e.target as HTMLElement).closest('button, input')) addProductQty(p, 1, 'unit');
+                        }}
                         className={`sale-row cursor-pointer ${isActive ? 't-row-active' : ''}`}
                       >
                         <td className="w-full max-w-0">
@@ -964,6 +1039,7 @@ export function SellerView({
                                 title={`Коробка = ${p.pack_size} ${p.unit}`}
                                 onClick={(e) => {
                                   e.stopPropagation();
+                                  haptic('tap');
                                   addProductQty(p, p.pack_size, 'box');
                                 }}
                                 className="hidden sm:inline-flex max-lg:order-1 t-btn-secondary t-btn-sm tabular-nums whitespace-nowrap"
@@ -977,17 +1053,13 @@ export function SellerView({
                                 aria-hidden={inCart > 0 ? undefined : true}
                                 className={`lg:hidden inline-flex items-center rounded-full bg-accent-soft text-accent ${inCart > 0 ? '' : 'invisible'}`}
                               >
-                                <button
-                                  type="button"
+                                <HoldButton
                                   aria-label={inCart === 1 ? `Убрать: ${p.name}` : `Меньше на 1: ${p.name}`}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    updateCartQty(p, inCart - 1);
-                                  }}
+                                  onStep={(size, held) => stepCart(p, -1, size, held)}
                                   className="h-11 w-11 rounded-full inline-flex items-center justify-center cursor-pointer"
                                 >
                                   {inCart === 1 ? <Trash2 className="h-4 w-4" /> : <Minus className="h-4 w-4" strokeWidth={2.5} />}
-                                </button>
+                                </HoldButton>
                                 <span onClick={(e) => e.stopPropagation()}>
                                   <QtyInput
                                     value={inCart}
@@ -998,13 +1070,9 @@ export function SellerView({
                                 </span>
                               </span>
                             )}
-                            <button
-                              type="button"
+                            <HoldButton
                               aria-label={`Добавить 1: ${p.name}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                addProductQty(p, 1, 'unit');
-                              }}
+                              onStep={(size, held) => stepCart(p, 1, size, held)}
                               disabled={inCart >= qtyLimitRef.current(p).limit}
                               title={
                                 inCart >= qtyLimitRef.current(p).limit
@@ -1014,7 +1082,7 @@ export function SellerView({
                               className="max-lg:order-2 h-11 w-11 lg:h-9 lg:w-9 rounded-full bg-accent text-white inline-flex items-center justify-center hover:bg-accent-hover cursor-pointer shrink-0 disabled:bg-fill-2 disabled:text-faint disabled:cursor-not-allowed"
                             >
                               <Plus className="h-5 w-5" strokeWidth={2.5} />
-                            </button>
+                            </HoldButton>
                           </div>
                         </td>
                       </tr>
@@ -1061,7 +1129,7 @@ export function SellerView({
       {/* ПРАВАЯ КОЛОНКА: накладная и шаг 3. На телефоне — окно на весь экран */}
       <div
         className={`lg:col-span-5 lg:sticky lg:top-[73px] lg:space-y-4 min-w-0 lg:block ${
-          sheetOpen ? 'max-lg:fixed max-lg:inset-0 max-lg:z-40 max-lg:flex max-lg:flex-col max-lg:bg-[var(--bg-main)] ios-sheet' : 'max-lg:hidden'
+          sheetOpen ? 'kb-fit max-lg:fixed max-lg:inset-0 max-lg:z-40 max-lg:flex max-lg:flex-col max-lg:bg-[var(--bg-main)] ios-sheet' : 'max-lg:hidden'
         }`}
         role={sheetOpen ? 'dialog' : undefined}
         aria-label={sheetOpen ? 'Накладная' : undefined}
@@ -1125,24 +1193,24 @@ export function SellerView({
                     ref={(el) => {
                       cartRowRefs.current[line.product.id] = el;
                     }}
-                    className={`cart-item-enter px-4 sm:px-5 py-3 border-b border-line last:border-b-0 flex flex-wrap items-center gap-x-2 gap-y-2 lg:gap-x-3 ${
+                    className={`cart-item-enter cart-line px-4 sm:px-5 py-3 border-b border-line last:border-b-0 ${
                       isRemoving ? 'cart-item-exit' : isFlashing ? 'line-added' : ''
                     }`}
                   >
-                    <div className="min-w-0 flex-1 basis-[150px]">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <div className="font-medium text-[15px] text-ink line-clamp-3 leading-snug" title={productLabel(line.product)}>
-                          {showName(productLabel(line.product))}
-                        </div>
-                        {flashNonce > 0 && flashDelta > 0 && (
-                          <span
-                            key={flashNonce}
-                            className="delta-chip shrink-0 inline-flex items-center rounded-full bg-accent text-white px-2 py-0.5 text-[11px] font-bold tabular-nums"
-                          >
-                            +{flashDelta}
-                          </span>
-                        )}
+                    <div className="cart-line-name flex items-center gap-1.5 min-w-0">
+                      <div className="font-medium text-[15px] text-ink line-clamp-3 leading-snug" title={productLabel(line.product)}>
+                        {showName(productLabel(line.product))}
                       </div>
+                      {flashNonce > 0 && flashDelta > 0 && (
+                        <span
+                          key={flashNonce}
+                          className="delta-chip shrink-0 inline-flex items-center rounded-full bg-accent text-white px-2 py-0.5 text-[11px] font-bold tabular-nums"
+                        >
+                          +{flashDelta}
+                        </span>
+                      )}
+                    </div>
+                    <div className="cart-line-sum min-w-0">
                       <div className="text-[13px] text-muted tabular-nums [overflow-wrap:anywhere]">
                         <span className="whitespace-nowrap">{formatTenge(line.unitPrice)} × {line.qty.toLocaleString('ru-RU')}</span>{' '}
                         <span className="whitespace-nowrap">= <span className="font-semibold text-ink">{formatTenge(line.qty * line.unitPrice)}</span></span>
@@ -1153,39 +1221,36 @@ export function SellerView({
                         </div>
                       )}
                     </div>
-                    {/* Степпер в стиле iOS */}
-                    <div key={`step-${flashNonce}`} className={`ml-auto flex items-center rounded-full bg-fill p-0.5 shrink-0 ${flashNonce > 0 ? 'qty-bump' : ''}`}>
-                      <button
-                        type="button"
-                        aria-label={line.qty === 1 ? `Удалить: ${line.product.name}` : 'Меньше на 1'}
-                        onClick={() => updateCartQty(line.product, line.qty - 1)}
-                        className="h-11 w-11 lg:h-9 lg:w-9 rounded-full flex items-center justify-center text-ink hover:bg-white cursor-pointer"
+                    {/* Степпер в стиле iOS: нажали — один шаг, держат — счёт бежит */}
+                    <div className="cart-line-qty flex items-center rounded-full bg-fill p-0.5">
+                      <HoldButton
+                        aria-label="Меньше на 1"
+                        disabled={line.qty <= 1}
+                        onStep={(size, held) => stepCart(line.product, -1, size, held)}
+                        className="h-11 w-11 lg:h-9 lg:w-9 rounded-full flex items-center justify-center text-ink hover:bg-white cursor-pointer disabled:text-faint disabled:hover:bg-transparent disabled:cursor-not-allowed"
                       >
-                        {line.qty === 1 ? (
-                          <Trash2 className="h-4 w-4 xl:hidden" />
-                        ) : null}
-                        <Minus className={`h-4 w-4 ${line.qty === 1 ? 'max-xl:hidden' : ''}`} strokeWidth={2.5} />
-                      </button>
+                        <Minus className="h-4 w-4" strokeWidth={2.5} />
+                      </HoldButton>
                       <QtyInput
                         value={line.qty}
                         label={`Количество: ${line.product.name}`}
                         onCommit={(qty) => updateCartQty(line.product, qty)}
                       />
-                      <button
-                        type="button"
+                      <HoldButton
                         aria-label="Больше на 1"
                         disabled={line.qty >= qtyLimitRef.current(line.product).limit}
-                        onClick={() => updateCartQty(line.product, line.qty + 1)}
+                        onStep={(size, held) => stepCart(line.product, 1, size, held)}
                         className="h-11 w-11 lg:h-9 lg:w-9 rounded-full flex items-center justify-center text-ink hover:bg-white cursor-pointer disabled:text-faint disabled:hover:bg-transparent disabled:cursor-not-allowed"
                       >
                         <Plus className="h-4 w-4" strokeWidth={2.5} />
-                      </button>
+                      </HoldButton>
                     </div>
                     <button
                       type="button"
                       aria-label={`Удалить: ${line.product.name}`}
+                      title="Убрать из накладной"
                       onClick={() => updateCartQty(line.product, 0)}
-                      className="hidden xl:inline-flex h-9 w-9 rounded-full items-center justify-center text-faint hover:text-danger hover:bg-danger-soft cursor-pointer shrink-0"
+                      className="cart-line-del inline-flex h-11 w-11 -mr-2.5 lg:h-9 lg:w-9 lg:mr-0 rounded-full items-center justify-center text-muted hover:text-danger hover:bg-danger-soft active:text-danger active:bg-danger-soft cursor-pointer"
                     >
                       <Trash2 className="h-[18px] w-[18px]" />
                     </button>
@@ -1206,7 +1271,7 @@ export function SellerView({
           <h2 id="step-pay" className="section-title flex items-center gap-2.5">
             <StepNum n={3} state={stepState.pay} />
             Оплата
-            {stepState.pay === 'current' && fastPayMode === 'partial' && <span className="step-hint">Введите сумму</span>}
+            {stepState.pay === 'current' && fastPayMode === 'partial' && !partialFull && <span className="step-hint">Введите сумму</span>}
           </h2>
           <div className="grid grid-cols-6 gap-0.5 rounded-[12px] bg-fill-2 p-0.5" role="radiogroup" aria-label="Способ оплаты">
             {payModes.map((m) => {
@@ -1250,9 +1315,9 @@ export function SellerView({
                 onChange={(e) => setPartialPaid(e.target.value)}
                 className={`t-input w-36 font-semibold tabular-nums ${partialValid ? '' : 'field-attention'}`}
               />
-              <span className="t-badge badge-danger tabular-nums">
-                В долг {formatTenge(Math.max(0, totalAmount - partialSum))}
-              </span>
+              {!partialFull && (
+                <span className="t-badge badge-danger tabular-nums">В долг {formatTenge(totalAmount - partialSum)}</span>
+              )}
             </div>
           )}
           <input
@@ -1405,21 +1470,26 @@ function QtyInput({
   className?: string;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const ref = useRef<HTMLInputElement>(null);
+  useNumberPop(ref, value);
   const commit = () => {
     if (draft === null) return;
     const qty = Math.floor(Number(draft));
-    if (Number.isFinite(qty) && qty > 0 && qty !== value) onCommit(Math.min(qty, MAX_LINE_QTY));
+    // Вписали 0 — товар убирают из накладной; пустое поле ничего не меняет
+    if (draft.trim() !== '' && Number.isFinite(qty) && qty >= 0 && qty !== value) onCommit(Math.min(qty, MAX_LINE_QTY));
     setDraft(null);
   };
   return (
     <input
+      ref={ref}
       type="number"
       inputMode="numeric"
       aria-label={label}
-      min={1}
+      min={0}
       max={MAX_LINE_QTY}
       data-clamp
       value={draft ?? value}
+      onFocus={(e) => e.target.select()}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {

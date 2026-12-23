@@ -585,6 +585,10 @@
     --astryx-section-padding: var(--spacing-3);
   }
 
+  .astryx-progress-bar-track {
+    background-color: var(--color-fill-2);
+  }
+
   .astryx-date-input {
     background-color: var(--color-fill);
     border-color: transparent;

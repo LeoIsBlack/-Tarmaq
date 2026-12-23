@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Switch } from '@astryxdesign/core/Switch';
-import { Check, UserPlus } from 'lucide-react';
-import { apiFetch, formatDay, formatShortTime, plural, whenInline } from '../lib/api';
+import { Check, ChevronRight, UserPlus } from 'lucide-react';
+import type { Order, ReportPeriod } from '../types';
+import { apiFetch, formatDay, formatShortTime, formatTenge, plural, whenInline } from '../lib/api';
 import {
   ACCESS_HINTS,
   ACCESS_LABELS,
@@ -18,7 +20,16 @@ import {
 import { Select } from './Select';
 import { confirmDialog } from './ConfirmDialog';
 import { PasswordInput, PhoneInput, passwordProblem, phoneProblem } from './CredentialsForm';
-import { FormGroup, FormMore, FormRow, LinkRow, TarmaqModal } from './ui';
+import { FormGroup, FormMore, FormRow, LinkRow, TarmaqModal, useIsPhone } from './ui';
+import { InlineListSkeleton } from './StoreSkeleton';
+
+/** Что сделано за период. sum приходит только тому, кому открыты отчёты */
+interface Work {
+  sales: number;
+  sum?: number;
+  issued: number;
+  receipts: number;
+}
 
 interface StaffRow {
   id: number;
@@ -31,6 +42,11 @@ interface StaffRow {
   created_at: string;
   created_by_name: string | null;
   last_login_at: string | null;
+  /** Программа открыта и на связи прямо сейчас */
+  online?: boolean;
+  last_seen_at?: string | null;
+  /** null — есть тёзка: чьи это продажи, по имени не понять */
+  work?: Work | null;
   can_manage: boolean;
   cannot_manage_reason: string | null;
 }
@@ -38,6 +54,10 @@ interface StaffRow {
 interface StaffList {
   enabled: boolean;
   staff: StaffRow[];
+  period?: string;
+  total?: { sales: number; sum?: number };
+  /** Накладные, где имя продавца не совпало ни с одним сотрудником */
+  other?: { sales: number; sum?: number };
   me: { id: number | null; perms: Perm[]; roles: AccessLevel[] };
 }
 
@@ -64,37 +84,105 @@ const ROLE_ORDER: AccessLevel[] = ['warehouse', 'office', 'admin', 'owner'];
 
 const errText = (err: unknown) => (err instanceof Error ? err.message : 'Повторите ещё раз');
 
-const Avatar = ({ name, off = false }: { name: string; off?: boolean }) => (
+const Avatar = ({ name, off = false, online = false }: { name: string; off?: boolean; online?: boolean }) => (
   <span
-    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[15px] font-bold ${
+    className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[15px] font-bold ${
       off ? 'bg-fill text-muted' : 'bg-accent-soft text-accent'
     }`}
   >
     {name.trim().charAt(0).toUpperCase()}
+    {online && <span aria-hidden="true" className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full bg-success ring-2 ring-surface" />}
   </span>
 );
 
-/** Сотрудники: кто входит, что кому можно, и журнал — кто кому выдал доступ */
-export function StaffAccessPanel({ onNotify }: { onNotify: Notify }) {
+const PERIODS = [
+  { value: 'day', label: 'Сегодня' },
+  { value: 'week', label: '7 дней' },
+  { value: 'month', label: '30 дней' }
+] as const;
+type Period = ReportPeriod;
+
+const invoices = (n: number) => `${n.toLocaleString('ru-RU')} ${plural(n, 'накладная', 'накладные', 'накладных')}`;
+const receiptsText = (n: number) => `${n.toLocaleString('ru-RU')} ${plural(n, 'приёмка', 'приёмки', 'приёмок')}`;
+
+/** На связи прямо сейчас или когда в последний раз открывал программу */
+const presence = (r: StaffRow): string => {
+  if (r.online) return 'сейчас на связи';
+  const at = r.last_seen_at || r.last_login_at;
+  return at ? `был(а) ${whenInline(at)}` : 'ещё не входил(а)';
+};
+
+/** Крупно — главное, что человек сделал, мелко — остальное */
+function workLines(w: Work): { main: string; rest: string[] } | null {
+  const parts = [
+    w.sales > 0 && (w.sum !== undefined ? formatTenge(w.sum) : invoices(w.sales)),
+    w.sales > 0 && w.sum !== undefined && invoices(w.sales),
+    w.issued > 0 && `выдано ${w.issued.toLocaleString('ru-RU')}`,
+    w.receipts > 0 && receiptsText(w.receipts)
+  ].filter((x): x is string => Boolean(x));
+  if (parts.length === 0) return null;
+  return { main: parts[0].charAt(0).toUpperCase() + parts[0].slice(1), rest: parts.slice(1) };
+}
+
+const PeriodTabs = ({ value, onChange, fill }: { value: Period; onChange: (p: Period) => void; fill: boolean }) => (
+  <SegmentedControl label="За какое время" size="sm" layout={fill ? 'fill' : 'hug'} value={value} onChange={(v) => onChange(v as Period)}>
+    {PERIODS.map((p) => (
+      <SegmentedControlItem key={p.value} value={p.value} label={p.label} />
+    ))}
+  </SegmentedControl>
+);
+
+/** Сотрудники в кабинете: кто сейчас на связи, кто что сделал, доступы и журнал */
+export function StaffAccessPanel({
+  orders,
+  refreshKey,
+  onOpenReport,
+  onOpenOrder,
+  onNotify
+}: {
+  orders: Order[];
+  /** Растёт, когда кто-то открыл или закрыл программу */
+  refreshKey: number;
+  onOpenReport?: (period: Period) => void;
+  onOpenOrder?: (order: Order) => void;
+  onNotify: Notify;
+}) {
   const acc = useAccess();
   const auth = useAuthActions();
+  const isPhone = useIsPhone();
+  const [period, setPeriod] = useState<Period>('day');
   const [data, setData] = useState<StaffList | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [cardId, setCardId] = useState<number | null>(null);
   const [editing, setEditing] = useState<StaffRow | 'new' | null>(null);
   const [journal, setJournal] = useState<{ staffId: number } | null>(null);
 
+  // Ответы могут прийти не по порядку: показываем только последний запрошенный
+  const asked = useRef(0);
   const load = useCallback(() => {
-    apiFetch<StaffList>('/api/staff')
-      .then(setData)
-      .catch(() => setData({ enabled: acc.enabled, staff: [], me: { id: null, perms: [], roles: [] } }));
-  }, [acc.enabled]);
-
+    const mine = ++asked.current;
+    apiFetch<StaffList>(`/api/staff?period=${period}`)
+      .then((r) => {
+        if (mine !== asked.current) return;
+        setData(r);
+        setFailed(false);
+      })
+      // Связь пропала на секунду — список остаётся на экране, а не пустеет
+      .catch(() => mine === asked.current && setFailed(true));
+  }, [period]);
   useEffect(() => {
     load();
-  }, [load]);
+    return () => {
+      asked.current += 1;
+    };
+  }, [load, orders, refreshKey]);
 
-  const enabled = data?.enabled ?? acc.enabled;
-  const active = (data?.staff || []).filter((s) => s.active);
-  const inactive = (data?.staff || []).filter((s) => !s.active);
+  const all = data?.staff || [];
+  const active = all.filter((s) => s.active);
+  const inactive = all.filter((s) => !s.active);
+  const card = all.find((s) => s.id === cardId) ?? null;
+  const namesakes = (r: StaffRow) => active.some((s) => s.id !== r.id && s.name === r.name);
+  const onlineCount = active.filter((s) => s.online).length;
 
   const setActive = async (row: StaffRow, on: boolean) => {
     const isSelf = acc.staff?.id === row.id;
@@ -121,7 +209,7 @@ export function StaffAccessPanel({ onNotify }: { onNotify: Notify }) {
           return;
         }
       }
-      setEditing(null);
+      setCardId(null);
       onNotify('success', on ? 'Сотрудник снова может войти' : 'Сотрудник отключён', row.name);
       load();
     } catch (err) {
@@ -129,65 +217,162 @@ export function StaffAccessPanel({ onNotify }: { onNotify: Notify }) {
     }
   };
 
-  if (!data) return null;
-  if (!enabled) return <OwnerSetup onNotify={onNotify} onDone={auth.login} />;
+  if (!data) {
+    return (
+      <div className="t-panel px-4 py-10 text-center text-[15px] text-muted">
+        {failed ? (
+          <>
+            <p>Сотрудники не загрузились: нет связи с сервером</p>
+            <button type="button" onClick={load} className="t-btn-secondary mt-3">
+              Повторить
+            </button>
+          </>
+        ) : (
+          'Загружаем сотрудников…'
+        )}
+      </div>
+    );
+  }
+  if (!data.enabled) return <OwnerSetup onNotify={onNotify} onDone={auth.login} />;
+
+  const total = data.total;
+  const when = period === 'day' ? 'сегодня' : `за ${PERIODS.find((p) => p.value === period)!.label}`;
+  const other = data.other;
 
   return (
     <div data-tour="settings-staff" className="form-stack">
-      <FormGroup title="Сотрудники" note="Каждый входит по своему номеру телефона и паролю и видит только то, что ему открыли.">
-        {active.map((r) => (
-          <button key={r.id} type="button" onClick={() => setEditing(r)} className="form-choice" aria-label={`Сотрудник ${r.name}`}>
-            <Avatar name={r.name} />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-[16px] text-ink">
-                {r.name}
-                {acc.staff?.id === r.id && <span className="text-muted"> (вы)</span>}
+      <section className="form-box" aria-labelledby="team-title">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2.5 px-4 pt-3.5 pb-3">
+          <h2 id="team-title" className="text-[17px] font-semibold leading-6 text-ink">
+            Сотрудники
+            {data.period && <span className="ml-2 text-[13px] font-normal text-muted">на связи {onlineCount} из {active.length}</span>}
+          </h2>
+          {data.period && (
+            <div className="max-sm:w-full">
+              <PeriodTabs value={period} onChange={setPeriod} fill={isPhone} />
+            </div>
+          )}
+        </div>
+        {failed && (
+          <div role="alert" className="form-item !min-h-0 text-[13px] text-warning">
+            Нет связи с сервером, список мог устареть
+          </div>
+        )}
+        {active.map((r) => {
+          const lines = r.work ? workLines(r.work) : null;
+          return (
+            <button key={r.id} type="button" onClick={() => setCardId(r.id)} className="form-choice" aria-label={`Сотрудник ${r.name}, ${presence(r)}`}>
+              <Avatar name={r.name} online={r.online} />
+              <span className="min-w-0 flex-1">
+                <span className="flex min-w-0 text-[16px] text-ink">
+                  <span className="truncate">{r.name}</span>
+                  {acc.staff?.id === r.id && <span className="shrink-0 whitespace-pre text-muted"> (вы)</span>}
+                </span>
+                <span className="block text-[13px] leading-[18px] text-muted">
+                  {ACCESS_LABELS[r.access]}
+                  <span className="max-sm:hidden">, </span>
+                  {r.phone || !r.needs_password ? (
+                    <span className={`whitespace-nowrap max-sm:block ${r.online ? 'text-success' : ''}`}>{presence(r)}</span>
+                  ) : (
+                    <span className="text-warning max-sm:block">вход ещё не задан</span>
+                  )}
+                </span>
               </span>
-              <span className="block text-[13px] leading-[18px] text-muted">
-                {ACCESS_LABELS[r.access]}
-                {r.phone ? <span className="whitespace-nowrap tabular-nums">, {formatPhone(r.phone)}</span> : <span className="text-warning">, вход ещё не задан</span>}
-              </span>
-            </span>
-            <span className="shrink-0 text-right text-[13px] leading-[18px] tabular-nums text-muted max-sm:hidden">
-              {r.last_login_at ? `вход ${whenInline(r.last_login_at)}` : 'входа ещё не было'}
-            </span>
-          </button>
-        ))}
+              {r.work === null ? (
+                <span className="shrink-0 text-right text-[13px] leading-[18px] text-warning">{namesakes(r) ? 'имя повторяется' : 'имя было общим'}</span>
+              ) : (
+                lines && (
+                  <span className="max-w-[46%] shrink-0 text-right tabular-nums">
+                    <span className="block text-[15px] font-semibold leading-5 text-ink">{lines.main}</span>
+                    {lines.rest.length > 0 && (
+                      <span className="block text-[13px] leading-[18px] text-muted">
+                        {lines.rest[0]}
+                        {/* На телефоне остальное — в карточке сотрудника */}
+                        {lines.rest.length > 1 && <span className="max-sm:hidden">, {lines.rest.slice(1).join(', ')}</span>}
+                      </span>
+                    )}
+                  </span>
+                )
+              )}
+              <ChevronRight className="h-4 w-4 shrink-0 text-faint" aria-hidden="true" />
+            </button>
+          );
+        })}
         {data.me.roles.length > 0 && (
-          <button type="button" onClick={() => setEditing('new')} className="form-more text-accent">
+          <button type="button" data-tour="staff-add" onClick={() => setEditing('new')} className="form-more !min-h-[52px] text-accent">
             <span className="flex w-9 shrink-0 justify-center">
               <UserPlus className="h-5 w-5" />
             </span>
             Добавить сотрудника
           </button>
         )}
-      </FormGroup>
+      </section>
+
+      {total && (
+        <FormGroup>
+          {other && other.sales > 0 && (
+            <div className="form-item">
+              <span className="min-w-0 flex-1">
+                <span className="block text-[15px] text-ink">Остальные продажи</span>
+                <span className="block text-[13px] leading-[18px] text-muted">Имя продавца не записано или повторяется</span>
+              </span>
+              <span className="shrink-0 text-right text-[15px] tabular-nums text-muted">{other.sum !== undefined ? formatTenge(other.sum) : invoices(other.sales)}</span>
+            </div>
+          )}
+          {onOpenReport ? (
+            <LinkRow
+              label="Все продажи"
+              hint={total.sales > 0 ? `${invoices(total.sales)} ${when}` : `Накладных ${when} не было`}
+              value={total.sum !== undefined ? <span className="font-semibold text-ink">{formatTenge(total.sum)}</span> : undefined}
+              onClick={() => onOpenReport(period)}
+            />
+          ) : (
+            <div className="form-item">
+              <span className="flex-1 text-[15px] text-ink">Все продажи</span>
+              <span className="text-[15px] tabular-nums text-muted">{invoices(total.sales)}</span>
+            </div>
+          )}
+        </FormGroup>
+      )}
 
       {inactive.length > 0 && (
         <FormMore storageKey="staff-off" label="Отключённые" summary={`${inactive.length} ${plural(inactive.length, 'человек', 'человека', 'человек')}`}>
           {inactive.map((r) => (
-            <button key={r.id} type="button" onClick={() => setEditing(r)} className="form-choice" aria-label={`Отключённый сотрудник ${r.name}`}>
+            <button key={r.id} type="button" onClick={() => setCardId(r.id)} className="form-choice" aria-label={`Отключённый сотрудник ${r.name}`}>
               <Avatar name={r.name} off />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[16px] text-ink">{r.name}</span>
                 <span className="block text-[13px] leading-[18px] text-muted">{ACCESS_LABELS[r.access]}</span>
               </span>
+              <ChevronRight className="h-4 w-4 shrink-0 text-faint" aria-hidden="true" />
             </button>
           ))}
         </FormMore>
       )}
 
-      <FormGroup
-        note={
-          <>
-            Забыли пароль владельца? На складском компьютере запустите <span className="whitespace-nowrap font-medium text-ink">node server/reset-access.js</span>, и
-            вход можно будет задать заново.
-          </>
-        }
-      >
+      <FormGroup>
         <LinkRow label="Журнал доступа" hint="Кто, кому и когда выдал или забрал доступ" onClick={() => setJournal({ staffId: 0 })} />
       </FormGroup>
 
+      <StaffCard
+        row={card}
+        isSelf={acc.staff?.id === card?.id}
+        hasNamesake={Boolean(card && namesakes(card))}
+        period={period}
+        onPeriod={setPeriod}
+        orders={orders}
+        onOpenOrder={onOpenOrder}
+        onClose={() => setCardId(null)}
+        onEdit={(r) => {
+          setCardId(null);
+          setEditing(r);
+        }}
+        onHistory={(id) => {
+          setCardId(null);
+          setJournal({ staffId: id });
+        }}
+        onSetActive={setActive}
+      />
       {editing && (
         <StaffSheet
           row={editing === 'new' ? null : editing}
@@ -198,17 +383,157 @@ export function StaffAccessPanel({ onNotify }: { onNotify: Notify }) {
             onNotify('success', title, detail);
             load();
           }}
-          onSetActive={setActive}
-          onHistory={(id) => {
-            setEditing(null);
-            setJournal({ staffId: id });
-          }}
         />
       )}
       {journal && <AuditSheet staff={data.staff} startWith={journal.staffId} onClose={() => setJournal(null)} />}
     </div>
   );
 }
+
+/** Карточка сотрудника: связаться, что сделал, последние накладные, что ему открыто */
+function StaffCard({
+  row,
+  isSelf,
+  hasNamesake,
+  period,
+  onPeriod,
+  orders,
+  onOpenOrder,
+  onClose,
+  onEdit,
+  onHistory,
+  onSetActive
+}: {
+  row: StaffRow | null;
+  isSelf: boolean;
+  /** Прямо сейчас есть работающий сотрудник с тем же именем */
+  hasNamesake: boolean;
+  period: Period;
+  onPeriod: (p: Period) => void;
+  orders: Order[];
+  onOpenOrder?: (order: Order) => void;
+  onClose: () => void;
+  onEdit: (row: StaffRow) => void;
+  onHistory: (id: number) => void;
+  onSetActive: (row: StaffRow, on: boolean) => void;
+}) {
+  const name = row?.work ? row.name : '';
+  // За то же время, что и цифры над ними
+  const recent = useMemo(() => {
+    if (!name) return [];
+    const from = period === 'day' ? new Date().setHours(0, 0, 0, 0) : Date.now() - (period === 'week' ? 7 : 30) * 86_400_000;
+    const inPeriod = (iso: string | null) => Boolean(iso) && Date.parse(iso!) >= from;
+    return orders
+      .filter((o) => o.status !== 'cancelled' && ((o.seller_name === name && inPeriod(o.created_at)) || (o.issued_by === name && inPeriod(o.issued_at))))
+      .slice(0, 5);
+  }, [orders, name, period]);
+  if (!row) return <TarmaqModal open={false} grouped title="" onClose={onClose} children={null} />;
+
+  const w = row.work;
+  const has = (p: Perm) => row.perms.includes(p);
+  return (
+    <TarmaqModal
+      open
+      grouped
+      onClose={onClose}
+      title={row.name}
+      subtitle={`${ACCESS_LABELS[row.access]}, ${row.active ? presence(row) : 'отключён(а)'}`}
+      maxWidthClass="max-w-lg"
+    >
+      <div className="form-stack">
+        {row.phone && (
+          <FormGroup>
+            <a href={`tel:+${row.phone}`} className="form-more">
+              <span className="flex-1 text-ink">Телефон</span>
+              <span className="tabular-nums text-accent">{formatPhone(row.phone)}</span>
+            </a>
+            {!isSelf && (
+              <a href={`https://wa.me/${row.phone}`} target="_blank" rel="noopener noreferrer" className="form-more text-accent">
+                Написать в WhatsApp
+              </a>
+            )}
+          </FormGroup>
+        )}
+
+        {w && (
+          <div className="space-y-3">
+            <PeriodTabs value={period} onChange={onPeriod} fill />
+            <FormGroup>
+              {(has('sales') || w.sales > 0) && (
+                <WorkRow label="Продажи" hint={w.sum !== undefined && w.sales > 0 ? invoices(w.sales) : undefined} value={w.sum !== undefined ? formatTenge(w.sum) : invoices(w.sales)} />
+              )}
+              {(has('warehouse') || w.issued > 0) && <WorkRow label="Выдача со склада" value={invoices(w.issued)} />}
+              {(has('receiving') || w.receipts > 0) && <WorkRow label="Приёмка товара" value={receiptsText(w.receipts)} />}
+            </FormGroup>
+          </div>
+        )}
+        {w === null && Boolean(row.active) && (
+          <div className="rounded-[14px] bg-surface px-4 py-3 text-[14px] leading-5 text-muted">
+            {hasNamesake
+              ? 'Так же зовут другого сотрудника, поэтому продажи не разделить. Измените одно из имён: прежние продажи останутся общими, а новые программа посчитает отдельно.'
+              : 'Недавно так же звали другого сотрудника. Цифры появятся, когда в выбранный срок не войдут дни с общим именем.'}
+          </div>
+        )}
+
+        {recent.length > 0 && (
+          <FormGroup title="Последние накладные">
+            {recent.map((o) => {
+              const inner = (
+                <>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[15px] text-ink">
+                      <span className="font-semibold tabular-nums">{o.order_number}</span> {o.client_name}
+                    </span>
+                    <span className="block text-[13px] leading-[18px] tabular-nums text-muted">
+                      {o.seller_name === row.name ? `продажа ${whenInline(o.created_at)}` : `выдача ${whenInline(o.issued_at)}`}
+                    </span>
+                  </span>
+                  <span className="max-w-[45%] shrink-0 truncate text-[15px] tabular-nums text-ink">{formatTenge(o.total_amount)}</span>
+                </>
+              );
+              return onOpenOrder ? (
+                <button key={o.id} type="button" onClick={() => onOpenOrder(o)} className="form-choice">
+                  {inner}
+                  <ChevronRight className="h-4 w-4 shrink-0 text-faint" aria-hidden="true" />
+                </button>
+              ) : (
+                <div key={o.id} className="form-item">
+                  {inner}
+                </div>
+              );
+            })}
+          </FormGroup>
+        )}
+
+        <FormGroup title="Доступы" note={row.can_manage ? undefined : row.cannot_manage_reason}>
+          <div className="px-4 py-3 text-[15px] leading-[21px] text-ink">
+            {row.access === 'owner' ? 'Открыто всё, без ограничений' : row.perms.length ? row.perms.map((p) => PERM_INFO[p].label).join(', ') : 'Только просмотр товаров'}
+          </div>
+          {row.can_manage && <LinkRow label="Имя, номер, пароль и доступы" onClick={() => onEdit(row)} />}
+          <LinkRow label="История доступа" onClick={() => onHistory(row.id)} />
+        </FormGroup>
+
+        {row.can_manage && (Boolean(row.active) || row.phone) && (
+          <FormGroup>
+            <button type="button" onClick={() => onSetActive(row, !row.active)} className={`form-more ${row.active ? 'text-danger' : 'text-accent'}`}>
+              {row.active ? 'Отключить сотрудника' : 'Включить снова'}
+            </button>
+          </FormGroup>
+        )}
+      </div>
+    </TarmaqModal>
+  );
+}
+
+const WorkRow = ({ label, hint, value }: { label: string; hint?: string; value: string }) => (
+  <div className="form-item">
+    <span className="min-w-0 flex-1">
+      <span className="block text-[15px] text-ink">{label}</span>
+      {hint && <span className="block text-[13px] leading-[18px] tabular-nums text-muted">{hint}</span>}
+    </span>
+    <span className="shrink-0 text-right text-[15px] font-semibold tabular-nums text-ink">{value}</span>
+  </div>
+);
 
 /** Первая настройка: владелец задаёт свой номер и пароль — после этого все входят под собой */
 function OwnerSetup({ onNotify, onDone }: { onNotify: Notify; onDone: (token: string, staff: StaffMember) => void }) {
@@ -247,7 +572,7 @@ function OwnerSetup({ onNotify, onDone }: { onNotify: Notify; onDone: (token: st
     <form onSubmit={submit} noValidate data-tour="settings-staff">
       <FormGroup
         title="Вход владельца"
-        note="Сейчас отчёты и прибыль видит любой, кто откроет приложение. Задайте свой вход, и каждый сотрудник будет входить по своему номеру и паролю. Пароль запомните: без него в отчёты не попасть."
+        note="Сейчас отчёты и прибыль видит любой, кто откроет приложение. Задайте свой вход, и каждый сотрудник будет входить по своему номеру и паролю. Пароль запомните. Если забудете, на складском компьютере в папке программы есть файл reset-owner.bat: он сбросит вход владельца."
       >
         <FormRow label="Ваше имя" htmlFor="own-name">
           <input
@@ -281,21 +606,17 @@ function OwnerSetup({ onNotify, onDone }: { onNotify: Notify; onDone: (token: st
   );
 }
 
-/** Карточка сотрудника: имя, номер, роль, доступы поштучно, новый пароль */
+/** Данные сотрудника: имя, номер, роль, доступы поштучно, новый пароль */
 function StaffSheet({
   row,
   me,
   onClose,
-  onSaved,
-  onSetActive,
-  onHistory
+  onSaved
 }: {
   row: StaffRow | null;
   me: StaffList['me'];
   onClose: () => void;
   onSaved: (title: string, detail?: string) => void;
-  onSetActive: (row: StaffRow, on: boolean) => void;
-  onHistory: (id: number) => void;
 }) {
   const isNew = !row;
   const locked = Boolean(row && !row.can_manage);
@@ -452,21 +773,6 @@ function StaffSheet({
           )}
         </fieldset>
 
-        {row && (
-          <FormGroup>
-            <LinkRow label="История доступа" onClick={() => onHistory(row.id)} />
-            {row.can_manage && !off && (
-              <button type="button" onClick={() => onSetActive(row, false)} className="form-more text-danger">
-                Отключить сотрудника
-              </button>
-            )}
-            {row.can_manage && off && row.phone && (
-              <button type="button" onClick={() => onSetActive(row, true)} className="form-more text-accent">
-                Включить снова
-              </button>
-            )}
-          </FormGroup>
-        )}
         {error && (
           <div className="px-4 text-[14px] font-medium text-danger" role="alert">
             {error}
@@ -588,7 +894,11 @@ function AuditSheet({ staff, startWith, onClose }: { staff: StaffRow[]; startWit
             Журнал не загрузился: нет связи с сервером
           </div>
         )}
-        {!entries && !failed && <div className="px-4 text-[14px] text-muted">Загружаем…</div>}
+        {!entries && !failed && (
+          <div className="form-box">
+            <InlineListSkeleton label="Загружаем журнал событий…" rows={4} />
+          </div>
+        )}
         {entries && entries.length === 0 && <div className="px-4 py-6 text-center text-[15px] text-muted">Записей пока нет</div>}
         {days.map((d) => (
           <FormGroup key={`${d.title}-${d.items[0].id}`} title={d.title}>

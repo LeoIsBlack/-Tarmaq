@@ -3,10 +3,10 @@ import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { Package, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { ExcelIcon } from '../components/ExcelIcon';
 import { barcodeError, normalizeBarcode } from '../lib/limits';
-import type { Product } from '../types';
-import { apiFetch, formatTenge, goodsCount, hasPhysicalKeyboard, lowStockLimit, markupPercent, productLabel, stockHint, showName } from '../lib/api';
+import type { Product, SectionStart } from '../types';
+import { apiFetch, formatMarkup, formatTenge, goodsCount, hasPhysicalKeyboard, lowStockLimit, markupPercent, productLabel, stockHint, showName } from '../lib/api';
 import { lookupAllFast, searchProductsFast } from '../lib/db';
-import { KpiCard, MoreRow, useIsPhone, useListPart } from '../components/ui';
+import { KpiCard, MoreRow, ProductImage, useIsPhone, useListPart } from '../components/ui';
 import { Select } from '../components/Select';
 import { chooseDialog, confirmDialog } from '../components/ConfirmDialog';
 import { ScanButton } from '../components/ScanButton';
@@ -19,6 +19,7 @@ import { emptyProductDraft, productToDraft, type ProductCardDraft } from '../lib
 
 interface ProductsViewProps {
   products: Product[];
+  start?: SectionStart | null;
   onRefreshAll: () => Promise<void>;
   onNotify: (type: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
 }
@@ -27,19 +28,22 @@ type StockFilter = 'all' | 'low' | 'zero';
 /** Пункт в списке категорий: товары, которые сканером не найти */
 const NO_BARCODE = '__nobarcode__';
 
-export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewProps) {
+export function ProductsView({ products, start, onRefreshAll, onNotify }: ProductsViewProps) {
   const acc = useAccess();
   // Склад: остатки, полки, штрихкоды и инвентаризация. Без закупа, наценки, импорта и удаления
   const isAdmin = acc.canPrice;
   const isPhone = useIsPhone();
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('Все');
-  const [stockFilter, setStockFilter] = useState<StockFilter>('all');
+  const [stockFilter, setStockFilter] = useState<StockFilter>(start?.view === 'low' ? 'low' : 'all');
   const [activeIndex, setActiveIndex] = useState(0);
   const [navigated, setNavigated] = useState(false);
 
-  const [draft, setDraft] = useState<ProductCardDraft | null>(null);
-  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [draft, setDraft] = useState<ProductCardDraft | null>(() => {
+    const p = start?.productId ? products.find((x) => x.id === start.productId) : undefined;
+    return p ? productToDraft(p) : null;
+  });
+  const [importModalOpen, setImportModalOpen] = useState(start?.view === 'excel' && isAdmin);
 
   const searchRef = useRef<HTMLInputElement | null>(null);
   const rowRefs = useRef<Record<number, HTMLTableRowElement | null>>({});
@@ -142,6 +146,15 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
   };
 
   useBarcodeWedge(openByBarcode, !draft);
+
+  // Код отсканировали на главном экране: такого товара в каталоге нет, заводим его здесь
+  const startCode = useRef(start?.code);
+  useEffect(() => {
+    const code = startCode.current;
+    startCode.current = undefined;
+    if (code) openByBarcode(code);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' && /^\d{8,}$/.test(normalizeBarcode(search.trim()))) {
@@ -345,11 +358,7 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
                       <td className="w-full max-w-0 lg:min-w-56 max-sm:!py-2.5">
                         <div className="flex items-center gap-2.5 min-w-0">
                           <div className="h-9 w-9 rounded-[8px] bg-fill border border-line/60 overflow-hidden shrink-0 hidden sm:flex items-center justify-center">
-                            {p.photo ? (
-                              <img src={p.photo} alt="" className="h-full w-full object-cover" />
-                            ) : (
-                              <Package className="h-4 w-4 text-faint" />
-                            )}
+                            <ProductImage src={p.photo} empty={<Package className="h-4 w-4 text-faint" />} />
                           </div>
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5 flex-wrap">
@@ -367,7 +376,7 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
                               )}
                               <span className="font-semibold text-ink">{formatTenge(p.wholesale_price)}</span>
                               {mk !== null && (
-                                <span className={`ml-2 ${mk < 0 ? 'text-danger' : 'text-success'}`}>{mk > 0 ? `+${mk}%` : `${mk}%`}</span>
+                                <span className={`ml-2 ${mk < 0 ? 'text-danger' : 'text-success'}`}>{formatMarkup(mk)}</span>
                               )}
                             </div>
                           </div>
@@ -400,7 +409,7 @@ export function ProductsView({ products, onRefreshAll, onNotify }: ProductsViewP
                         <div className="font-semibold text-ink">{formatTenge(p.wholesale_price)}</div>
                         {mk !== null && (
                           <div className={`text-[11px] font-medium ${mk < 0 ? 'text-danger' : 'text-success'}`}>
-                            {mk > 0 ? `+${mk}%` : `${mk}%`}
+                            {formatMarkup(mk)}
                           </div>
                         )}
                       </td>
