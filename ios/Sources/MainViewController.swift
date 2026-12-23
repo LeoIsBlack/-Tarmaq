@@ -112,11 +112,23 @@ final class MainViewController: UIViewController {
         let code = (error as NSError).code
         // Отменённая загрузка и ссылка, которую открыли снаружи, не обрыв связи
         if code == NSURLErrorCancelled || (error as NSError).domain == "WebKitErrorDomain" { return }
-        status.phase = .failed(address: ServerAddress.display(server), reason: error.localizedDescription)
+        status.phase = .failed(address: ServerAddress.display(server), reason: reason(error))
         statusHost.view.isHidden = false
         stopRetry()
         retryTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.retryQuietly() }
+        }
+    }
+
+    /// Системный текст ошибки приходит на языке iPhone, частые случаи называем сами
+    private func reason(_ error: Error) -> String {
+        switch (error as NSError).code {
+        case NSURLErrorCannotConnectToHost: return "программа не отвечает"
+        case NSURLErrorTimedOut: return "компьютер не ответил вовремя"
+        case NSURLErrorNotConnectedToInternet: return "нет сети или закрыт доступ к локальной сети"
+        case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed: return "компьютер с таким адресом не найден"
+        case NSURLErrorNetworkConnectionLost: return "связь прервалась"
+        default: return error.localizedDescription
         }
     }
 

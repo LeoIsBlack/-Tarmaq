@@ -19,6 +19,11 @@ xcrun simctl privacy "$udid" grant camera kz.tarmaq.app
 
 trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
 python3 "$here/page_server.py" 3000 home "$report" &
+ready() { # порт: проверка начинается, только когда страница отвечает
+  curl -sf --retry 20 --retry-delay 1 --retry-all-errors --max-time 5 -o /dev/null "http://localhost:$1/api/public/hello" ||
+    { echo "Проверочный сервер не отвечает: $1"; exit 1; }
+}
+ready 3000
 port=8100
 shot() { # имя экрана, пауза, параметры запуска
   local name=$1 pause=$2
@@ -35,7 +40,7 @@ shot error 8 -server http://localhost:8099
 for scene in bridge camera settings save print confirm; do
   port=$((port + 1))
   python3 "$here/page_server.py" "$port" "$scene" "$report" &
-  sleep 1
+  ready "$port"
   shot "$scene" 8 -server "http://localhost:$port"
 done
 

@@ -4,6 +4,7 @@ python3 page_server.py <порт> <сцена> <файл отчёта>
 Отвечает как программа Tarmaq и сразу вызывает одну функцию моста приложения.
 """
 import json
+import socketserver
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -69,4 +70,11 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+class Server(ThreadingHTTPServer):
+    def server_bind(self):
+        # Обычный server_bind ищет имя компьютера в DNS: на Mac в GitHub это десятки секунд
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "localhost", port
+
+
+Server(("127.0.0.1", port), Handler).serve_forever()
