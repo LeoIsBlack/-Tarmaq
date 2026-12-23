@@ -9,13 +9,13 @@ permissions:
 concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: true
+defaults:
+  run:
+    working-directory: ios
 jobs:
-  build:
+  app:
     runs-on: macos-latest
-    timeout-minutes: 40
-    defaults:
-      run:
-        working-directory: ios
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - name: Check address rules
@@ -23,10 +23,7 @@ jobs:
           swiftc Sources/ServerAddress.swift ci/address/main.swift -o "$RUNNER_TEMP/address"
           "$RUNNER_TEMP/address"
       - name: Generate the Xcode project
-        run: |
-          brew install xcodegen
-          xcodegen generate
-          xcodebuild -version
+        run: brew install xcodegen && xcodegen generate
       - name: Build the IPA (unsigned)
         run: |
           xcodebuild -project Tarmaq.xcodeproj -scheme Tarmaq -configuration Release \
@@ -40,11 +37,18 @@ jobs:
           name: Tarmaq-iPhone
           path: ios/dist/Tarmaq.ipa
           if-no-files-found: error
+  screens:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - name: Generate the Xcode project
+        run: brew install xcodegen && xcodegen generate
       - name: Build for the simulator
         run: |
           xcodebuild -project Tarmaq.xcodeproj -scheme Tarmaq -configuration Debug \
             -destination "generic/platform=iOS Simulator" -derivedDataPath build -quiet \
-            CODE_SIGNING_ALLOWED=NO build
+            ONLY_ACTIVE_ARCH=YES ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
       - name: Open every screen in the simulator
         run: bash ci/simulator.sh build/Build/Products/Debug-iphonesimulator/Tarmaq.app screens
       - uses: actions/upload-artifact@v7

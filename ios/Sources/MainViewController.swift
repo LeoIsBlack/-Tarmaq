@@ -225,7 +225,7 @@ extension MainViewController: WKScriptMessageHandler {
         let text: (String) -> String = { body[$0] as? String ?? "" }
         switch call {
         case "scan": scan(id: text("id"), title: text("title"))
-        case "print": printPage(name: text("name"), page: text("page"))
+        case "print": printPage(name: text("name"), page: text("page"), margin: body["margin"] as? Double ?? 0)
         case "save": save(name: text("name"), base64: text("data"))
         case "copy": UIPasteboard.general.string = text("text")
         case "settings": showSettings()
@@ -274,7 +274,7 @@ extension MainViewController: WKScriptMessageHandler {
 // MARK: - Печать
 
 extension MainViewController: UIPrintInteractionControllerDelegate {
-    private func printPage(name: String, page: String) {
+    private func printPage(name: String, page: String, margin: Double) {
         paperSize = PrintPage.size(page)
         let info = UIPrintInfo(dictionary: nil)
         info.jobName = name.isEmpty ? "Tarmaq" : String(name.prefix(80))
@@ -283,7 +283,7 @@ extension MainViewController: UIPrintInteractionControllerDelegate {
         let printer = UIPrintInteractionController.shared
         printer.printInfo = info
         printer.delegate = self
-        printer.printFormatter = webView.viewPrintFormatter()
+        printer.printPageRenderer = SheetRenderer(formatter: webView.viewPrintFormatter(), marginMm: margin)
 
         // Страница убирает печатный вид по событию afterprint
         let done: UIPrintInteractionController.CompletionHandler = { [weak self] _, _, error in

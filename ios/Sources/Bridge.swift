@@ -23,10 +23,19 @@ enum Bridge {
           if (location.origin !== \(literal(server))) return;
           var info = \(literal(json));
           function send(message) { window.webkit.messageHandlers.\(handlerName).postMessage(message); }
+          // Поля листа из последнего правила @page: сам iPhone его не читает
+          function pageMargin() {
+            var margin = 0;
+            document.querySelectorAll('style').forEach(function (style) {
+              var found = /@page\\s*\\{[^}]*margin:\\s*([\\d.]+)(?:mm)?\\s*[;}]/.exec(style.textContent);
+              if (found) margin = parseFloat(found[1]);
+            });
+            return margin;
+          }
           window.TarmaqAndroid = {
             getInfo: function () { return info; },
             scanCamera: function (id, title) { send({ call: 'scan', id: String(id), title: String(title || '') }); },
-            print: function (name, page) { send({ call: 'print', name: String(name || ''), page: String(page || '') }); },
+            print: function (name, page) { send({ call: 'print', name: String(name || ''), page: String(page || ''), margin: pageMargin() }); },
             saveFile: function (name, data, mime) { send({ call: 'save', name: String(name || ''), data: String(data || '') }); },
             copyText: function (text) { send({ call: 'copy', text: String(text) }); },
             openSettings: function () { send({ call: 'settings' }); }
@@ -52,6 +61,19 @@ enum Bridge {
     }
 }
 
+/// Лист с полями из шаблона. По умолчанию iPhone ставит свои и растягивает накладную на всю ширину
+final class SheetRenderer: UIPrintPageRenderer {
+    private let margin: CGFloat
+
+    init(formatter: UIPrintFormatter, marginMm: Double) {
+        margin = PrintPage.points(min(max(marginMm, 0), 50))
+        super.init()
+        addPrintFormatter(formatter, startingAtPageAt: 0)
+    }
+
+    override var printableRect: CGRect { paperRect.insetBy(dx: margin, dy: margin) }
+}
+
 /// Размер бумаги от страницы: «A4», «A5», «58x40» (этикетка, мм) или «80x0» (лента чека)
 enum PrintPage {
     static func size(_ spec: String) -> CGSize {
@@ -64,5 +86,5 @@ enum PrintPage {
         return CGSize(width: points(parts[0]), height: points(parts[1] < 10 ? 297 : parts[1]))
     }
 
-    private static func points(_ mm: Double) -> CGFloat { CGFloat(mm * 72 / 25.4) }
+    static func points(_ mm: Double) -> CGFloat { CGFloat(mm * 72 / 25.4) }
 }
