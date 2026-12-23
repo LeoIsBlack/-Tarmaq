@@ -28,7 +28,7 @@ port=8100
 shot() { # имя экрана, пауза, параметры запуска
   local name=$1 pause=$2
   shift 2
-  xcrun simctl launch --terminate-running-process "$udid" kz.tarmaq.app "$@" > "$out/launch.txt"
+  xcrun simctl launch --terminate-running-process "$udid" kz.tarmaq.app "$@" -AppleLocale ru_KZ > "$out/launch.txt"
   sleep "$pause"
   xcrun simctl io "$udid" screenshot "$out/$name.png" 2> /dev/null
   # Приложение должно быть живо: падение при запуске видно только так
@@ -53,5 +53,7 @@ assert info["platform"] == "ios", info
 assert "TarmaqApp/" in info["agent"], info
 assert "maximum-scale" in info["viewport"], info
 assert float(info["top"].removesuffix("px")) > 0, info
+# Окно печати ещё открыто: страница не должна решить, что печать закончена
+assert not [r for r in rows if r["kind"] == "afterprint"], "afterprint пришёл раньше времени"
 print("Мост со страницей работает")
 P

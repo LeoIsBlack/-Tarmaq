@@ -31,6 +31,11 @@ enum Bridge {
             copyText: function (text) { send({ call: 'copy', text: String(text) }); },
             openSettings: function () { send({ call: 'settings' }); }
           };
+          // iPhone шлёт afterprint, едва подготовив листы, а окно печати ещё открыто и может запросить их снова.
+          // Страница по этому событию убирает накладную, поэтому пропускаем только своё, после закрытия окна.
+          window.addEventListener('afterprint', function (event) {
+            if (event.isTrusted) event.stopImmediatePropagation();
+          }, true);
           // Без этого iPhone приближает страницу при касании поля с мелким текстом
           document.addEventListener('DOMContentLoaded', function () {
             var meta = document.querySelector('meta[name="viewport"]');
