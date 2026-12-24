@@ -90,7 +90,11 @@
 @layer base {
   html {
     -webkit-text-size-adjust: 100%;
-    scrollbar-gutter: stable;
+  }
+  @media (min-width: theme(--breakpoint-lg)) {
+    html {
+      scrollbar-gutter: stable;
+    }
   }
   svg {
     flex-shrink: 0;
@@ -1943,6 +1947,20 @@ input[type='number'] {
   /* Смена раздела: новый экран мягко проявляется */
   .ios-section {
     animation: ios-fade-in 0.22s var(--ease-ios);
+  }
+
+  /* Обе страницы уже видны во время жеста. Повторное проявление дало бы вспышку. */
+  [data-ios-stack] {
+    overflow-x: clip;
+  }
+  /* Горизонтальный жест в списке или поле не должен одновременно листать историю браузера. */
+  html[data-app="ios"],
+  html:has([data-ios-stack] > [data-ios-page]:not([data-ios-page="home"])) {
+    overscroll-behavior-x: none;
+  }
+  [data-ios-stack] .ios-section,
+  [data-ios-preview] * {
+    animation: none;
   }
 
   /* ───── Скелетон-макет магазина и умная полоска загрузки ─────

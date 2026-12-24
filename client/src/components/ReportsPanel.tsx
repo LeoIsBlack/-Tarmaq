@@ -5,6 +5,7 @@ import type { Order, Product, ReportPeriod, ReportSummary, Settings } from '../t
 import { apiFetch, formatTenge, formatWhen, goodsCount, lowStockLimit, paymentMethodLabel, plural, whenInline, showName } from '../lib/api';
 import { formatPhone } from '../lib/auth';
 import { useShellPage } from '../lib/back';
+import { captureIosPage } from '../lib/iosNavigation';
 import { matchesPhone } from '../lib/search';
 import {
   FULL_REPORT_SHEETS,
@@ -160,6 +161,7 @@ export function ReportsPanel({
       : PERIODS.find((p) => p.value === period)!.label;
 
   const open = (next: ReportTab, filter = '') => {
+    if (isPhone && section === 'overview' && next !== 'overview') captureIosPage('owner');
     setStartFilter(filter);
     setSection(next);
     if (!isPhone) window.scrollTo(0, 0);
@@ -315,7 +317,10 @@ export function ReportsPanel({
               <SuppliersReport rows={suppliers} total={shown.sum.totalSupplierDebt || 0} start={startFilter} source={source} />
             )}
             {section === 'turnover' && (
-              <TurnoverReport rows={shown.full.turnover} source={source} active={!history} onOpen={setHistory} />
+              <TurnoverReport rows={shown.full.turnover} source={source} active={!history} onOpen={(row) => {
+                captureIosPage('owner');
+                setHistory(row);
+              }} />
             )}
             {section === 'moves' && <MovesReport data={shown.full} source={source} />}
           </div>

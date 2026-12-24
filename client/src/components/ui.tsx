@@ -230,7 +230,7 @@ export function LinkRow({
     <button type="button" onClick={onClick} className="form-more">
       {icon && <span className="shrink-0 text-accent">{icon}</span>}
       <span className="min-w-0 flex-1 py-2">
-        <span className="block truncate text-ink">{label}</span>
+        <span className="block break-words text-ink">{label}</span>
         {hint && <span className="block text-[13px] leading-[18px] text-muted">{hint}</span>}
       </span>
       {value !== undefined && <span className="max-w-[60%] shrink-0 truncate text-muted tabular-nums">{value}</span>}

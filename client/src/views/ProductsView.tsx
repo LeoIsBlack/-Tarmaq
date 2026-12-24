@@ -222,7 +222,7 @@ export function ProductsView({ products, start, onRefreshAll, onNotify }: Produc
         {(
           [
             { id: 'all', label: 'Все товары', count: products.length, hint: `Категорий: ${categoryNames.length}`, tone: 'default' },
-            { id: 'low', label: 'Заканчиваются', count: stats.low, hint: 'Меньше нужного остатка', tone: 'warning' },
+            { id: 'low', label: isPhone ? 'Мало на складе' : 'Заканчиваются', count: stats.low, hint: 'Меньше нужного остатка', tone: 'warning' },
             { id: 'zero', label: 'Нет в наличии', count: stats.zero, hint: undefined, tone: 'danger' }
           ] as const
         ).map((k) => (
@@ -248,8 +248,8 @@ export function ProductsView({ products, start, onRefreshAll, onNotify }: Produc
         />
       </div>
 
-      <div className="t-toolbar">
-        <div className="relative flex-1 min-w-0 sm:min-w-[220px]" data-tour="prod-search">
+      <div className="t-toolbar @container">
+        <div className="relative flex-1 min-w-0 sm:min-w-52" data-tour="prod-search">
           <Search className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             ref={searchRef}
@@ -266,9 +266,9 @@ export function ProductsView({ products, start, onRefreshAll, onNotify }: Produc
             className="t-input w-full !pl-9"
           />
         </div>
-        <ScanButton onCode={openByBarcode} title="Найти товар по штрихкоду" label="Скан" />
+        <ScanButton onCode={openByBarcode} title="Найти товар по штрихкоду" label={isPhone ? undefined : 'Скан'} />
 
-        <div className="max-sm:order-3 max-sm:w-full flex items-center gap-2">
+        <div className="@max-3xl:order-3 @max-3xl:w-full flex items-center gap-2">
           <Select
             ariaLabel="Категория"
             title="Категория"
@@ -278,7 +278,7 @@ export function ProductsView({ products, start, onRefreshAll, onNotify }: Produc
               setActiveIndex(0);
               setNavigated(false);
             }}
-            className="flex-1 min-w-0 sm:flex-none sm:w-[175px]"
+            className="flex-1 min-w-0 @3xl:flex-none @3xl:w-44"
             options={[
               { value: 'Все', label: 'Все категории' },
               ...categoryNames.map((c) => ({ value: c, label: c })),
@@ -303,11 +303,12 @@ export function ProductsView({ products, start, onRefreshAll, onNotify }: Produc
             <button
               type="button"
               onClick={() => setDraft(emptyProductDraft(categoryNames.includes(category) ? category : ''))}
-              className="t-btn-primary"
+              aria-label="Новый товар"
+              className="t-btn-primary @max-sm:!w-11 @max-sm:!px-0"
               data-tour="prod-add"
             >
               <Plus className="h-5 w-5 lg:h-4 lg:w-4" />
-              <span className="lg:hidden">Добавить</span>
+              <span className="@max-sm:hidden lg:hidden">Добавить</span>
               <span className="max-lg:hidden">Новый товар</span>
             </button>
           </div>
@@ -436,7 +437,7 @@ export function ProductsView({ products, start, onRefreshAll, onNotify }: Produc
                               <span className="font-semibold text-ink leading-snug max-sm:line-clamp-2">{showName(p.name)}</span>
                               {p.variant && <span className="t-badge badge-info !text-[11px]">{p.variant}</span>}
                             </div>
-                            <div className="text-[12px] text-muted font-normal max-sm:hidden truncate">
+                            <div className="text-[12px] text-muted font-normal max-sm:hidden line-clamp-2 break-words">
                               {[p.brand, p.sku, p.category, p.pack_size > 1 ? `в коробке ${p.pack_size}` : '']
                                 .filter(Boolean)
                                 .join(', ')}

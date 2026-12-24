@@ -35,6 +35,7 @@ import {
   showName
 } from '../lib/api';
 import { useShellPage } from '../lib/back';
+import { captureIosPage } from '../lib/iosNavigation';
 import { feedbackError } from '../lib/feedback';
 import { MAX_PRICE, normalizeBarcode } from '../lib/limits';
 import { matchesPhone } from '../lib/search';
@@ -250,6 +251,7 @@ export function ReceivingView({
       setLoadingActive(true);
       try {
         const data = await apiFetch<ReceiptDetails>(`/api/receipts/${id}`);
+        captureIosPage('receiving');
         setActive(data);
         setLastScanId(null);
       } catch (err) {
@@ -942,7 +944,7 @@ export function ReceivingView({
                     void scanToReceipt(scanInput);
                   }
                 }}
-                placeholder="Штрихкод или название"
+                placeholder="Название или код"
                 aria-label="Скан штрихкода или поиск товара по названию"
                 aria-expanded={hitsOpen && scanInput.trim() !== '' && !isCodeQuery}
                 className="t-input w-full !pl-9"
@@ -1838,11 +1840,11 @@ export function ReceivingView({
 
       <div className="t-toolbar" data-tour="recv-toolbar">
         {costs && (
-          <div className="max-sm:w-full">
+          <div className="max-lg:w-full">
             <SegmentedControl
               label="Приёмки или поставщики"
               size="md"
-              layout={isPhone ? 'fill' : 'hug'}
+              layout="fill"
               value={topTab}
               onChange={(v) => {
                 setTopTab(v as TopTab);
@@ -1855,7 +1857,7 @@ export function ReceivingView({
           </div>
         )}
 
-        <div className="relative flex-1 min-w-0">
+        <div className="relative flex-1 min-w-0 sm:min-w-52">
           <Search className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
@@ -2126,6 +2128,7 @@ export function ReceivingView({
         onClose={() => setReceiptForm(null)}
         onSaved={async (res) => {
           createdHere.current = res.receipt.id;
+          captureIosPage('receiving');
           setActive(res);
           await onRefreshAll();
         }}

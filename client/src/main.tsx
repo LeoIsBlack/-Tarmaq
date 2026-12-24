@@ -8,6 +8,7 @@ import ruRU from '@astryxdesign/core/locales/ru-RU.generated.js';
 import { tarmaqTheme } from '../themes/tarmaq.js';
 import App from './App';
 import { installBrowserBack } from './lib/back';
+import { installIosSwipe, iosBack } from './lib/iosNavigation';
 import { installKeyboardFit } from './lib/keyboard';
 import { installNativeHooks, isNativeApp } from './lib/native';
 import { installNumericInputBehavior } from './lib/numericInputs';
@@ -17,7 +18,8 @@ import { installNumericInputBehavior } from './lib/numericInputs';
 installNativeHooks();
 installKeyboardFit();
 installNumericInputBehavior();
-if (!isNativeApp()) installBrowserBack();
+if (!isNativeApp()) installBrowserBack(() => iosBack());
+installIosSwipe();
 
 if ('serviceWorker' in navigator && !isNativeApp()) {
   window.addEventListener('load', () => {

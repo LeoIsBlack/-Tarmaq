@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import { iosBack } from '../lib/iosNavigation';
 import {
   Barcode,
   Camera,
@@ -815,7 +816,7 @@ export function SellerView({
         searchable={clients.length > 5}
         className="w-full !font-semibold"
         options={[
-          { value: 0, label: 'Разовый покупатель (без долга)' },
+          { value: 0, label: 'Разовый покупатель', hint: 'Без долга' },
           ...clients.map((c) => ({
             value: c.id,
             label: c.name,
@@ -848,7 +849,7 @@ export function SellerView({
             value={typedName}
             maxLength={60}
             onChange={(e) => setTypedName(e.target.value)}
-            placeholder="Введите ваше имя один раз"
+            placeholder="Ваше имя"
             className={`t-input flex-1 min-w-0 !h-9 !text-[14px] ${typedName.trim() ? '' : '!bg-warning-soft'}`}
           />
         </div>
@@ -931,7 +932,7 @@ export function SellerView({
                     setRowPicked(false);
                   }}
                   onKeyDown={handleScanInputKeyDown}
-                  placeholder="Штрихкод или название"
+                  placeholder="Код или товар"
                   className={`t-input w-full !h-12 !pl-10 !text-[16px] ${scanError ? 'scan-error' : ''}`}
                 />
               </div>
@@ -942,7 +943,7 @@ export function SellerView({
                 className="t-btn-secondary !h-12 shrink-0 !px-3.5"
               >
                 <Camera className="h-5 w-5" />
-                <span>Камера</span>
+                <span className="max-sm:hidden">Камера</span>
               </button>
             </div>
             <div className="t-chips max-lg:!flex-nowrap max-lg:overflow-x-auto max-lg:-mx-3 max-lg:px-3 max-lg:sm:-mx-5 max-lg:sm:px-5 max-lg:-my-1.5 max-lg:py-1.5 no-scrollbar">
@@ -1154,13 +1155,14 @@ export function SellerView({
           sheetOpen ? 'kb-fit max-lg:fixed max-lg:inset-0 max-lg:z-40 max-lg:flex max-lg:flex-col max-lg:bg-[var(--bg-main)] ios-sheet' : 'max-lg:hidden'
         }`}
         role={sheetOpen ? 'dialog' : undefined}
+        data-fullscreen-page={sheetOpen ? '' : undefined}
         aria-label={sheetOpen ? 'Накладная' : undefined}
       >
         <div className="lg:hidden safe-top shrink-0 bg-white border-b border-line">
           <div className="relative h-14 flex items-center px-1">
             <button
               type="button"
-              onClick={() => setSheetOpen(false)}
+              onClick={() => iosBack(() => setSheetOpen(false))}
               className="h-11 pl-1 pr-3 inline-flex items-center text-[16px] text-accent cursor-pointer"
             >
               <ChevronLeft className="h-6 w-6" />
@@ -1351,7 +1353,7 @@ export function SellerView({
               type="text"
               value={comment}
               onChange={(e) => setComment(e.target.value)}
-              placeholder="Например: отгрузить через задние ворота"
+              placeholder="Отгрузить через задние ворота"
               className="t-input w-full"
             />
           </div>

@@ -58,7 +58,7 @@ export function HomeView({ allowed, badges, onOpen, onScan, onSearch }: HomeView
         className="t-search-field flex h-12 w-full cursor-pointer items-center gap-2.5 rounded-[14px] bg-surface px-4 text-left text-[16px] text-muted lg:h-14"
       >
         <Search className="h-5 w-5 shrink-0" />
-        <span className="min-w-0 flex-1 truncate">{has('office') ? 'Товар, накладная или клиент' : 'Товар или накладная'}</span>
+        <span className="min-w-0 flex-1 truncate">{has('office') ? 'Товар, накладная, клиент' : 'Товар или накладная'}</span>
         {hasPhysicalKeyboard() && <span className="kbd-chip-light desktop-hotkey">Ctrl+K</span>}
       </button>
 

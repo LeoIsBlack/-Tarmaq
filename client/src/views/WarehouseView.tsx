@@ -20,6 +20,7 @@ import {
 } from '../lib/api';
 import { useAccess } from '../lib/auth';
 import { useShellPage } from '../lib/back';
+import { captureIosPage } from '../lib/iosNavigation';
 import { haptic } from '../lib/haptics';
 import { feedbackError, feedbackOk } from '../lib/feedback';
 import { nativeAppInfo } from '../lib/native';
@@ -188,6 +189,7 @@ export function WarehouseView({ start, orders, settings, onRefreshAll, onNotify 
 
   // Накладную открыли сканом QR: если она уже выдана — громко предупреждаем
   const openScannedOrder = (res: OrderData) => {
+    if (!activeRef.current) captureIosPage('warehouse');
     setSearch('');
     setLastScan(null);
     const issued = res.order.status === 'issued';
@@ -263,6 +265,7 @@ export function WarehouseView({ start, orders, settings, onRefreshAll, onNotify 
   const openOrderById = async (orderId: number) => {
     try {
       const res = await apiFetch<OrderData>(`/api/orders/${orderId}`);
+      if (!activeRef.current) captureIosPage('warehouse');
       setLastScan(null);
       setActiveData({ ...res, warnIssued: false });
     } catch (err) {
@@ -642,7 +645,7 @@ export function WarehouseView({ start, orders, settings, onRefreshAll, onNotify 
       </div>
 
       <div className="t-toolbar">
-        <div className="relative flex-1 min-w-0" data-tour="wh-scan">
+        <div className="relative flex-1 min-w-0 sm:min-w-52" data-tour="wh-scan">
           <Search className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             ref={searchRef}
@@ -651,7 +654,7 @@ export function WarehouseView({ start, orders, settings, onRefreshAll, onNotify 
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={handleQueueKeyDown}
             aria-label="Номер накладной или клиент"
-            placeholder="Номер накладной или клиент"
+            placeholder={tsd ? 'Поиск' : 'Номер или клиент'}
             className="t-input w-full !pl-9"
           />
         </div>
@@ -751,7 +754,7 @@ export function WarehouseView({ start, orders, settings, onRefreshAll, onNotify 
                           <span>{o.order_number}</span>
                           <span>{when}</span>
                         </div>
-                        <div className="truncate text-ink max-sm:font-semibold">{o.client_name}</div>
+                        <div className="line-clamp-2 break-words text-ink max-sm:font-semibold">{o.client_name}</div>
                         <div className="max-sm:hidden xl:hidden text-[12px] text-muted tabular-nums">{o.total_qty || 0} шт</div>
                         <div className="sm:hidden mt-1 flex items-center gap-2 text-[13px] text-muted tabular-nums">
                           <span className={`t-badge ${st.badgeClass}`}>{st.label}</span>

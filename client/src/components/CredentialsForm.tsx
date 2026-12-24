@@ -170,16 +170,16 @@ function useCredentials(staff: StaffMember, first: boolean, onDone: (token: stri
           <PhoneInput id="cr-phone" value={phone} onChange={setPhone} autoFocus={first && !phone} />
         </FormRow>
         {!first && (
-          <FormRow label="Текущий пароль" htmlFor="cr-current">
+          <FormRow stacked label="Текущий пароль" htmlFor="cr-current">
             <PasswordInput id="cr-current" value={current} onChange={setCurrent} placeholder="Ваш пароль" autoFocus />
           </FormRow>
         )}
       </FormGroup>
       <FormGroup>
-        <FormRow label="Новый пароль" htmlFor="cr-pw" note={pwGuide.text} noteTone={pwGuide.tone}>
+        <FormRow stacked label="Новый пароль" htmlFor="cr-pw" note={pwGuide.text} noteTone={pwGuide.tone}>
           <PasswordInput id="cr-pw" value={pw} onChange={setPw} autoComplete="new-password" />
         </FormRow>
-        <FormRow label="Повторите пароль" htmlFor="cr-pw2" note={repeatMismatch} noteTone="danger">
+        <FormRow stacked label="Повторите пароль" htmlFor="cr-pw2" note={repeatMismatch} noteTone="danger">
           <PasswordInput id="cr-pw2" value={pw2} onChange={setPw2} autoComplete="new-password" placeholder="Тот же пароль" />
         </FormRow>
       </FormGroup>

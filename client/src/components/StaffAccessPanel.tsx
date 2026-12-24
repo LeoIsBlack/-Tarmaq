@@ -586,10 +586,11 @@ function OwnerSetup({ onNotify, onDone }: { onNotify: Notify; onDone: (token: st
         <FormRow label="Телефон" htmlFor="own-phone" note={phoneProblem(phone) || '10 цифр после +7'} noteTone={phoneProblem(phone) ? 'danger' : 'muted'}>
           <PhoneInput id="own-phone" value={phone} onChange={setPhone} />
         </FormRow>
-        <FormRow label="Пароль" htmlFor="own-pw" note={passwordGuide(pw).text} noteTone={passwordGuide(pw).tone}>
+        <FormRow stacked label="Пароль" htmlFor="own-pw" note={passwordGuide(pw).text} noteTone={passwordGuide(pw).tone}>
           <PasswordInput id="own-pw" value={pw} onChange={setPw} autoComplete="new-password" />
         </FormRow>
         <FormRow
+          stacked
           label="Повторите пароль"
           htmlFor="own-pw2"
           note={pw2.length > 0 && pw !== pw2 ? 'Пароли не совпадают — введите тот же пароль' : undefined}

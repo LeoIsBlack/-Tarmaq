@@ -94,8 +94,27 @@ final class MainViewController: UIViewController {
     }
 
     @objc private func edgeSwipe(_ gesture: UIScreenEdgePanGestureRecognizer) {
-        guard gesture.state == .ended, gesture.translation(in: view).x > 60 || gesture.velocity(in: view).x > 500 else { return }
-        run("if (window.__tarmaqNative) window.__tarmaqNative.back();")
+        let distance = gesture.translation(in: view).x
+        let width = max(1, view.bounds.width)
+        let progress = min(1, max(0, distance / width))
+        let velocity = gesture.velocity(in: view).x / width
+        let phase: String
+        switch gesture.state {
+        case .began: phase = "start"
+        case .changed: phase = "move"
+        case .ended:
+            // Как при касании внутри страницы: полпути или уверенный взмах вправо.
+            let finish = velocity > -0.3 && (progress >= 0.5 || (progress >= 0.18 && velocity > 1.3))
+            phase = finish ? "finish" : "cancel"
+        case .cancelled, .failed: phase = "cancel"
+        default: return
+        }
+        // Старый сервер понимает только завершённый жест.
+        run("""
+            const app = window.__tarmaqNative;
+            if (app?.edgeBack) app.edgeBack(phase, progress, velocity);
+            else if (phase === 'finish') app?.back();
+            """, ["phase": phase, "progress": progress, "velocity": velocity])
     }
 
     // MARK: Связь с программой

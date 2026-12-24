@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import {
   AlertCircle,
@@ -87,6 +87,7 @@ import { formatPhone } from './lib/auth';
 type Toast = ToastMessage & { leaving?: boolean; action?: { label: string; run: () => void } };
 import { isNativeApp, nativeAppInfo, openAppSettings } from './lib/native';
 import { setHomeBack, useOpenPage } from './lib/back';
+import { captureIosPage, iosBack, iosHomeScroll, useIosNavigation } from './lib/iosNavigation';
 import {
   ACCESS_LABELS,
   AUTH_REQUIRED_EVENT,
@@ -234,6 +235,7 @@ function MainApp() {
   const setRole = useCallback(
     (r: Role, start: SectionStart | null = null) => {
       if (!canOpen(r)) return;
+      if (r !== 'home') captureIosPage('home');
       setQuickAddSignal(null);
       setPlace((p) => ({ role: r, start, visit: start ? p.visit + 1 : p.visit }));
     },
@@ -693,20 +695,21 @@ function MainApp() {
       if (raf) window.cancelAnimationFrame(raf);
     };
   }, []);
-  // Другой раздел открывается с начала, а не с середины прошлой прокрутки
+  // При возврате главная должна совпадать с тем, что было видно под сдвигаемой страницей.
   const firstRole = useRef(true);
-  useEffect(() => {
+  useLayoutEffect(() => {
     setAccountMenuOpen(false);
     setTourMenuOpen(false);
     if (firstRole.current) {
       firstRole.current = false;
       return;
     }
-    window.scrollTo(0, 0);
+    window.scrollTo(0, role === 'home' ? iosHomeScroll() : 0);
   }, [role]);
 
   // Нажали на раздел, который уже открыт: возврат к списку, а из списка — наверх, как в iOS
   const openPage = useOpenPage();
+  useIosNavigation(role, openPage);
   const goSection = (key: typeof role) => {
     if (key !== role) setRole(key);
     else if (openPage) openPage.onBack();
@@ -805,7 +808,7 @@ function MainApp() {
   const statusChip = (
     <>
       <StatusDot variant={statusVariant} label={statusText} isPulsing={online && sseConnected} />
-      <span className="max-[379px]:hidden">{!online ? 'Нет сети' : 'Связь…'}</span>
+      <span className="max-sm:hidden">{!online ? 'Нет сети' : 'Связь…'}</span>
       {!online && <WifiOff className="h-3.5 w-3.5" />}
     </>
   );
@@ -1043,20 +1046,20 @@ function MainApp() {
         </div>
       </aside>
 
-      <div className="flex flex-col min-h-screen min-w-0">
+      <div data-ios-page={role} className="flex flex-col min-h-screen min-w-0 bg-fill">
         <header
           ref={headerRef}
           className={`shell-bar safe-top sticky top-0 z-20 ${scrolled ? 'is-scrolled' : ''} ${titleUnder || openPage ? 'has-title' : ''}`}
         >
-          {/* Телефон и ТСД: знак, короткий заголовок по центру (когда крупный ушёл под полосу), поиск и меню */}
+          {/* Телефон и ТСД: знак, короткий заголовок (когда крупный ушёл под полосу), поиск и меню */}
           <div className="lg:hidden relative h-[52px] px-3 sm:px-6 flex items-center justify-between gap-2">
             {/* Открыта приёмка или накладная: на месте знака — «Назад», всегда под рукой */}
             {openPage ? (
-              <button type="button" onClick={openPage.onBack} aria-label="Назад" className="bar-btn shrink-0">
+              <button type="button" onClick={() => iosBack(openPage.onBack)} aria-label="Назад" className="bar-btn shrink-0">
                 <ChevronLeft className="h-6 w-6 -translate-x-px" />
               </button>
             ) : !inTabs ? (
-              <button type="button" onClick={() => setRole('home')} aria-label="На главный экран" className="bar-btn shrink-0">
+              <button type="button" onClick={() => iosBack(() => setRole('home'))} aria-label="На главный экран" className="bar-btn shrink-0">
                 <ChevronLeft className="h-6 w-6 -translate-x-px" />
               </button>
             ) : role === 'home' ? (
@@ -1068,12 +1071,7 @@ function MainApp() {
               {...(openPage ? { role: 'heading', 'aria-level': 1 } : { 'aria-hidden': true })}
               className={`shell-bar-title pointer-events-none font-semibold text-ink ${
                 openPage && openPage.title.length > 20 ? 'line-clamp-2 text-center text-[14px] leading-[17px]' : 'truncate text-[17px]'
-              } ${
-                // Со значком связи или отправки справа тесно: заголовок встаёт рядом со знаком, а не по центру
-                offlineCount > 0 || statusIssue
-                  ? 'flex-1 min-w-0 pl-1'
-                  : 'absolute left-1/2 -translate-x-1/2 max-w-[calc(100%-232px)]'
-              }`}
+              } min-w-0 flex-1 text-center`}
             >
               {openPage ? openPage.title : role === 'home' ? '' : activeNav.shortLabel}
             </span>
@@ -1113,7 +1111,7 @@ function MainApp() {
                   className="bar-btn px-3 text-[14px] font-semibold"
                 >
                   <Search className="h-4 w-4" />
-                  <span className="max-[379px]:hidden">Поиск</span>
+                  <span className="max-sm:hidden">Поиск</span>
                 </button>
               )}
               <div className="relative">
@@ -1241,9 +1239,9 @@ function MainApp() {
                 <GraduationCap className="h-5 w-5" />
               </span>
               <div className="min-w-0 flex-1 py-1">
-                <div className="text-[15px] font-semibold text-ink leading-snug">Первый раз здесь?</div>
+                <div className="text-[15px] font-semibold text-ink leading-snug">Как начать?</div>
                 <div className="text-[13px] text-muted leading-snug">
-                  Покажем путь товара за минуту<span className="hidden md:inline">: приёмка, продажа, касса, выдача по QR</span>
+                  Обзор за минуту<span className="hidden md:inline"> — приёмка, продажа, касса, выдача по QR</span>
                 </div>
               </div>
               <button type="button" onClick={() => startTour('full')} className="t-btn-primary t-btn-sm shrink-0">
@@ -1363,11 +1361,13 @@ function MainApp() {
       {/* Под капсулой список мягко растворяется в фоне, как в iOS: края строк и кнопок не торчат из-под меню */}
       <div
         aria-hidden="true"
+        data-ios-dock=""
         className="lg:hidden fixed inset-x-0 bottom-0 z-[15] h-[calc(var(--tabbar-clear)+8px)] pointer-events-none bg-gradient-to-t from-fill from-80% to-transparent"
       />
       {/* Нижнее меню — плавающая капсула над контентом. Выбранный раздел — ночная подложка, она переезжает с пружинкой */}
       <nav
         aria-label="Разделы"
+        data-ios-dock=""
         className={`tabbar lg:hidden fixed z-30 left-3 right-3 sm:left-0 sm:right-0 sm:mx-auto sm:max-w-[520px] bottom-[calc(8px+env(safe-area-inset-bottom,0px))] h-16 rounded-[24px] grid ${TAB_COLS[tabCount] || 'grid-cols-5'}`}
       >
         <span aria-hidden="true" className={`tabbar-pill ${PILL_WIDTH[tabCount] || 'w-1/5'} ${PILL_SHIFT[activeTab] || 'translate-x-0'}`}>
@@ -1540,12 +1540,12 @@ function TabButton({
       }`}
     >
       {/* Ключ меняется при выборе — анимация «подпрыгивания» запускается заново */}
-      <span key={active ? 'on' : 'off'} className={`relative ${active ? 'tab-pop' : ''}`}>
-        <Icon className="h-[22px] w-[22px]" strokeWidth={active ? 2.2 : 1.8} />
+      <span key={active ? 'on' : 'off'} className={`inline-flex items-center ${active ? 'tab-pop' : ''}`}>
+        <Icon className="size-5" strokeWidth={active ? 2.2 : 1.8} />
         {badge !== undefined && (
           <span
             key={badge}
-            className={`badge-pop absolute -top-2 left-[calc(100%-5px)] min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-semibold tabular-nums flex items-center justify-center ${
+            className={`badge-pop self-start -mt-1 min-w-4 h-4 px-0.5 rounded-full text-xs font-semibold tabular-nums flex items-center justify-center ${
               active ? 'bg-white text-navy' : 'bg-accent text-white'
             }`}
           >

@@ -202,15 +202,15 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
   return (
     <>
       <div className="screen-fill space-y-3">
-        <div className="t-toolbar !justify-start" data-tour="labels-options">
-          <div className="relative flex-1 min-w-[200px]">
+        <div className="t-toolbar @container !justify-start" data-tour="labels-options">
+          <div className="relative flex-1 min-w-0 sm:min-w-52">
             <Search className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               aria-label="Поиск товара"
-              placeholder="Название или код"
+              placeholder={isPhone ? 'Поиск' : 'Название или код'}
               className="t-input w-full !pl-9"
               onKeyDown={(e) => {
                 // сканер в поле поиска: код и Enter
@@ -222,9 +222,9 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
               }}
             />
           </div>
-          <ScanButton onCode={addByBarcode} title="Выбрать товар сканом" label="Скан" />
+          <ScanButton onCode={addByBarcode} title="Выбрать товар сканом" label={isPhone ? undefined : 'Скан'} />
 
-          <div className="max-sm:w-full flex items-center gap-2">
+          <div className="@max-3xl:w-full @max-3xl:order-1 flex items-center gap-2">
             <Select<string>
               ariaLabel="Размер этикетки"
               value={template.sizePreset}
@@ -236,7 +236,7 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
                   setDesignOpen(true);
                 }
               }}
-              className="max-sm:flex-1 min-w-0 sm:w-[140px]"
+              className="@max-3xl:flex-1 min-w-0 @3xl:w-36"
               options={[
                 ...LABEL_SIZE_PRESETS.map((p) => ({ value: p.id as string, label: `${p.label} мм` })),
                 template.sizePreset === 'custom'
@@ -248,22 +248,22 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
               ariaLabel="Какой штрихкод печатать"
               value={codeType}
               onChange={(v) => updateTemplate({ ...template, codeType: v })}
-              className="max-sm:flex-1 min-w-0 sm:w-[140px]"
+              className="@max-3xl:flex-1 min-w-0 @3xl:w-36"
               options={[
                 { value: 'unit', label: 'На штуку' },
                 { value: 'box', label: 'На коробку' }
               ]}
             />
-            <button
-              type="button"
-              onClick={() => setDesignOpen(true)}
-              title="Макет этикетки: что печатать, размер шрифта, порядок строк"
-              className="t-btn-secondary shrink-0"
-            >
-              <LayoutTemplate className="h-4 w-4" />
-              <span>Макет</span>
-            </button>
           </div>
+          <button
+            type="button"
+            onClick={() => setDesignOpen(true)}
+            title="Макет этикетки: что печатать, размер шрифта, порядок строк"
+            className="t-btn-secondary shrink-0"
+          >
+            <LayoutTemplate className="size-4 @max-xs:hidden" />
+            Макет
+          </button>
 
           <button
             type="button"
@@ -294,10 +294,10 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
           <section className="lg:col-span-7 t-panel overflow-hidden" data-tour="labels-list">
-            <div className="px-3 py-2 sm:px-4 border-b border-line flex items-center justify-between gap-3">
+            <div className="px-3 py-2 sm:px-4 border-b border-line flex flex-wrap items-center justify-between gap-x-2">
               <SegmentedControl
                 label="Какие товары показать"
-                size="md"
+                size={isPhone ? 'sm' : 'md'}
                 value={tab}
                 onChange={(v) => {
                   setTab(v as 'all' | 'picked');

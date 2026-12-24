@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx';
 import { closeTop } from './back';
+import { edgeBack, legacyIosBack } from './iosNavigation';
 
 /**
  * Связь с приложением Tarmaq: Android и ТСД (папка android/), iPhone (папка ios/).
@@ -40,6 +41,7 @@ declare global {
     __tarmaqNative?: {
       emit(type: string, payload: unknown): void;
       back(): boolean;
+      edgeBack?: typeof edgeBack;
     };
   }
 }
@@ -347,6 +349,7 @@ export function installNativeHooks(): void {
       }
     },
     // true — «Назад» что-то закрыл; false — пусть приложение решает (выйти по второму нажатию)
-    back: closeTop
+    back: isIosApp() ? legacyIosBack : closeTop,
+    edgeBack: isIosApp() ? edgeBack : undefined
   };
 }

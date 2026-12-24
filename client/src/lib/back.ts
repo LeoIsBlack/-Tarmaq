@@ -3,7 +3,7 @@
   Сначала закрывается верхнее окно, потом открытая страница раздела (приёмка, накладная на складе),
   потом раздел — на главный экран, и только когда закрывать нечего — сама программа.
 */
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 
 /* ---------------- Страница внутри раздела ---------------- */
 
@@ -50,7 +50,7 @@ export function useShellPage(title: string | null, onBack: () => void) {
   backRef.current = onBack;
   const open = title !== null;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (title === null) return;
     const own: ShellPage = { title, onBack: () => backRef.current() };
     setPages([...pages, own]);
@@ -83,6 +83,13 @@ export function setHomeBack(fn: (() => void) | null) {
 /* ---------------- Закрыть верхнее ---------------- */
 
 const OVERLAYS = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
+
+// При отмене или смене окна под пальцем нельзя закрывать уже другую страницу.
+export function backTarget() {
+  return openOverlays(OVERLAYS).pop() ?? topPage() ?? goHome;
+}
+
+export const pageDepth = () => pages.length;
 
 /** Открытые окна и списки, верхнее — последнее. Закрытый календарь держит свои списки в странице невидимыми, их не считаем */
 export const openOverlays = (selector: string): Element[] =>
@@ -123,7 +130,7 @@ export function closeTop(): boolean {
  * Пока что-то открыто, держим в истории одну свою запись: «Назад» снимает её, а мы закрываем верхнее окно.
  * В приложении для Android это не нужно: там «Назад» сразу приходит в closeTop.
  */
-export function installBrowserBack(): void {
+export function installBrowserBack(onBack = closeTop): void {
   const isOurs = () => Boolean((window.history.state as { tarmaqBack?: boolean } | null)?.tarmaqBack);
   const somethingOpen = () =>
     goHome !== null || pages.length > 0 || openOverlays('[role="dialog"], [role="alertdialog"]').length > 0;
@@ -160,7 +167,7 @@ export function installBrowserBack(): void {
   window.addEventListener('popstate', () => {
     ours = isOurs();
     if (removing) removing = false;
-    else closeTop();
+    else onBack();
     schedule();
   });
   new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });

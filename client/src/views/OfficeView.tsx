@@ -504,7 +504,7 @@ export function OfficeView({
         />
       </div>
 
-      <div className="t-toolbar">
+      <div className="t-toolbar @container">
         <div data-tour="office-tabs" className="max-sm:w-full">
           <SegmentedControl
             label="Раздел заказов и клиентов"
@@ -521,8 +521,8 @@ export function OfficeView({
           </SegmentedControl>
         </div>
 
-        <div className="relative flex-1 min-w-0" data-tour="office-search">
-          <Search className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <div className="relative flex-1 min-w-0 sm:min-w-52" data-tour="office-search">
+          <Search className="@max-xs:hidden h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             ref={searchRef}
             type="search"
@@ -531,7 +531,7 @@ export function OfficeView({
             onKeyDown={handleSearchKeyDown}
             aria-label={tab === 'orders' ? 'Поиск накладной' : 'Поиск клиента'}
             placeholder={isPhone ? 'Поиск' : tab === 'orders' ? 'Номер или клиент' : 'Имя или телефон'}
-            className="t-input w-full !pl-9"
+            className="t-input w-full @xs:!pl-9"
           />
         </div>
 
@@ -541,7 +541,7 @@ export function OfficeView({
             title="Какие накладные показать"
             value={statusFilter}
             onChange={setStatusFilter}
-            className="w-[172px] sm:w-[190px]"
+            className="w-44 sm:w-48"
             options={[...STATUS_FILTERS]}
           />
         ) : (
@@ -647,7 +647,7 @@ export function OfficeView({
                             <span>{o.order_number}</span>
                             <span>{formatWhen(o.created_at)}</span>
                           </div>
-                          <div className={`truncate max-sm:font-semibold ${cancelled ? 'text-muted' : 'text-ink'}`}>{o.client_name}</div>
+                          <div className={`line-clamp-2 break-words max-sm:font-semibold ${cancelled ? 'text-muted' : 'text-ink'}`}>{o.client_name}</div>
                           <div className="sm:hidden mt-1 flex flex-wrap gap-1">
                             <span className={`t-badge ${st.badgeClass}`}>{st.label}</span>
                             {!cancelled && <OrderPayBadge order={o} />}
@@ -915,7 +915,7 @@ export function OfficeView({
                           disabled={needsClient || savingPayment}
                           title={needsClient ? 'Только для клиента из базы' : undefined}
                           onClick={() => pickChoice(m.id)}
-                          className={`t-tab justify-center gap-1.5 !h-11 !px-2 disabled:opacity-35 disabled:cursor-not-allowed ${
+                          className={`t-tab justify-center ${isPhone ? 'pay-tile' : 'gap-1.5 !h-11 !px-2'} disabled:opacity-35 disabled:cursor-not-allowed ${
                             m.id === 'debt' || m.id === 'partial' ? 'col-span-3' : 'col-span-2'
                           } ${payChoice === m.id ? 't-tab-active' : ''}`}
                         >
@@ -1229,7 +1229,7 @@ export function OfficeView({
                       role="radio"
                       aria-checked={repayMethod === m.id}
                       onClick={() => setRepayMethod(m.id)}
-                      className={`t-tab justify-center gap-1.5 !h-11 !px-2 ${repayMethod === m.id ? 't-tab-active' : ''}`}
+                      className={`t-tab justify-center ${isPhone ? 'pay-tile' : 'gap-1.5 !h-11 !px-2'} ${repayMethod === m.id ? 't-tab-active' : ''}`}
                     >
                       <PayIcon mode={m.id} className="h-[18px] w-[18px] shrink-0" />
                       {m.label}
