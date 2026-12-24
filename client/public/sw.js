@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tarmaq-shell-v6';
+const CACHE_NAME = 'tarmaq-shell-v7';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

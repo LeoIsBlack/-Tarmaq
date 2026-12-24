@@ -64,6 +64,7 @@ import { ChatBeta } from './components/chat/ChatBeta';
 import { NavIcon } from './components/NavIcon';
 import { ToastIcon } from './components/ToastIcon';
 import { AppBootSkeleton, StoreSectionSkeleton, TopLoadBar } from './components/StoreSkeleton';
+import { dismissBootSplash } from './lib/loadingProgress';
 import { TarmaqLogo, TarmaqMark } from './components/TarmaqLogo';
 import { ConfirmHost, chooseDialog } from './components/ConfirmDialog';
 import { BarcodeScannerModal } from './components/BarcodeScannerModal';
@@ -284,6 +285,10 @@ export function App() {
     return match ? decodeURIComponent(match[1]) : null;
   }, []);
 
+  useEffect(() => {
+    if (passToken) dismissBootSplash();
+  }, [passToken]);
+
   if (passToken) {
     return <DigitalPassView token={passToken} />;
   }
@@ -346,6 +351,14 @@ function AuthGate() {
   );
 
   const access = useMemo(() => accessInfo(auth.enabled, auth.staff), [auth.enabled, auth.staff]);
+  const showingAuthForm =
+    (auth.checked || Boolean(auth.staff)) &&
+    auth.enabled &&
+    (!auth.staff || Boolean(auth.staff.needs_password));
+
+  useEffect(() => {
+    if (showingAuthForm) dismissBootSplash();
+  }, [showingAuthForm]);
 
   if (!auth.checked && !auth.staff) {
     return <AppBootSkeleton label="Подключаемся к магазину…" />;
@@ -424,6 +437,11 @@ function MainApp() {
 
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [products, setProducts] = useState<Product[]>([]);
+  useEffect(() => {
+    if (!loading || products.length > 0) {
+      dismissBootSplash();
+    }
+  }, [loading, products.length]);
   const [clients, setClients] = useState<Client[]>([]);
   const [clientPrices, setClientPrices] = useState<ClientPrice[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);

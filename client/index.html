@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#EEF0F3" />
+    <meta name="theme-color" id="tarmaq-theme-meta" content="#0F1E36" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <link rel="manifest" href="/manifest.webmanifest?v=4" />
@@ -13,6 +13,274 @@
     <title>Tarmaq — Оптовая торговля и складской учёт</title>
   </head>
   <body class="bg-fill text-ink antialiased">
+    <style id="tarmaq-splash-style">
+      /* Фирменный экран запуска Tarmaq: показывается с первого кадра до готовности приложения,
+         живёт вне #root, поэтому не мигает при монтировании React и использует только GPU (transform/opacity) */
+      @keyframes tq-splash-logo-in {
+        0% { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.92); }
+        100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+      }
+      @keyframes tq-splash-box-l {
+        0% { opacity: 0; transform: translateY(-18px); }
+        65% { opacity: 1; transform: translateY(2px); }
+        100% { opacity: 1; transform: translateY(0); }
+      }
+      @keyframes tq-splash-box-r {
+        0% { opacity: 0; transform: translateY(-22px); }
+        70% { opacity: 1; transform: translateY(2px); }
+        100% { opacity: 1; transform: translateY(0); }
+      }
+      @keyframes tq-splash-halo {
+        0%, 100% { opacity: 0.55; transform: scale(0.98); }
+        50% { opacity: 0.9; transform: scale(1.04); }
+      }
+      @keyframes tq-splash-shimmer {
+        0% { transform: translate3d(-100%, 0, 0); }
+        100% { transform: translate3d(100%, 0, 0); }
+      }
+      #tarmaq-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: space-between;
+        padding:
+          calc(28px + env(safe-area-inset-top, 0px))
+          24px
+          calc(24px + env(safe-area-inset-bottom, 0px));
+        box-sizing: border-box;
+        background-color: #0F1E36;
+        background-image:
+          radial-gradient(540px circle at 50% 42%, rgba(47, 107, 234, 0.24) 0%, rgba(15, 30, 54, 0) 68%),
+          linear-gradient(180deg, #122442 0%, #0F1E36 55%, #0B1629 100%);
+        color: #FFFFFF;
+        font-family: "Onest Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        user-select: none;
+        -webkit-user-select: none;
+        will-change: opacity, transform;
+        transition: opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1), transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      #tarmaq-splash.is-pass-through {
+        pointer-events: none;
+      }
+      #tarmaq-splash.is-leaving {
+        opacity: 0;
+        transform: scale(1.028);
+      }
+      .tq-sp-spacer { height: 18px; }
+      .tq-sp-center {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        max-width: 320px;
+        width: 100%;
+        animation: tq-splash-logo-in 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+      .tq-sp-emblem-wrap {
+        position: relative;
+        margin-bottom: 18px;
+      }
+      .tq-sp-halo {
+        position: absolute;
+        inset: -14px;
+        border-radius: 32px;
+        background: radial-gradient(circle, rgba(47, 107, 234, 0.38) 0%, rgba(47, 107, 234, 0) 70%);
+        animation: tq-splash-halo 2.4s ease-in-out infinite;
+        pointer-events: none;
+      }
+      .tq-sp-emblem {
+        position: relative;
+        width: 78px;
+        height: 78px;
+        border-radius: 22px;
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.04) 100%);
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.16),
+          0 0 0 1px rgba(255, 255, 255, 0.08),
+          0 18px 42px rgba(5, 11, 22, 0.48);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .tq-sp-box-l { animation: tq-splash-box-l 0.48s cubic-bezier(0.22, 1, 0.36, 1) 0.08s both; }
+      .tq-sp-box-r { animation: tq-splash-box-r 0.52s cubic-bezier(0.22, 1, 0.36, 1) 0.15s both; }
+      .tq-sp-wordmark {
+        display: block;
+        height: 28px;
+        width: auto;
+        margin-bottom: 8px;
+      }
+      .tq-sp-sub {
+        font-size: 13px;
+        line-height: 1.35;
+        font-weight: 500;
+        color: rgba(255, 255, 255, 0.62);
+        letter-spacing: 0.01em;
+        margin: 0 0 28px;
+      }
+      .tq-sp-load {
+        width: min(248px, 74vw);
+      }
+      .tq-sp-meta {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 8px;
+        font-size: 12px;
+        font-weight: 500;
+        color: rgba(255, 255, 255, 0.72);
+      }
+      .tq-sp-pct {
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        color: #7AA7FF;
+      }
+      .tq-sp-track {
+        height: 6px;
+        width: 100%;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.12);
+        overflow: hidden;
+        box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+      }
+      .tq-sp-fill {
+        width: 100%;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #2F6BEA 0%, #6094FF 100%);
+        box-shadow: 0 0 12px rgba(47, 107, 234, 0.6);
+        transform-origin: left center;
+        transform: scaleX(0.14);
+        transition: transform 0.16s ease-out;
+        position: relative;
+        overflow: hidden;
+      }
+      .tq-sp-fill::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        transform: translate3d(-100%, 0, 0);
+        background: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.45) 50%, rgba(255,255,255,0) 100%);
+        animation: tq-splash-shimmer 1.15s linear infinite;
+      }
+      .tq-sp-foot {
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: rgba(255, 255, 255, 0.34);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .tq-sp-center, .tq-sp-box-l, .tq-sp-box-r, .tq-sp-halo, .tq-sp-fill::after {
+          animation: none !important;
+        }
+        #tarmaq-splash { transition: opacity 0.12s linear; }
+      }
+      @media print {
+        #tarmaq-splash { display: none !important; }
+      }
+    </style>
+    <div id="tarmaq-splash" role="status" aria-live="polite" aria-label="Загрузка Tarmaq">
+      <div class="tq-sp-spacer" aria-hidden="true"></div>
+      <div class="tq-sp-center">
+        <div class="tq-sp-emblem-wrap" aria-hidden="true">
+          <div class="tq-sp-halo"></div>
+          <div class="tq-sp-emblem">
+            <svg width="46" height="46" viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg">
+              <path fill="#2F6BEA" d="M64 28 H192 A36 36 0 0 1 228 64 V88 H154 V228 H102 V88 H28 V64 A36 36 0 0 1 64 28 Z" />
+              <path class="tq-sp-box-l" fill="#FFFFFF" d="M28 156 H86 V228 H52 A24 24 0 0 1 28 204 Z" />
+              <path class="tq-sp-box-r" fill="#FFFFFF" d="M228 156 H170 V228 H204 A24 24 0 0 0 228 204 Z" />
+            </svg>
+          </div>
+        </div>
+        <svg class="tq-sp-wordmark" viewBox="-20 0 900 260" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <g fill="none" stroke="#FFFFFF" stroke-width="36" stroke-linecap="butt">
+            <path d="M0 30 H124 M62 48 V200" />
+            <circle cx="194" cy="130" r="53.5" />
+            <path d="M247.5 60 V200" />
+            <path d="M290 200 V130 A52 52 0 0 1 342 78 H360" />
+            <path d="M384 200 V120 A43 43 0 0 1 470 120 V200 M470 120 A43 43 0 0 1 556 120 V200" />
+            <circle cx="646" cy="130" r="53.5" />
+            <path d="M699.5 60 V200" />
+            <circle cx="788" cy="130" r="53.5" />
+            <path d="M841.5 60 V248" />
+          </g>
+        </svg>
+        <p class="tq-sp-sub">Оптовая торговля и складской учёт</p>
+        <div class="tq-sp-load">
+          <div class="tq-sp-meta">
+            <span id="tq-sp-label">Запускаем приложение…</span>
+            <span id="tq-sp-pct" class="tq-sp-pct">14%</span>
+          </div>
+          <div class="tq-sp-track">
+            <div id="tq-sp-fill" class="tq-sp-fill"></div>
+          </div>
+        </div>
+      </div>
+      <div class="tq-sp-foot" aria-hidden="true">Касса · Склад · ТСД</div>
+    </div>
+    <script>
+      (function () {
+        var t0 = Date.now();
+        var isTsd = false;
+        try {
+          isTsd = !!(window.TarmaqAndroid && window.TarmaqAndroid.getInfo && JSON.parse(window.TarmaqAndroid.getInfo()).tsd);
+        } catch (e) {}
+        var minMs = isTsd ? 420 : 720;
+        var closing = false;
+        var fill = document.getElementById('tq-sp-fill');
+        var pctEl = document.getElementById('tq-sp-pct');
+        var lblEl = document.getElementById('tq-sp-label');
+
+        var tick = setInterval(function () {
+          if (closing) return;
+          var dt = Date.now() - t0;
+          var p = dt < 1500
+            ? 14 + 81 * (1 - Math.pow(1 - dt / 1500, 3))
+            : 95 + 4.2 * (1 - Math.exp(-(dt - 1500) / 8000));
+          var clamped = Math.min(99, Math.max(14, p));
+          if (fill) fill.style.transform = 'scaleX(' + (clamped / 100).toFixed(3) + ')';
+          if (pctEl) pctEl.textContent = Math.round(clamped) + '%';
+          if (lblEl && dt > 650) lblEl.textContent = 'Загружаем каталог и склад…';
+        }, 65);
+
+        function finishNow() {
+          if (closing) return;
+          closing = true;
+          clearInterval(tick);
+          var sp = document.getElementById('tarmaq-splash');
+          var meta = document.getElementById('tarmaq-theme-meta');
+          if (meta) meta.setAttribute('content', '#EEF0F3');
+          if (!sp) return;
+          sp.classList.add('is-pass-through');
+          if (fill) fill.style.transform = 'scaleX(1)';
+          if (pctEl) pctEl.textContent = '100%';
+          if (lblEl) lblEl.textContent = 'Готово';
+          setTimeout(function () {
+            sp.classList.add('is-leaving');
+            setTimeout(function () {
+              if (sp && sp.parentNode) sp.parentNode.removeChild(sp);
+              var st = document.getElementById('tarmaq-splash-style');
+              if (st && st.parentNode) st.parentNode.removeChild(st);
+            }, 300);
+          }, 120);
+        }
+
+        window.__dismissTarmaqSplash = function () {
+          if (closing) return;
+          var wait = Math.max(0, minMs - (Date.now() - t0));
+          if (wait === 0) finishNow();
+          else setTimeout(finishNow, wait);
+        };
+
+        // Если сеть магазина долго отвечает — через 3,6 с плавно уступаем место макету магазина с полоской 95%
+        setTimeout(finishNow, 3600);
+      })();
+    </script>
     <div id="root">
       <style>
         /* Стартовый макет до загрузки JS-бандла (телефоны, ТСД и ПК):
@@ -206,6 +474,8 @@
         var m = navigator.userAgent.match(/Chrome\/(\d+)/);
         var ver = m ? 'Chrome ' + m[1] : 'встроенный браузер';
         var root = document.getElementById('root');
+        var sp = document.getElementById('tarmaq-splash');
+        if (sp && sp.parentNode) sp.parentNode.removeChild(sp);
         root.id = 'root-old-browser';
         var box = '<div style="font-family:sans-serif;max-width:420px;margin:40px auto;padding:20px;line-height:1.45;color:#0F1E36">';
         // Приложение Tarmaq показывает страницы через «Android System WebView», а не через Chrome

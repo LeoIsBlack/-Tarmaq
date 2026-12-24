@@ -1,6 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 
 /**
+ * Плавно завершает стартовый экран загрузки Tarmaq (#tarmaq-splash из index.html),
+ * доводя индикатор до 100 % и освобождая DOM.
+ */
+export function dismissBootSplash(): void {
+  if (typeof window === 'undefined') return;
+  const w = window as Window & { __dismissTarmaqSplash?: () => void };
+  w.__dismissTarmaqSplash?.();
+}
+
+/**
  * Глобальный счётчик сетевых запросов Tarmaq.
  * Быстрые ответы (< 150 мс) не мелькают полоской, а любая долгая загрузка
  * сразу запускает плавную полоску прогресса вверху экрана.
