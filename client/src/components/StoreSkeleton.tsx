@@ -89,6 +89,7 @@ export function InlineListSkeleton({
 }
 
 const ROLE_LOAD_LABELS: Record<Role, string> = {
+  chats: 'Загружаем чаты…',
   home: 'Загружаем витрину и каталог магазина…',
   invoice: 'Готовим кассу и справочник товаров…',
   products: 'Загружаем номенклатуру, цены и остатки…',
@@ -96,13 +97,14 @@ const ROLE_LOAD_LABELS: Record<Role, string> = {
   warehouse: 'Загружаем накладные к выдаче со склада…',
   receiving: 'Загружаем приёмки и поставщиков…',
   labels: 'Готовим шаблоны этикеток и каталог…',
+  stocktake: 'Загружаем ревизии и остатки…',
   owner: 'Считаем сводку и движение товаров…',
   cabinet: 'Загружаем настройки магазина…'
 };
 
-/** Макет главной витрины магазина (поиск + плитки разделов + популярные сервисы) */
+/** Макет главной витрины магазина (поиск + плитки разделов + круглый график + популярные сервисы) */
 function HomeStoreMockup() {
-  const tileCaptions = [58, 50, 46, 62, 52, 60, 50, 56];
+  const tileCaptions = [58, 50, 46, 62, 52, 60, 56, 50, 56];
   return (
     <div className="space-y-3 lg:space-y-4">
       <div className="flex h-12 w-full items-center gap-3 rounded-[14px] bg-surface px-4 lg:h-14 t-ring">
@@ -113,7 +115,7 @@ function HomeStoreMockup() {
       <section className="t-panel px-2 py-3 sm:px-3 lg:py-5">
         <div className="mx-auto flex max-w-[1120px] flex-wrap justify-center gap-y-2.5 lg:gap-y-3">
           {tileCaptions.map((w, i) => (
-            <div key={i} className="w-1/4 flex flex-col items-center gap-2 px-1 py-2">
+            <div key={i} className="w-1/3 sm:w-1/5 flex flex-col items-center gap-2 px-1 py-2">
               <div className="h-[60px] w-[60px] lg:h-[84px] lg:w-[84px] rounded-[18px] lg:rounded-[24px] overflow-hidden">
                 <Skeleton width="100%" height="100%" radius="none" />
               </div>
@@ -123,12 +125,17 @@ function HomeStoreMockup() {
         </div>
       </section>
 
+      <section className="t-panel flex flex-col items-center gap-4 p-4">
+        <Skeleton width="100%" height={36} radius={2} />
+        <Skeleton width={196} height={196} radius="rounded" />
+      </section>
+
       <section className="t-panel px-2 pt-4 pb-3 sm:px-3 lg:pt-5 lg:pb-5 max-[700px]:max-h-none">
         <div className="mb-3 flex justify-center">
           <Skeleton width={168} height={18} radius={1} />
         </div>
         <div className="mx-auto flex max-w-[1120px] flex-wrap justify-center gap-y-2">
-          {tileCaptions.map((w, i) => (
+          {tileCaptions.slice(1).map((w, i) => (
             <div key={i} className="w-1/4 lg:w-[12.5%] flex flex-col items-center gap-2 px-1 py-1.5">
               <div className="h-[60px] w-[60px] rounded-[18px] overflow-hidden">
                 <Skeleton width="100%" height="100%" radius="none" />

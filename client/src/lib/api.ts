@@ -317,6 +317,7 @@ export function subscribeEvents(
 
   const events = [
     'connected',
+    'chat_changed',
     'order_created',
     'order_updated',
     'order_issued',
@@ -325,6 +326,7 @@ export function subscribeEvents(
     'settings_updated',
     'receipts_updated',
     'suppliers_updated',
+    'stocktakes_updated',
     'staff_online',
     'signed_out'
   ];

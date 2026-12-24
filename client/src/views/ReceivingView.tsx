@@ -60,6 +60,7 @@ import { CatalogPickerModal } from '../components/CatalogPickerModal';
 import { formatPhone, useAccess } from '../lib/auth';
 
 interface ReceivingViewProps {
+  isActive?: boolean;
   start?: SectionStart | null;
   receipts: Receipt[];
   suppliers: Supplier[];
@@ -169,6 +170,7 @@ function InlineNumInput({
 }
 
 export function ReceivingView({
+  isActive = true,
   start,
   receipts,
   suppliers,
@@ -482,7 +484,7 @@ export function ReceivingView({
   useBarcodeWedge(
     (code) => void scanToReceipt(code),
     // Пока открыто любое окно поверх приёмки, скан не должен молча добавлять строки под ним
-    Boolean(isEditable && !itemSheetOpen && !receiptForm && !postOpen && !catalogDraft && !pickerOpen)
+    Boolean(isActive && isEditable && !itemSheetOpen && !receiptForm && !postOpen && !catalogDraft && !pickerOpen)
   );
 
   /** Окно «Из каталога»: всё выбранное — одним запросом */
@@ -661,7 +663,7 @@ export function ReceivingView({
     dropIfEmpty();
     setActive(null);
   };
-  useShellPage(active ? active.receipt.receipt_number : null, leaveReceipt);
+  useShellPage(isActive && active ? active.receipt.receipt_number : null, leaveReceipt);
 
   const handleSubmitToOffice = async () => {
     if (!active) return;
@@ -899,7 +901,7 @@ export function ReceivingView({
 
         {/* Панель сканирования и добавления товара */}
         {editable && (
-          <div className="t-toolbar !items-start !justify-start" data-tour="rcpt-scan">
+          <div className="t-toolbar !items-start !justify-start">
             <div className="relative flex-1 xl:flex-none xl:w-[300px] 2xl:w-[360px] min-w-[220px]">
               <ScanLine className="h-4 w-4 text-accent absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -1648,7 +1650,7 @@ export function ReceivingView({
         {/* Итог и главное действие всегда под рукой: листать до конца списка не нужно */}
         {editable && items.length > 0 && (
           <div className="screen-bar lg:sticky lg:bottom-3 lg:z-20">
-            <div className="t-panel sticky-bar px-4 py-3 sm:px-5" data-tour="rcpt-post">
+            <div className="t-panel sticky-bar px-4 py-3 sm:px-5">
               {(missingPrice.length > 0 || missingExpiry.length > 0) && (
                 <div className="mb-2 flex flex-wrap gap-x-4 gap-y-2 text-[13px] font-medium leading-5 text-danger">
                   {missingPrice.length > 0 && (
@@ -1800,7 +1802,7 @@ export function ReceivingView({
   return (
     <div className="space-y-3">
       {/* Число и есть фильтр: нажали — в списке ровно эти приёмки или поставщики с долгом */}
-      <div className={`kpi-strip ${costs ? 'grid-cols-2 lg:grid-cols-4' : 'grid-cols-3'}`} data-tour="recv-kpi">
+      <div className={`kpi-strip ${costs ? 'grid-cols-2 lg:grid-cols-4' : 'grid-cols-3'}`}>
         <KpiCard
           label="Идёт приёмка"
           value={String(kpis.openCnt)}
@@ -1838,7 +1840,7 @@ export function ReceivingView({
         )}
       </div>
 
-      <div className="t-toolbar" data-tour="recv-toolbar">
+      <div className="t-toolbar">
         {costs && (
           <div className="max-lg:w-full">
             <SegmentedControl
@@ -1894,7 +1896,6 @@ export function ReceivingView({
         <button
           type="button"
           onClick={() => (topTab === 'receipts' ? setReceiptForm('new') : setSupplierForm({ open: true, supplier: null }))}
-          data-tour="recv-add"
           className="t-btn-primary"
         >
           <Plus className="h-5 w-5 lg:h-4 lg:w-4" />
@@ -1904,7 +1905,7 @@ export function ReceivingView({
       </div>
 
       {topTab === 'receipts' ? (
-        <div className="t-panel overflow-hidden" data-tour="recv-list">
+        <div className="t-panel overflow-hidden">
           <div className="lg:max-h-[calc(100vh-280px)] lg:overflow-auto">
             <table className="t-table">
               <thead className="max-sm:hidden">

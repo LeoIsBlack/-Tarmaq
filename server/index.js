@@ -8,6 +8,7 @@ import { createApiRouter } from './routes.js';
 import { getLanUrls } from './network.js';
 import { authMiddleware, createAuthRoutes } from './auth.js';
 import { apkDir } from './apk.js';
+import { chatRouter } from './chat/routes.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
@@ -23,6 +24,7 @@ app.use('/api', authMiddleware);
 
 // Real-time Server-Sent Events
 app.get('/api/events', sseHandler);
+app.use('/api/chat', chatRouter());
 
 // REST API
 app.use('/api', createApiRouter(PORT));
@@ -52,11 +54,20 @@ app.use(
 // TARMAQ_CLIENT_DIR — другая сборка интерфейса (для проверок), по умолчанию ../client/dist
 const clientDist = path.resolve(process.env.TARMAQ_CLIENT_DIR || path.join(__dirname, '..', 'client', 'dist'));
 if (fs.existsSync(clientDist)) {
-  app.use(express.static(clientDist));
+  app.use(
+    express.static(clientDist, {
+      setHeaders(res, file) {
+        if (file.endsWith('.html') || file.endsWith('sw.js')) {
+          res.setHeader('Cache-Control', 'no-cache');
+        }
+      }
+    })
+  );
   app.get('/{*splat}', (req, res, next) => {
     if (req.path.startsWith('/api/')) {
       return next();
     }
+    res.setHeader('Cache-Control', 'no-cache');
     res.sendFile(path.join(clientDist, 'index.html'));
   });
 } else {
@@ -83,10 +94,12 @@ app.use((err, req, res, next) => {
   });
 });
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`\n=== Tarmaq Server started on port ${PORT} ===`);
-  console.log(`Local PC:    http://localhost:${PORT}`);
-  const urls = getLanUrls(PORT);
+const server = app.listen(PORT, process.env.TARMAQ_HOST || '0.0.0.0', err => {
+  if (err) throw err;
+  const port = server.address().port;
+  console.log(`\n=== Tarmaq Server started on port ${port} ===`);
+  console.log(`Local PC:    http://localhost:${port}`);
+  const urls = process.env.TARMAQ_HOST ? [] : getLanUrls(port);
   for (const item of urls) {
     console.log(`Phone/Wi-Fi: ${item.url} (${item.interface})`);
   }

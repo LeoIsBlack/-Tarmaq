@@ -6,6 +6,8 @@ export type AccessLevel = 'owner' | 'admin' | 'office' | 'warehouse';
 
 /** Отдельный доступ. Сервер проверяет каждый сам — здесь только чтобы прятать лишнее */
 export type Perm =
+  | 'chat'
+  | 'manage_partners'
   | 'sales'
   | 'warehouse'
   | 'receiving'
@@ -88,16 +90,18 @@ export function wasAccessEnabled(): boolean {
 
 export const AUTH_REQUIRED_EVENT = 'tarmaq:auth-required';
 
-export const ALL_PERMS: Perm[] = ['sales', 'warehouse', 'receiving', 'catalog', 'labels', 'costs', 'prices', 'reports', 'settings', 'staff'];
+export const ALL_PERMS: Perm[] = ['sales', 'warehouse', 'receiving', 'catalog', 'labels', 'costs', 'prices', 'reports', 'settings', 'staff', 'chat', 'manage_partners'];
 
 export const PERM_INFO: Record<Perm, { label: string; hint: string }> = {
+  chat: { label: 'Чаты', hint: 'История компании, отправка сообщений и фотографий' },
+  manage_partners: { label: 'Партнёры', hint: 'Искать компании, принимать заявки и блокировать партнёров. Включает чаты' },
   sales: { label: 'Продажа и заказы', hint: 'Новая продажа, заказы, покупатели и их долги' },
   warehouse: { label: 'Выдача со склада', hint: 'Сборка и выдача заказов по QR' },
   receiving: { label: 'Приёмка', hint: 'Принимать товар от поставщиков' },
-  catalog: { label: 'Товары и остатки', hint: 'Менять карточки, фото, штрихкоды и остатки' },
+  catalog: { label: 'Товары и остатки', hint: 'Менять карточки, фото, штрихкоды и остатки, считать товар в ревизии' },
   labels: { label: 'Печать этикеток', hint: 'Ценники и этикетки со штрихкодом' },
   costs: { label: 'Закуп и прибыль', hint: 'Видеть закупочные цены, себестоимость, прибыль, долги поставщикам' },
-  prices: { label: 'Цены и проведение приёмки', hint: 'Менять цены, проводить приёмку, заводить и удалять товары. Включает «Закуп»' },
+  prices: { label: 'Цены, проведение приёмки и ревизии', hint: 'Менять цены, проводить приёмку и ревизию, заводить и удалять товары. Включает «Закуп»' },
   reports: { label: 'Отчёты', hint: 'Все отчёты и аналитика' },
   settings: { label: 'Настройки магазина', hint: 'Реквизиты, чек, логотип' },
   staff: { label: 'Сотрудники и доступы', hint: 'Добавлять сотрудников и выдавать им доступы, но не больше своих' }
@@ -105,13 +109,13 @@ export const PERM_INFO: Record<Perm, { label: string; hint: string }> = {
 
 export const ROLE_PRESETS: Record<AccessLevel, Perm[]> = {
   owner: [...ALL_PERMS],
-  admin: ['sales', 'warehouse', 'receiving', 'catalog', 'labels', 'costs', 'prices', 'settings', 'staff'],
-  office: ['sales', 'warehouse', 'receiving', 'catalog', 'labels', 'costs', 'prices'],
+  admin: ['sales', 'warehouse', 'receiving', 'catalog', 'labels', 'costs', 'prices', 'settings', 'staff', 'chat', 'manage_partners'],
+  office: ['sales', 'warehouse', 'receiving', 'catalog', 'labels', 'costs', 'prices', 'chat'],
   warehouse: ['warehouse', 'receiving', 'catalog', 'labels']
 };
 
 /** Какой доступ открывает раздел. «Товары» видят все — менять можно по доступам */
-export function sectionsFor(can: (p: Perm) => boolean): Role[] {
+export function sectionsFor(can: (p: Perm) => boolean, signedIn = false): Role[] {
   const out: Role[] = [];
   if (can('sales')) out.push('invoice');
   out.push('products');
@@ -119,6 +123,8 @@ export function sectionsFor(can: (p: Perm) => boolean): Role[] {
   if (can('warehouse')) out.push('warehouse');
   if (can('receiving')) out.push('receiving');
   if (can('labels')) out.push('labels');
+  if (can('catalog')) out.push('stocktake');
+  if (signedIn && can('chat')) out.push('chats');
   if (can('reports')) out.push('owner');
   if (can('settings') || can('staff')) out.push('cabinet');
   return out;

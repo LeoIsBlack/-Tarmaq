@@ -659,9 +659,9 @@ interface KpiCardProps {
  * С onClick — ещё и фильтр, как плитки в «Напоминаниях» iPhone: нажали на число — в списке ровно эти строки.
  */
 /** Длинный список показываем частями: тысячи строк сразу тормозят на ТСД. key — что сейчас отобрано */
-export function useListPart<T>(list: T[], key: string, step = 100) {
-  const [part, setPart] = useState({ key, limit: step });
-  const limit = part.key === key ? part.limit : step;
+export function useListPart<T>(list: T[], key: string, step = 100, initial = step) {
+  const [part, setPart] = useState({ key, limit: initial });
+  const limit = part.key === key ? part.limit : initial;
   return {
     shown: list.length > limit ? list.slice(0, limit) : list,
     rest: Math.max(0, list.length - limit),

@@ -16,6 +16,7 @@ interface CabinetViewProps {
   /** Растёт, когда кто-то из сотрудников открыл или закрыл программу */
   staffKey: number;
   onChangePassword: () => void;
+  onChatProfile?: () => void;
   onOpenReport?: (period: ReportPeriod) => void;
   onOpenOrder?: (order: Order) => void;
   onRefreshAll: () => Promise<void>;
@@ -32,6 +33,7 @@ export function CabinetView({
   androidApp,
   staffKey,
   onChangePassword,
+  onChatProfile,
   onOpenReport,
   onOpenOrder,
   onRefreshAll,
@@ -71,6 +73,7 @@ export function CabinetView({
                   </div>
                 </div>
               </div>
+              {onChatProfile && <LinkRow label="Профиль компании в чатах" onClick={onChatProfile} />}
               <LinkRow label="Сменить пароль" onClick={onChangePassword} />
               <button type="button" onClick={auth.logout} className="form-more text-accent">
                 Сменить сотрудника

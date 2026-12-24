@@ -1,12 +1,15 @@
 import { useEffect } from 'react';
 import { Command } from 'cmdk';
+import { ChatBeta } from '../chat/ChatBeta';
 import {
   BarChart3,
+  ClipboardCheck,
   ClipboardList,
   FilePlus2,
   FileText,
   Package,
   PackageCheck,
+  MessagesSquare,
   Search,
   Tag,
   Truck,
@@ -124,6 +127,8 @@ export function CommandPalette({
                 { role: 'warehouse' as Role, label: 'Выдача со склада', hint: 'Alt+4', icon: PackageCheck },
                 { role: 'receiving' as Role, label: 'Приёмка и поставщики', hint: 'Alt+5', icon: Truck },
                 { role: 'labels' as Role, label: 'Печать этикеток', hint: 'Alt+6', icon: Tag },
+                { role: 'stocktake' as Role, label: 'Ревизия', hint: 'Alt+9', icon: ClipboardCheck },
+                { role: 'chats' as Role, label: 'Чаты и партнёры', hint: 'Alt+C', icon: MessagesSquare },
                 { role: 'owner' as Role, label: 'Отчёты', hint: 'Alt+7', icon: BarChart3 },
                 { role: 'cabinet' as Role, label: 'Кабинет: сотрудники и настройки', hint: 'Alt+8', icon: IdCard }
               ]
@@ -140,6 +145,7 @@ export function CommandPalette({
                     <div className="flex items-center gap-2.5 min-w-0">
                       <Icon className="h-4 w-4 shrink-0" />
                       <span className="font-medium truncate">{nav.label}</span>
+                      {nav.role === 'chats' && <ChatBeta />}
                     </div>
                     <span className="kbd-chip-light hidden sm:inline-flex shrink-0">{nav.hint}</span>
                   </Command.Item>

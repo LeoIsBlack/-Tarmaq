@@ -1,18 +1,15 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import {
-  AlertCircle,
-  AlertTriangle,
+  ArrowUp,
   BarChart3,
-  CheckCircle2,
   ChevronLeft,
+  ClipboardCheck,
   ClipboardList,
   Ellipsis,
   FilePlus2,
-  GraduationCap,
   House,
   IdCard,
-  Info,
   KeyRound,
   LogOut,
   Package,
@@ -38,6 +35,7 @@ import type {
   Role,
   SectionStart,
   Settings,
+  Stocktake,
   Supplier,
   ToastMessage
 } from './types';
@@ -60,34 +58,49 @@ import {
   saveCatalogToIdb
 } from './lib/db';
 import { DigitalPassView } from './components/DigitalPassView';
+import { MessagesSquare } from 'lucide-react';
+import { chatRefresh, useChatStatus } from './lib/chat';
+import { ChatBeta } from './components/chat/ChatBeta';
+import { NavIcon } from './components/NavIcon';
+import { ToastIcon } from './components/ToastIcon';
 import { AppBootSkeleton, StoreSectionSkeleton, TopLoadBar } from './components/StoreSkeleton';
 import { TarmaqLogo, TarmaqMark } from './components/TarmaqLogo';
 import { ConfirmHost, chooseDialog } from './components/ConfirmDialog';
 import { BarcodeScannerModal } from './components/BarcodeScannerModal';
 import { ProductPeek } from './components/ProductPeek';
 import { passScan, useBarcodeWedge } from './hooks/useBarcodeWedge';
+import { useTabPager } from './hooks/useTabSwipe';
+import { haptic } from './lib/haptics';
 import { feedbackError, feedbackOk } from './lib/feedback';
 import { barcodeError, normalizeBarcode } from './lib/limits';
 import { looksLikeOrderCode } from './lib/scan';
+import { fetchStocktakes, resumeStocktake, stocktakeChanged } from './lib/stocktake';
 import { HomeView } from './views/HomeView';
 import { SellerView, type SaleDraft } from './views/SellerView';
 import { ProductsView } from './views/ProductsView';
 import { OfficeView } from './views/OfficeView';
 import { WarehouseView } from './views/WarehouseView';
 import { ReceivingView } from './views/ReceivingView';
+import { StocktakeView } from './views/StocktakeView';
 import { CabinetView } from './views/CabinetView';
 import { ReportsPanel } from './components/ReportsPanel';
 import { LabelPrintPanel } from './components/LabelPrintPanel';
-import { FULL_PROCESS_TOUR, TOURS, Tour, hasHints } from './components/Tour';
 import { CommandPalette } from './components/ui21st/CommandPalette';
 import { LoginScreen } from './components/LoginScreen';
 import { CredentialsScreen, PasswordModal } from './components/CredentialsForm';
 import { formatPhone } from './lib/auth';
 
-type Toast = ToastMessage & { leaving?: boolean; action?: { label: string; run: () => void } };
+/** Сколько висит уведомление, которое можно отменить; столько же идёт отсчёт на его значке */
+const UNDO_MS = 6000;
+type Toast = ToastMessage & {
+  leaving?: boolean;
+  action?: { label: string; run: () => void };
+  /** Новый показ — новое число: значок рисуется заново, даже если карточка та же */
+  turn: number;
+};
 import { isNativeApp, nativeAppInfo, openAppSettings } from './lib/native';
 import { setHomeBack, useOpenPage } from './lib/back';
-import { captureIosPage, iosBack, iosHomeScroll, useIosNavigation } from './lib/iosNavigation';
+import { captureIosPage, iosBack, iosHomeScroll, isHomeTabTransition, useIosNavigation } from './lib/iosNavigation';
 import {
   ACCESS_LABELS,
   AUTH_REQUIRED_EVENT,
@@ -107,7 +120,8 @@ import {
   type StaffMember
 } from './lib/auth';
 
-const WELCOME_OFFER_KEY = 'tarmaq.welcomeOfferSeen';
+
+const ChatsView = lazy(() => import('./views/ChatsView').then(m => ({ default: m.ChatsView })));
 
 // Нижнее меню телефона: столько колонок, сколько в нём кнопок (не больше пяти, как в iOS)
 const MAX_TABS = 5;
@@ -118,9 +132,142 @@ const TAB_COLS: Record<number, string> = {
   4: 'grid-cols-4',
   5: 'grid-cols-5'
 };
-// Подложка выбранной кнопки: ширина одной кнопки и сдвиг на её номер (полные имена классов — их ищет Tailwind)
+// Подложка выбранной кнопки: ширина одной кнопки (сдвиг задаётся GPU transform в useTabPager)
 const PILL_WIDTH: Record<number, string> = { 1: 'w-full', 2: 'w-1/2', 3: 'w-1/3', 4: 'w-1/4', 5: 'w-1/5' };
-const PILL_SHIFT = ['translate-x-0', 'translate-x-full', 'translate-x-[200%]', 'translate-x-[300%]', 'translate-x-[400%]'];
+
+const MOBILE_SHELL_QUERY = '(max-width: 1023.98px)';
+function useIsMobileShell(): boolean {
+  const [mobile, setMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia(MOBILE_SHELL_QUERY).matches : false
+  );
+  useEffect(() => {
+    const mq = window.matchMedia(MOBILE_SHELL_QUERY);
+    const onChange = () => setMobile(mq.matches);
+    onChange();
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  return mobile;
+}
+
+interface PagerPaneContentProps {
+  sectionRole: Role;
+  isActive: boolean;
+  start: SectionStart | null;
+  allowedSections: Role[];
+  homeBadges: { cart: number; orders: number; warehouse: number; receiving: number; stocktake: number; chats: number };
+  orders: Order[];
+  ordersReady: boolean;
+  products: Product[];
+  clients: Client[];
+  clientPrices: ClientPrice[];
+  settings: Settings;
+  receipts: Receipt[];
+  suppliers: Supplier[];
+  online: boolean;
+  homeOnline: boolean;
+  quickAddSignal: { product: Product; nonce: number } | null;
+  saleDraft: MutableRefObject<SaleDraft | null>;
+  onClientsChanged: () => Promise<void>;
+  onProductsChanged: () => Promise<void>;
+  onOrdersChanged: () => Promise<void>;
+  onOfflineQueued: () => void;
+  onOrderSubmitting: (offlineId: string) => void;
+  onPrintLabels: (items: { productId: number; qty: number }[]) => void;
+  onOpenRole: (r: Role, start?: SectionStart) => void;
+  onScan: () => void;
+  onSearch: () => void;
+  onNotify: (type: ToastMessage['type'], title: string, detail?: string, action?: { label: string; run: () => void }) => void;
+}
+
+const PagerPaneContent = memo(function PagerPaneContent(p: PagerPaneContentProps) {
+  switch (p.sectionRole) {
+    case 'home':
+      return (
+        <HomeView
+          isActive={p.isActive}
+          allowed={p.allowedSections}
+          badges={p.homeBadges}
+          orders={p.orders}
+          ordersReady={p.ordersReady}
+          products={p.products}
+          online={p.homeOnline}
+          onOpen={p.onOpenRole}
+          onScan={p.onScan}
+          onSearch={p.onSearch}
+        />
+      );
+    case 'invoice':
+      return (
+        <SellerView
+          isActive={p.isActive}
+          products={p.products}
+          clients={p.clients}
+          clientPrices={p.clientPrices}
+          settings={p.settings}
+          online={p.online}
+          quickAddSignal={p.quickAddSignal}
+          draft={p.saleDraft}
+          onClientsChanged={p.onClientsChanged}
+          onProductsChanged={p.onProductsChanged}
+          onOrdersChanged={p.onOrdersChanged}
+          onOfflineQueued={p.onOfflineQueued}
+          onOrderSubmitting={p.onOrderSubmitting}
+          onNotify={p.onNotify}
+        />
+      );
+    case 'products':
+      return (
+        <ProductsView
+          isActive={p.isActive}
+          start={p.start}
+          products={p.products}
+          onRefreshAll={p.onProductsChanged}
+          onNotify={p.onNotify}
+        />
+      );
+    case 'office':
+      return (
+        <OfficeView
+          isActive={p.isActive}
+          start={p.start}
+          orders={p.orders}
+          clients={p.clients}
+          products={p.products}
+          clientPrices={p.clientPrices}
+          settings={p.settings}
+          onRefreshAll={p.onProductsChanged}
+          onNotify={p.onNotify}
+        />
+      );
+    case 'warehouse':
+      return (
+        <WarehouseView
+          isActive={p.isActive}
+          start={p.start}
+          orders={p.orders}
+          settings={p.settings}
+          onRefreshAll={p.onProductsChanged}
+          onNotify={p.onNotify}
+        />
+      );
+    case 'receiving':
+      return (
+        <ReceivingView
+          isActive={p.isActive}
+          start={p.start}
+          receipts={p.receipts}
+          suppliers={p.suppliers}
+          products={p.products}
+          onRefreshAll={p.onProductsChanged}
+          onPrintLabels={p.onPrintLabels}
+          onNotify={p.onNotify}
+        />
+      );
+    default:
+      return null;
+  }
+});
 
 const DEFAULT_SETTINGS: Settings = {
   company_name: 'ТОО «Tarmaq ОптБаза»',
@@ -223,21 +370,39 @@ function AuthGate() {
 function MainApp() {
   const acc = useAccess();
   const authActions = useAuthActions();
-  const allowedSections = useMemo(() => sectionsFor(acc.can), [acc]);
+  const allowedSections = useMemo(() => sectionsFor(acc.can, Boolean(acc.staff)), [acc]);
+  const chat = useChatStatus(allowedSections.includes('chats'));
   const canOpen = useCallback((r: Role) => r === 'home' || allowedSections.includes(r), [allowedSections]);
+  const isMobileShell = useIsMobileShell();
   // Где мы: раздел и что в нём сразу открыть. visit растёт, когда нужно открыть раздел заново на новом месте
-  const [place, setPlace] = useState<{ role: Role; start: SectionStart | null; visit: number }>({ role: 'home', start: null, visit: 0 });
+  const [place, setPlace] = useState<{ role: Role; from?: Role; start: SectionStart | null; visit: number; fromHome?: boolean; wasHomeFlow?: boolean }>({ role: 'home', start: null, visit: 0 });
   const role = place.role;
+  const pageRef = useRef<HTMLDivElement>(null);
+  const pagerRef = useRef<HTMLDivElement>(null);
+  const paneRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const homeScrollRef = useRef(0);
+  const pillRef = useRef<HTMLSpanElement>(null);
+  const navRef = useRef<HTMLElement>(null);
+  const [tabStartNonce, setTabStartNonce] = useState<Partial<Record<Role, number>>>({});
+  const [tabStarts, setTabStarts] = useState<Partial<Record<Role, SectionStart | null>>>({});
   const [quickAddSignal, setQuickAddSignal] = useState<{ product: Product; nonce: number } | null>(null);
   /** Начатая накладная: живёт, пока приложение открыто, даже если из «Продажи» вышли */
   const saleDraft = useRef<SaleDraft | null>(null);
   // Все переходы идут через проверку: склад не откроет отчёты ни из меню, ни по Alt+7, ни из поиска
   const setRole = useCallback(
-    (r: Role, start: SectionStart | null = null) => {
+    (r: Role, start: SectionStart | null = null, opts?: { fromHome?: boolean }) => {
       if (!canOpen(r)) return;
-      if (r !== 'home') captureIosPage('home');
+      if (r !== 'home') {
+        if (paneRefs.current[0]) homeScrollRef.current = paneRefs.current[0].scrollTop;
+        captureIosPage('home');
+      }
       setQuickAddSignal(null);
-      setPlace((p) => ({ role: r, start, visit: start ? p.visit + 1 : p.visit }));
+      const nextFromHome = r !== 'home' && Boolean(opts?.fromHome);
+      if (start) {
+        setTabStarts((prev) => ({ ...prev, [r]: start }));
+        setTabStartNonce((prev) => ({ ...prev, [r]: (prev[r] ?? 0) + 1 }));
+      }
+      setPlace((p) => ({ role: r, from: p.role, start, visit: start ? p.visit + 1 : p.visit, fromHome: nextFromHome, wasHomeFlow: p.fromHome }));
     },
     [canOpen]
   );
@@ -250,15 +415,6 @@ function MainApp() {
   /** Меняем число, чтобы подключиться заново прямо сейчас, а не когда браузер решит сам */
   const [liveKey, setLiveKey] = useState(0);
   const [loading, setLoading] = useState<boolean>(true);
-  const [tourMode, setTourMode] = useState<'none' | 'full' | 'section'>('none');
-  const [tourMenuOpen, setTourMenuOpen] = useState(false);
-  const [welcomeOfferOpen, setWelcomeOfferOpen] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(WELCOME_OFFER_KEY) !== '1';
-    } catch {
-      return false;
-    }
-  });
   const [commandOpen, setCommandOpen] = useState(false);
   const [labelPreselect, setLabelPreselect] = useState<{ items: { productId: number; qty: number }[]; nonce: number } | null>(
     null
@@ -266,24 +422,13 @@ function MainApp() {
   // Накладные, оформленные на этом устройстве (по offline_id): о них продавец уже знает, второе уведомление не нужно
   const ownOrderIds = useRef(new Set<string>());
 
-  const dismissWelcomeOffer = useCallback(() => {
-    setWelcomeOfferOpen(false);
-    try {
-      localStorage.setItem(WELCOME_OFFER_KEY, '1');
-    } catch {
-      /* ignore */
-    }
-  }, []);
-
-  const closeTour = useCallback(() => {
-    setTourMode('none');
-  }, []);
-
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [products, setProducts] = useState<Product[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
   const [clientPrices, setClientPrices] = useState<ClientPrice[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  // Заказы без связи не хранятся: пока сервер не ответил, пустой список не значит «заказов нет»
+  const [ordersReady, setOrdersReady] = useState(false);
   const [receipts, setReceipts] = useState<Receipt[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [networkUrls, setNetworkUrls] = useState<NetworkUrl[]>([]);
@@ -317,11 +462,11 @@ function MainApp() {
       const last = live[live.length - 1];
       const id = last && quiet(last.type) && quiet(type) ? last.id : `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const keep = live.filter((t) => t.id !== id && !quiet(t.type) && (t.title !== title || t.detail !== detail)).slice(-1);
-      putToasts([...keep, { id, type, title, detail, action }]);
+      putToasts([...keep, { id, type, title, detail, action, turn: Date.now() }]);
       window.clearTimeout(toastTimers.current.get(id));
       toastTimers.current.set(
         id,
-        window.setTimeout(() => dismissToast(id), action ? 6000 : quiet(type) ? 3200 : 5000)
+        window.setTimeout(() => dismissToast(id), action ? UNDO_MS : quiet(type) ? 3200 : 5000)
       );
     },
     [dismissToast, putToasts]
@@ -343,8 +488,10 @@ function MainApp() {
       setAndroidApp(boot.androidApp ?? null);
       setLanOrigin(boot.networkUrls[0]?.url);
       setOrders(ordRes.orders);
+      setOrdersReady(true);
       setReceipts(recRes.receipts);
       setSuppliers(supRes.suppliers);
+      setLoading(false);
       await saveCatalogToIdb({
         settings: boot.settings,
         products: boot.products,
@@ -362,6 +509,7 @@ function MainApp() {
     try {
       const ordRes = await apiFetch<{ orders: Order[] }>('/api/orders');
       setOrders(ordRes.orders);
+      setOrdersReady(true);
     } catch {
       // ignore offline
     }
@@ -419,6 +567,7 @@ function MainApp() {
       setOnline(true);
       setLiveKey((k) => k + 1);
       syncOfflineOrders();
+      resumeStocktake();
       loadBootstrap();
     };
     const handleOffline = () => {
@@ -432,6 +581,34 @@ function MainApp() {
       window.removeEventListener('offline', handleOffline);
     };
   }, [loadBootstrap, syncOfflineOrders]);
+
+  // Список ревизий — для раздела и кружка на значке
+  const [stocktakes, setStocktakes] = useState<Stocktake[] | null>(null);
+  const seesStocktakes = allowedSections.includes('stocktake');
+  /** false — связи нет, остаётся прежний список */
+  const refreshStocktakes = useCallback(async () => {
+    if (!seesStocktakes) return false;
+    try {
+      setStocktakes(await fetchStocktakes());
+      return true;
+    } catch {
+      return false;
+    }
+  }, [seesStocktakes]);
+  useEffect(() => {
+    void refreshStocktakes();
+    // Сканы, которые не успели уйти, пока программу не закрыли
+    if (seesStocktakes) resumeStocktake();
+  }, [refreshStocktakes, seesStocktakes]);
+  // Каждый скан в ревизии — тоже событие, а список считается по всем ревизиям: не чаще раза в 4 с
+  const stocktakesTimer = useRef(0);
+  const scheduleStocktakes = useCallback(() => {
+    if (stocktakesTimer.current) return;
+    stocktakesTimer.current = window.setTimeout(() => {
+      stocktakesTimer.current = 0;
+      void refreshStocktakes();
+    }, 4000);
+  }, [refreshStocktakes]);
 
   // На складе каждый скан — событие. Перечитываем данные не чаще раза в 400 мс, а не на каждый скан.
   const reloadTimer = useRef<number | null>(null);
@@ -453,7 +630,9 @@ function MainApp() {
     let lost = false;
     const unsubscribe = subscribeEvents(
       (eventType, data) => {
-        if (eventType === 'order_created') {
+        if (eventType === 'chat_changed' || eventType === 'connected') {
+          chatRefresh();
+        } else if (eventType === 'order_created') {
           const num = String(data.orderNumber || '');
           if (num && !ownOrderIds.current.has(String(data.offlineId || ''))) {
             const payLabel: Record<string, string> = { paid: 'оплачена', debt: 'в долг', partial: 'частично оплачена', unpaid: 'ждёт оплаты' };
@@ -480,6 +659,9 @@ function MainApp() {
           eventType === 'suppliers_updated'
         ) {
           scheduleReload();
+        } else if (eventType === 'stocktakes_updated') {
+          stocktakeChanged(Number(data.stocktakeId), Number(data.rev));
+          scheduleStocktakes();
         } else if (eventType === 'staff_online') {
           setStaffKey((k) => k + 1);
         } else if (eventType === 'signed_out') {
@@ -493,12 +675,14 @@ function MainApp() {
           // Пока связи не было, могли что-то продать и принять: отправляем своё и перечитываем
           void syncOfflineOrders();
           scheduleReload();
+          resumeStocktake();
+          scheduleStocktakes();
         }
         lost = !connected;
       }
     );
     return unsubscribe;
-  }, [scheduleReload, syncOfflineOrders, notify, liveKey, recheckAccess]);
+  }, [scheduleReload, scheduleStocktakes, syncOfflineOrders, notify, liveKey, recheckAccess]);
 
   // Телефон или ТСД полежал в кармане с погасшим экраном: сразу показываем свежие остатки
   useEffect(() => {
@@ -508,13 +692,15 @@ function MainApp() {
       else if (hiddenAt && Date.now() - hiddenAt > 30_000 && navigator.onLine) {
         setLiveKey((k) => k + 1);
         scheduleReload();
+        resumeStocktake();
+        scheduleStocktakes();
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, [scheduleReload]);
+  }, [scheduleReload, scheduleStocktakes]);
 
-  // Global cross-module shortcuts: F2 from any module opens New Invoice; Alt+1..8 switches modules, Alt+0 — home
+  // Global cross-module shortcuts: F2 from any module opens New Invoice; Alt+1..9 switches modules, Alt+0 — home
   useEffect(() => {
     const onGlobalKey = (e: KeyboardEvent) => {
       if (e.key === 'F2' && role !== 'invoice') {
@@ -532,7 +718,9 @@ function MainApp() {
           '5': 'receiving',
           '6': 'labels',
           '7': 'owner',
-          '8': 'cabinet'
+          '8': 'cabinet',
+          '9': 'stocktake',
+          c: 'chats'
         };
         if (map[e.key]) {
           e.preventDefault();
@@ -556,6 +744,7 @@ function MainApp() {
     () => receipts.filter((r) => r.status === 'open' || r.status === 'review').length,
     [receipts]
   );
+  const activeStocktakesCount = (stocktakes ?? []).filter((s) => s.status === 'open' || s.status === 'review').length;
 
   type NavItem = {
     key: Role;
@@ -616,6 +805,17 @@ function MainApp() {
       hotkey: 'Alt+6'
     },
     {
+      key: 'stocktake',
+      label: 'Ревизия',
+      shortLabel: 'Ревизия',
+      icon: ClipboardCheck,
+      badge: activeStocktakesCount || undefined,
+      hotkey: 'Alt+9'
+    },
+    {
+      key: 'chats', label: 'Чаты', shortLabel: 'Чаты', icon: MessagesSquare, badge: chat.unread || undefined, hotkey: 'Alt+C'
+    },
+    {
       key: 'owner',
       label: 'Отчёты',
       shortLabel: 'Отчёты',
@@ -641,8 +841,10 @@ function MainApp() {
   const tabCount = tabItems.length + (scanTab ? 1 : 0);
   const scanAt = 2;
   const inTabs = tabItems.some((n) => n.key === role);
+  const inHomeFlow = isMobileShell && Boolean(place.fromHome) && role !== 'home';
+  const asTab = inTabs && !inHomeFlow;
   // Раздел открыт с главного экрана — внизу подсвечена «Главная»
-  const activeIdx = Math.max(0, tabItems.findIndex((n) => n.key === role));
+  const activeIdx = asTab ? Math.max(0, tabItems.findIndex((n) => n.key === role)) : 0;
   const activeTab = scanTab && activeIdx >= scanAt ? activeIdx + 1 : activeIdx;
   const hiddenBadge = navItems.filter((n) => !tabItems.includes(n)).reduce((sum, n) => sum + (n.badge || 0), 0);
 
@@ -666,18 +868,33 @@ function MainApp() {
   }, [sseConnected, online]);
   const statusIssue = !online || connectSlow;
 
+  // Нажали на раздел, который уже открыт: возврат к списку, а из списка — наверх, как в iOS
+  const openPage = useOpenPage();
+  const chatOpen = role === 'chats' && Boolean(openPage);
+  const pagerMounted = isMobileShell && !(loading && products.length === 0);
+  const showPager = pagerMounted && asTab && !chatOpen;
+  const swipeEnabled = showPager && !openPage && !scanOpen && !commandOpen && !peek;
+  const isHomeTab = !inHomeFlow && !place.wasHomeFlow && isHomeTabTransition(place.from, role);
+  useIosNavigation(role, openPage, inHomeFlow);
+
   // Шапка: пока страница наверху — её не видно; начали листать — матовая полоса,
   // а на телефоне крупный заголовок, уйдя под неё, появляется в ней коротким
   const headerRef = useRef<HTMLElement>(null);
   const largeTitleRef = useRef<HTMLHeadingElement>(null);
   const [scrolled, setScrolled] = useState(false);
   const [titleUnder, setTitleUnder] = useState(false);
+  const [showScrollTop, setShowScrollTop] = useState(false);
   useEffect(() => {
     let raf = 0;
+    const scroller = showPager ? paneRefs.current[activeIdx] : null;
     const measure = () => {
       raf = 0;
-      setScrolled(window.scrollY > 2);
-      const t = largeTitleRef.current;
+      const y = scroller ? scroller.scrollTop : window.scrollY;
+      setScrolled(y > 2);
+      setShowScrollTop(y > 480);
+      const t = scroller
+        ? scroller.querySelector<HTMLElement>('h1[data-pane-title]')
+        : largeTitleRef.current;
       const h = headerRef.current;
       setTitleUnder(
         Boolean(t && h && t.offsetParent !== null && t.getBoundingClientRect().bottom <= h.getBoundingClientRect().bottom + 2)
@@ -687,34 +904,112 @@ function MainApp() {
       if (!raf) raf = window.requestAnimationFrame(measure);
     };
     measure();
-    window.addEventListener('scroll', onScroll, { passive: true });
+    const target: EventTarget = scroller || window;
+    target.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', onScroll);
     return () => {
-      window.removeEventListener('scroll', onScroll);
+      target.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', onScroll);
       if (raf) window.cancelAnimationFrame(raf);
     };
-  }, []);
-  // При возврате главная должна совпадать с тем, что было видно под сдвигаемой страницей.
+  }, [showPager, activeIdx, role, openPage]);
+
+  // Синхронизируем положение pill-индикатора после смены activeTab/tabCount
+  useLayoutEffect(() => {
+    const pill = pillRef.current;
+    if (!pill) return;
+    pill.style.transform = `translate3d(${activeTab * 100}%, 0, 0)`;
+  }, [activeTab, tabCount]);
+
+  // При возврате восстанавливаем прокрутку (в pager-режиме у каждой вкладки свой независимый scrollTop!)
   const firstRole = useRef(true);
+  const prevShowPagerRef = useRef(showPager);
   useLayoutEffect(() => {
     setAccountMenuOpen(false);
-    setTourMenuOpen(false);
+    if (showPager && !prevShowPagerRef.current && paneRefs.current[0]) {
+      paneRefs.current[0].scrollTop = homeScrollRef.current;
+    }
+    prevShowPagerRef.current = showPager;
     if (firstRole.current) {
       firstRole.current = false;
       return;
     }
-    window.scrollTo(0, role === 'home' ? iosHomeScroll() : 0);
-  }, [role]);
+    if (!showPager) {
+      window.scrollTo(0, role === 'home' ? iosHomeScroll() : 0);
+    }
+  }, [role, showPager]);
 
-  // Нажали на раздел, который уже открыт: возврат к списку, а из списка — наверх, как в iOS
-  const openPage = useOpenPage();
-  useIosNavigation(role, openPage);
-  const goSection = (key: typeof role) => {
-    if (key !== role) setRole(key);
-    else if (openPage) openPage.onBack();
+  const tabPager = useTabPager({
+    pagerRef,
+    paneRefs,
+    pillRef,
+    navRef,
+    tabs: tabItems,
+    activeIndex: asTab ? activeIdx : -1,
+    scanTab,
+    scanAt,
+    mounted: pagerMounted,
+    enabled: swipeEnabled,
+    onCommitIndex: (nextIdx) => {
+      const target = tabItems[nextIdx];
+      if (target) setRole(target.key);
+    },
+    onRefresh: async () => {
+      await Promise.all([loadBootstrap(), syncOfflineOrders()]);
+    }
+  });
+
+  const scrollCurrentToTop = () => {
+    if (showPager) paneRefs.current[activeIdx]?.scrollTo({ top: 0, behavior: 'smooth' });
     else window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  const goSection = (key: typeof role) => {
+    if (key === 'home' && role !== 'home' && !asTab) {
+      haptic('tick');
+      iosBack(() => setRole('home'));
+    } else if (key !== role || inHomeFlow) {
+      haptic('tick');
+      const targetIdx = tabItems.findIndex((n) => n.key === key);
+      if (showPager && !openPage && targetIdx >= 0) {
+        tabPager.animateTo(targetIdx);
+      } else {
+        setRole(key);
+      }
+    } else if (openPage) {
+      openPage.onBack();
+    } else {
+      scrollCurrentToTop();
+    }
+  };
+
+  const handleOpenRole = useCallback((r: Role, start?: SectionStart) => setRole(r, start, { fromHome: true }), [setRole]);
+  const handleOpenScan = useCallback(() => setScanOpen(true), []);
+  const handleOpenSearch = useCallback(() => setCommandOpen(true), []);
+  const handleOfflineQueued = useCallback(async () => {
+    setOfflineCount(await getOfflineQueueCountIdb());
+  }, []);
+  const handleOrderSubmitting = useCallback((offlineId: string) => {
+    ownOrderIds.current.add(offlineId);
+  }, []);
+  const handlePrintLabels = useCallback(
+    (items: { productId: number; qty: number }[]) => {
+      setLabelPreselect({ items, nonce: Date.now() });
+      setRole('labels');
+    },
+    [setRole]
+  );
+  const homeBadges = useMemo(
+    () => ({
+      cart: cartLines,
+      orders: newOrdersCount,
+      warehouse: readyOrdersCount,
+      receiving: activeReceiptsCount,
+      stocktake: activeStocktakesCount,
+      chats: chat.unread
+    }),
+    [cartLines, newOrdersCount, readyOrdersCount, activeReceiptsCount, activeStocktakesCount, chat.unread]
+  );
 
   const handleQuickAddFromPalette = useCallback(
     (product: Product) => {
@@ -781,7 +1076,7 @@ function MainApp() {
     else if (acc.canPrice) setRole('products', { code: clean });
     else notify('info', 'Такого товара нет в каталоге', `Штрихкод ${clean}. Новый товар заводится через «Приёмку»`);
   };
-  useBarcodeWedge(lookUp, role === 'home' && tourMode === 'none');
+  useBarcodeWedge(lookUp, role === 'home');
 
   // Кнопка «Скан» внизу: код получает открытый раздел (в «Продаже» — накладная), как от ручного сканера
   const onScanned = (code: string) => {
@@ -792,13 +1087,18 @@ function MainApp() {
     <button
       key="scan"
       type="button"
-      data-tour="scan"
-      onClick={() => setScanOpen(true)}
-      aria-label="Скан"
-      className="tab-press flex h-16 min-w-0 cursor-pointer items-center justify-center"
+      onClick={() => {
+        haptic('tap');
+        setScanOpen(true);
+      }}
+      aria-label="Скан штрихкода или QR"
+      className="tab-press relative z-10 flex h-16 min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5"
     >
-      <span className="flex h-[52px] w-[52px] items-center justify-center rounded-full bg-accent text-white">
-        <ScanBarcode className="h-[26px] w-[26px]" strokeWidth={2} />
+      <span className="scan-tab-orb flex h-[32px] w-[44px] items-center justify-center rounded-[12px] bg-accent text-white">
+        <ScanBarcode className="h-[19px] w-[19px]" strokeWidth={2.1} />
+      </span>
+      <span className="truncate max-w-full px-0.5 text-[11px] font-semibold leading-tight text-accent">
+        Скан
       </span>
     </button>
   );
@@ -815,48 +1115,10 @@ function MainApp() {
   const statusChipClass =
     'inline-flex items-center gap-1.5 min-h-11 rounded-full bg-surface px-3 text-[13px] font-semibold text-ink t-ring';
 
-  const canTourAll = acc.can('sales');
-  // Смотрим, есть ли о чём подсказать, только когда открыто меню
-  const canTourHere = (tourMenuOpen || accountMenuOpen) && hasHints(role);
-  const startTour = (mode: 'full' | 'section') => {
-    setTourMenuOpen(false);
-    setAccountMenuOpen(false);
-    if (mode === 'full') {
-      dismissWelcomeOffer();
-      // Путь товара идёт по спискам разделов: открытую накладную или приёмку закрываем
-      openPage?.onBack();
-    }
-    setTourMode(mode);
-  };
   const menuRow =
     'w-full text-left rounded-[10px] px-3 min-h-11 py-2 hover:bg-fill cursor-pointer flex items-center gap-3 text-[15px] font-medium text-ink';
-  const tourRows = (
-    <>
-      {canTourAll && (
-        <button type="button" onClick={() => startTour('full')} className={menuRow}>
-          <GraduationCap className="h-[18px] w-[18px] text-accent" />
-          <span className="min-w-0">
-            <span className="block">Обучение: весь процесс</span>
-            <span className="block text-[12px] font-normal text-muted">От приёмки до выдачи по QR, за минуту</span>
-          </span>
-        </button>
-      )}
-      {canTourHere && (
-        <button type="button" onClick={() => startTour('section')} className={menuRow}>
-          <Info className="h-[18px] w-[18px] text-muted" />
-          <span className="min-w-0">
-            <span className="block">Подсказки по этому экрану</span>
-            <span className="block text-[12px] font-normal text-muted truncate">«{activeNav.label}»</span>
-          </span>
-        </button>
-      )}
-      {!canTourAll && !canTourHere && (
-        <div className="px-3 py-2.5 text-[14px] leading-snug text-muted">Подсказки есть в начале раздела. Нажмите «Назад» и откройте их там.</div>
-      )}
-    </>
-  );
-  // Меню профиля: кто вошёл, связь, обучение (на телефоне), пароль, смена сотрудника
-  const accountMenu = (withTour: boolean) => (
+  // Меню профиля: кто вошёл, связь, пароль, смена сотрудника
+  const accountMenu = () => (
     <>
       <div className="fixed inset-0 z-30" onClick={() => setAccountMenuOpen(false)} />
       <div className="select-pop absolute right-0 top-[calc(100%+8px)] z-40 w-[min(18rem,calc(100vw-24px))] t-popover p-1.5">
@@ -885,8 +1147,6 @@ function MainApp() {
             </button>
           </>
         )}
-        {withTour && (canTourAll || canTourHere) && <div className="border-t border-line my-1" />}
-        {withTour && tourRows}
         {(acc.staff || inApp) && <div className="border-t border-line my-1" />}
         {acc.staff && (
           <button
@@ -933,21 +1193,9 @@ function MainApp() {
   const staffInitial = acc.staff ? acc.staff.name.trim().charAt(0).toUpperCase() : '';
 
   return (
-    <div id="app-shell" className="min-h-screen bg-fill lg:pl-[88px] xl:pl-64">
+    <div id="app-shell" data-home-tab={isHomeTab || undefined} className="min-h-screen bg-fill lg:pl-[88px] xl:pl-64">
       <TopLoadBar active={loading} />
       <ConfirmHost />
-      {tourMode === 'full' && (
-        <Tour
-          key="full-process"
-          steps={FULL_PROCESS_TOUR.filter((st) => !st.role || allowedSections.includes(st.role))}
-          currentRole={role}
-          onNavigate={(r) => setRole(r)}
-          onClose={closeTour}
-        />
-      )}
-      {tourMode === 'section' && TOURS[role] && (
-        <Tour key={`sec-${role}`} steps={TOURS[role]} currentRole={role} onClose={closeTour} />
-      )}
 
       {/* Боковое меню лежит на бетоне, без своей подложки: на виду только работа.
           1024–1279 px — узкая колонка «значок над подписью», шире — полные названия */}
@@ -963,9 +1211,9 @@ function MainApp() {
           </div>
           <div className="hidden xl:block px-5 -mt-1 mb-4 text-[13px] text-muted truncate">{settings.company_name}</div>
 
-          <nav className="px-2 xl:px-3 space-y-1 overflow-y-auto no-scrollbar" aria-label="Разделы">
+          {/* На невысоком экране строки сжимаются (до 44 px — ещё удобно пальцу), чтобы все разделы были на виду */}
+          <nav className="px-2 xl:px-3 flex flex-col gap-1 overflow-y-auto no-scrollbar" aria-label="Разделы">
             {[homeItem, ...navItems].map((item) => {
-              const Icon = item.icon;
               const active = role === item.key;
               const tip = hasPhysicalKeyboard() ? `${item.label} (${item.hotkey})` : item.label;
               return (
@@ -973,13 +1221,13 @@ function MainApp() {
                   key={item.key}
                   type="button"
                   title={tip}
-                  aria-label={item.badge ? `${item.label}: ${item.badge}` : item.label}
+                  aria-label={`${item.label}${item.key === 'chats' ? ', Бета' : ''}${item.badge ? ': ' + item.badge : ''}`}
                   aria-current={active ? 'page' : undefined}
                   onClick={() => goSection(item.key)}
-                  className="side-item flex-col xl:flex-row justify-center xl:justify-start gap-1 xl:gap-3 h-[62px] xl:h-11 px-1 xl:pl-3 xl:pr-2.5"
+                  className="side-item flex-col xl:flex-row justify-center xl:justify-start gap-1 xl:gap-3 h-[62px] min-h-11 xl:h-11 xl:min-h-9 px-1 xl:pl-3 xl:pr-2.5"
                 >
                   <span className="relative">
-                    <Icon className="h-[22px] w-[22px] xl:h-5 xl:w-5" strokeWidth={active ? 2.2 : 1.9} />
+                    <NavIcon section={item.key} outline={item.icon} isActive={active} className="h-[22px] w-[22px] xl:h-5 xl:w-5" />
                     {item.badge !== undefined && (
                       <span
                         key={item.badge}
@@ -993,6 +1241,7 @@ function MainApp() {
                   </span>
                   <span className="xl:hidden max-w-full truncate text-[11px] font-semibold leading-none">{item.shortLabel}</span>
                   <span className="hidden xl:block flex-1 min-w-0 truncate text-left text-[15px] font-medium">{item.label}</span>
+                  {item.key === 'chats' && <ChatBeta className="max-xl:hidden" />}
                   {item.badge !== undefined && (
                     <span
                       key={`x${item.badge}`}
@@ -1046,9 +1295,26 @@ function MainApp() {
         </div>
       </aside>
 
-      <div data-ios-page={role} className="flex flex-col min-h-screen min-w-0 bg-fill">
+      <div
+        ref={pageRef}
+        data-ios-page={role}
+        data-home-flow={inHomeFlow ? '' : undefined}
+        className={
+          role === 'chats' || showPager
+            ? 'flex flex-col h-dvh min-w-0 overflow-hidden bg-fill kb-fit'
+            : 'flex flex-col min-h-screen min-w-0 bg-fill'
+        }
+      >
         <header
           ref={headerRef}
+          onClick={(e) => {
+            const y = showPager ? paneRefs.current[activeIdx]?.scrollTop ?? 0 : window.scrollY;
+            if (y <= 40) return;
+            const target = e.target instanceof Element ? e.target : null;
+            if (target?.closest('button, a, input, [role="menu"], [role="button"]')) return;
+            haptic('tick');
+            scrollCurrentToTop();
+          }}
           className={`shell-bar safe-top sticky top-0 z-20 ${scrolled ? 'is-scrolled' : ''} ${titleUnder || openPage ? 'has-title' : ''}`}
         >
           {/* Телефон и ТСД: знак, короткий заголовок (когда крупный ушёл под полосу), поиск и меню */}
@@ -1058,7 +1324,7 @@ function MainApp() {
               <button type="button" onClick={() => iosBack(openPage.onBack)} aria-label="Назад" className="bar-btn shrink-0">
                 <ChevronLeft className="h-6 w-6 -translate-x-px" />
               </button>
-            ) : !inTabs ? (
+            ) : !asTab ? (
               <button type="button" onClick={() => iosBack(() => setRole('home'))} aria-label="На главный экран" className="bar-btn shrink-0">
                 <ChevronLeft className="h-6 w-6 -translate-x-px" />
               </button>
@@ -1117,10 +1383,9 @@ function MainApp() {
               <div className="relative">
                 <button
                   type="button"
-                  data-tour="help"
                   onClick={() => setAccountMenuOpen((v) => !v)}
                   aria-expanded={accountMenuOpen}
-                  aria-label={acc.staff ? `Сотрудник: ${acc.staff.name}. Меню` : 'Меню: обучение и настройки'}
+                  aria-label={acc.staff ? `Сотрудник: ${acc.staff.name}. Меню` : 'Меню'}
                   className="bar-btn"
                 >
                   {acc.staff ? (
@@ -1131,12 +1396,12 @@ function MainApp() {
                     <Ellipsis className="h-5 w-5" />
                   )}
                 </button>
-                {accountMenuOpen && <div className="lg:hidden">{accountMenu(true)}</div>}
+                {accountMenuOpen && <div className="lg:hidden">{accountMenu()}</div>}
               </div>
             </div>
           </div>
 
-          {/* Компьютер: заголовок раздела, поиск-поле, обучение, сотрудник */}
+          {/* Компьютер: заголовок раздела, поиск-поле, сотрудник */}
           <div className="hidden lg:flex h-16 px-8 max-w-[1600px] mx-auto items-center justify-between gap-4">
             <div className="min-w-0 flex items-center gap-3">
               {openPage && (
@@ -1156,6 +1421,7 @@ function MainApp() {
                 }`}
               >
                 {openPage ? openPage.title : activeNav.label}
+                {!openPage && role === 'chats' && <ChatBeta className="ml-2 align-middle" />}
               </h1>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -1178,27 +1444,6 @@ function MainApp() {
                   <span className="kbd-chip-light desktop-hotkey">Ctrl+K</span>
                 </button>
               )}
-              {TOURS[role] && (
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => setTourMenuOpen((v) => !v)}
-                    aria-expanded={tourMenuOpen}
-                    className="bar-btn px-3.5 text-[14px] font-semibold !text-accent"
-                  >
-                    <GraduationCap className="h-[18px] w-[18px]" />
-                    Обучение
-                  </button>
-                  {tourMenuOpen && (
-                    <>
-                      <div className="fixed inset-0 z-30" onClick={() => setTourMenuOpen(false)} />
-                      <div className="select-pop absolute right-0 top-[calc(100%+8px)] z-40 w-80 t-popover p-1.5">
-                        {tourRows}
-                      </div>
-                    </>
-                  )}
-                </div>
-              )}
               {(acc.staff || inApp) && (
                 <div className="relative">
                   <button
@@ -1219,169 +1464,222 @@ function MainApp() {
                       <Ellipsis className="h-5 w-5 ml-2" />
                     )}
                   </button>
-                  {accountMenuOpen && <div className="hidden lg:block">{accountMenu(false)}</div>}
+                  {accountMenuOpen && <div className="hidden lg:block">{accountMenu()}</div>}
                 </div>
               )}
             </div>
           </div>
         </header>
 
-        <main className="screen-fill flex-1 w-full max-w-[1600px] mx-auto px-3 sm:px-6 lg:px-8 pt-1 lg:pt-2 pb-[calc(var(--tabbar-clear)+20px)] lg:pb-10">
-          {/* Крупный заголовок раздела — только на телефоне; на компьютере он в шапке */}
-          {!openPage && (
-            <h1 ref={largeTitleRef} className={role === 'home' ? 'sr-only lg:hidden' : 'large-title lg:hidden px-1 mb-3 truncate'}>
-              {activeNav.label}
-            </h1>
+        <main
+          className={
+            showPager
+              ? 'flex flex-col flex-1 min-h-0 overflow-hidden'
+              : role === 'chats'
+              ? `flex flex-col flex-1 min-h-0 lg:px-8 lg:pb-6 ${chatOpen ? 'safe-bottom' : 'max-lg:pb-(--tabbar-clear)'}`
+              : 'screen-fill flex-1 w-full max-w-[1600px] mx-auto px-3 sm:px-6 lg:px-8 pt-1 lg:pt-2 pb-[calc(var(--tabbar-clear)+20px)] lg:pb-10'
+          }
+        >
+          {/* Мобильный keep-alive GPU-пейджер: все основные вкладки уже в DOM и следуют 1-в-1 за пальцем */}
+          {pagerMounted && (
+            <div
+              ref={pagerRef}
+              className="tab-pager"
+              hidden={!showPager}
+              inert={!showPager || undefined}
+            >
+              {tabItems.map((item, i) => {
+                const isPaneActive = showPager && role === item.key;
+                const nonce = tabStartNonce[item.key] ?? 0;
+                return (
+                  <div
+                    key={item.key}
+                    ref={(el) => {
+                      paneRefs.current[i] = el;
+                    }}
+                    data-pane-idx={i}
+                    data-active={isPaneActive ? 'true' : 'false'}
+                    inert={!isPaneActive || undefined}
+                    className="tab-pager-pane"
+                  >
+                    <div className="screen-fill w-full max-w-[1600px] mx-auto px-3 sm:px-6 pt-1 pb-[calc(var(--tabbar-clear)+20px)]">
+                      {!(isPaneActive && openPage) && (
+                        <h1
+                          data-pane-title=""
+                          className={item.key === 'home' ? 'sr-only' : 'large-title px-1 mb-3 truncate'}
+                        >
+                          {item.label}
+                        </h1>
+                      )}
+                      <PagerPaneContent
+                        key={`${item.key}-${nonce}`}
+                        sectionRole={item.key}
+                        isActive={isPaneActive}
+                        start={tabStarts[item.key] ?? null}
+                        allowedSections={allowedSections}
+                        homeBadges={homeBadges}
+                        orders={orders}
+                        ordersReady={ordersReady}
+                        products={products}
+                        clients={clients}
+                        clientPrices={clientPrices}
+                        settings={settings}
+                        receipts={receipts}
+                        suppliers={suppliers}
+                        online={online}
+                        homeOnline={online && !connectSlow}
+                        quickAddSignal={item.key === 'invoice' ? quickAddSignal : null}
+                        saleDraft={saleDraft}
+                        onClientsChanged={loadBootstrap}
+                        onProductsChanged={loadBootstrap}
+                        onOrdersChanged={refreshOrders}
+                        onOfflineQueued={handleOfflineQueued}
+                        onOrderSubmitting={handleOrderSubmitting}
+                        onPrintLabels={handlePrintLabels}
+                        onOpenRole={handleOpenRole}
+                        onScan={handleOpenScan}
+                        onSearch={handleOpenSearch}
+                        onNotify={notify}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           )}
-          {welcomeOfferOpen && role === 'home' && !loading && acc.can('sales') && (
-            <div className="mb-3 rounded-[14px] bg-surface pl-3.5 pr-1.5 py-1.5 flex items-center gap-3 t-ring">
-              <span className="hidden sm:flex h-9 w-9 shrink-0 rounded-full bg-accent-soft text-accent items-center justify-center">
-                <GraduationCap className="h-5 w-5" />
-              </span>
-              <div className="min-w-0 flex-1 py-1">
-                <div className="text-[15px] font-semibold text-ink leading-snug">Как начать?</div>
-                <div className="text-[13px] text-muted leading-snug">
-                  Обзор за минуту<span className="hidden md:inline"> — приёмка, продажа, касса, выдача по QR</span>
+
+          {/* Обычный рендер для компьютера и не-вкладочных разделов (Отчёты, Кабинет, Чаты, Этикетки, Ревизия) */}
+          {!showPager && (
+            <>
+              {/* Крупный заголовок раздела — только на телефоне; на компьютере он в шапке */}
+              {!openPage && (
+                <h1 ref={largeTitleRef} className={role === 'home' ? 'sr-only lg:hidden' : role === 'chats' ? 'large-title lg:hidden px-4 mb-3' : 'large-title lg:hidden px-1 mb-3 truncate'}>
+                  {activeNav.label}
+                  {role === 'chats' && <ChatBeta className="ml-2 align-middle" />}
+                </h1>
+              )}
+              {loading && products.length === 0 ? (
+                <StoreSectionSkeleton role={role} />
+              ) : (
+                <div
+                  key={`${role}-${place.visit}`}
+                  className={
+                    role === 'chats'
+                      ? 'ios-section min-h-0 flex-1'
+                      : inHomeFlow || (place.from === 'home' && !asTab)
+                      ? 'ios-section ios-section-push screen-fill'
+                      : 'ios-section screen-fill'
+                  }
+                >
+                  {role === 'chats' && (
+                    <Suspense fallback={<p className="p-4 text-muted">Загружаем чаты…</p>}>
+                      <ChatsView status={chat} settings={settings} profile={place.start?.view === 'chat-profile'} />
+                    </Suspense>
+                  )}
+                  {(role === 'home' || role === 'invoice' || role === 'products' || role === 'office' || role === 'warehouse' || role === 'receiving') && (
+                    <PagerPaneContent
+                      sectionRole={role}
+                      isActive
+                      start={place.start}
+                      allowedSections={allowedSections}
+                      homeBadges={homeBadges}
+                      orders={orders}
+                      ordersReady={ordersReady}
+                      products={products}
+                      clients={clients}
+                      clientPrices={clientPrices}
+                      settings={settings}
+                      receipts={receipts}
+                      suppliers={suppliers}
+                      online={online}
+                      homeOnline={online && !connectSlow}
+                      quickAddSignal={role === 'invoice' ? quickAddSignal : null}
+                      saleDraft={saleDraft}
+                      onClientsChanged={loadBootstrap}
+                      onProductsChanged={loadBootstrap}
+                      onOrdersChanged={refreshOrders}
+                      onOfflineQueued={handleOfflineQueued}
+                      onOrderSubmitting={handleOrderSubmitting}
+                      onPrintLabels={handlePrintLabels}
+                      onOpenRole={handleOpenRole}
+                      onScan={handleOpenScan}
+                      onSearch={handleOpenSearch}
+                      onNotify={notify}
+                    />
+                  )}
+                  {role === 'labels' && (
+                    <LabelPrintPanel
+                      products={products}
+                      settings={settings}
+                      preselect={labelPreselect}
+                      onNotify={notify}
+                    />
+                  )}
+                  {role === 'stocktake' && (
+                    <StocktakeView
+                      stocktakes={stocktakes}
+                      products={products}
+                      onRefresh={refreshStocktakes}
+                      onRefreshAll={loadBootstrap}
+                      onNotify={notify}
+                    />
+                  )}
+                  {role === 'owner' && (
+                    <ReportsPanel startPeriod={place.start?.period} products={products} orders={orders} settings={settings} onNotify={notify} />
+                  )}
+                  {role === 'cabinet' && (
+                    <CabinetView
+                      start={place.start}
+                      products={products}
+                      orders={orders}
+                      settings={settings}
+                      networkUrls={networkUrls}
+                      androidApp={androidApp}
+                      staffKey={staffKey}
+                      onChangePassword={() => setPasswordOpen(true)}
+                      onChatProfile={acc.staff && acc.access === 'owner' ? () => setRole('chats', {view:'chat-profile'}) : undefined}
+                      onOpenReport={canOpen('owner') ? (period) => setRole('owner', { period }) : undefined}
+                      onOpenOrder={canOpen('office') ? (o) => setRole('office', { orderId: o.id }) : undefined}
+                      onRefreshAll={loadBootstrap}
+                      onNotify={notify}
+                    />
+                  )}
                 </div>
-              </div>
-              <button type="button" onClick={() => startTour('full')} className="t-btn-primary t-btn-sm shrink-0">
-                Показать
-              </button>
-              <button
-                type="button"
-                onClick={dismissWelcomeOffer}
-                aria-label="Не показывать"
-                className="h-11 w-11 shrink-0 rounded-full text-muted hover:bg-fill flex items-center justify-center cursor-pointer"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-          )}
-          {loading && products.length === 0 ? (
-            <StoreSectionSkeleton role={role} />
-          ) : (
-            // Раздел сменился — новый экран мягко проявляется (ключ пересоздаёт обёртку)
-            <div key={`${role}-${place.visit}`} className="ios-section screen-fill">
-              {role === 'home' && (
-                <HomeView
-                  allowed={allowedSections}
-                  badges={{ cart: cartLines, orders: newOrdersCount, warehouse: readyOrdersCount, receiving: activeReceiptsCount }}
-                  onOpen={(r, start) => setRole(r, start)}
-                  onScan={() => setScanOpen(true)}
-                  onSearch={() => setCommandOpen(true)}
-                />
               )}
-              {role === 'invoice' && (
-                <SellerView
-                  products={products}
-                  clients={clients}
-                  clientPrices={clientPrices}
-                  settings={settings}
-                  online={online}
-                  quickAddSignal={quickAddSignal}
-                  draft={saleDraft}
-                  onClientsChanged={loadBootstrap}
-                  onProductsChanged={loadBootstrap}
-                  onOrdersChanged={refreshOrders}
-                  onOfflineQueued={async () => setOfflineCount(await getOfflineQueueCountIdb())}
-                  onOrderSubmitting={(offlineId) => ownOrderIds.current.add(offlineId)}
-                  onNotify={notify}
-                />
-              )}
-              {role === 'products' && (
-                <ProductsView start={place.start} products={products} onRefreshAll={loadBootstrap} onNotify={notify} />
-              )}
-              {role === 'office' && (
-                <OfficeView
-                  start={place.start}
-                  orders={orders}
-                  clients={clients}
-                  products={products}
-                  clientPrices={clientPrices}
-                  settings={settings}
-                  onRefreshAll={loadBootstrap}
-                  onNotify={notify}
-                />
-              )}
-              {role === 'warehouse' && (
-                <WarehouseView
-                  start={place.start}
-                  orders={orders}
-                  settings={settings}
-                  onRefreshAll={loadBootstrap}
-                  onNotify={notify}
-                />
-              )}
-              {role === 'receiving' && (
-                <ReceivingView
-                  start={place.start}
-                  receipts={receipts}
-                  suppliers={suppliers}
-                  products={products}
-                  onRefreshAll={loadBootstrap}
-                  onPrintLabels={(items) => {
-                    setLabelPreselect({ items, nonce: Date.now() });
-                    setRole('labels');
-                  }}
-                  onNotify={notify}
-                />
-              )}
-              {role === 'labels' && (
-                <LabelPrintPanel
-                  products={products}
-                  settings={settings}
-                  preselect={labelPreselect}
-                  onNotify={notify}
-                />
-              )}
-              {role === 'owner' && (
-                <ReportsPanel startPeriod={place.start?.period} products={products} orders={orders} settings={settings} onNotify={notify} />
-              )}
-              {role === 'cabinet' && (
-                <CabinetView
-                  start={place.start}
-                  products={products}
-                  orders={orders}
-                  settings={settings}
-                  networkUrls={networkUrls}
-                  androidApp={androidApp}
-                  staffKey={staffKey}
-                  onChangePassword={() => setPasswordOpen(true)}
-                  onOpenReport={canOpen('owner') ? (period) => setRole('owner', { period }) : undefined}
-                  onOpenOrder={canOpen('office') ? (o) => setRole('office', { orderId: o.id }) : undefined}
-                  onRefreshAll={loadBootstrap}
-                  onNotify={notify}
-                />
-              )}
-            </div>
+            </>
           )}
         </main>
       </div>
 
+      {!chatOpen && <>
       {/* Под капсулой список мягко растворяется в фоне, как в iOS: края строк и кнопок не торчат из-под меню */}
       <div
         aria-hidden="true"
         data-ios-dock=""
         className="lg:hidden fixed inset-x-0 bottom-0 z-[15] h-[calc(var(--tabbar-clear)+8px)] pointer-events-none bg-gradient-to-t from-fill from-80% to-transparent"
       />
-      {/* Нижнее меню — плавающая капсула над контентом. Выбранный раздел — ночная подложка, она переезжает с пружинкой */}
+      {/* Нижнее меню — плавающая стеклянная капсула как в Telegram. Мягкая акцентная подложка синхронна со свайпом */}
       <nav
+        ref={navRef}
         aria-label="Разделы"
         data-ios-dock=""
         className={`tabbar lg:hidden fixed z-30 left-3 right-3 sm:left-0 sm:right-0 sm:mx-auto sm:max-w-[520px] bottom-[calc(8px+env(safe-area-inset-bottom,0px))] h-16 rounded-[24px] grid ${TAB_COLS[tabCount] || 'grid-cols-5'}`}
       >
-        <span aria-hidden="true" className={`tabbar-pill ${PILL_WIDTH[tabCount] || 'w-1/5'} ${PILL_SHIFT[activeTab] || 'translate-x-0'}`}>
-          <span className="absolute inset-y-0 inset-x-1 rounded-[18px] bg-navy" />
+        <span ref={pillRef} aria-hidden="true" className={`tabbar-pill ${PILL_WIDTH[tabCount] || 'w-1/5'}`}>
+          {/* Концентрический отступ 6 px внутри капсулы 24 px -> радиус 18 px */}
+          <span className="tabbar-pill-inner absolute inset-y-0 inset-x-[6px] max-[340px]:inset-x-1 rounded-[18px]" />
         </span>
         {tabItems.map((item, i) => (
           <Fragment key={item.key}>
             {scanTab && i === scanAt && scanButton}
             <TabButton
+              tabIdx={i}
+              section={item.key}
               icon={item.icon}
               label={item.shortLabel}
               badge={item.key === 'home' ? (role === 'home' ? undefined : hiddenBadge || undefined) : item.badge}
               active={i === activeIdx}
-              current={role === item.key}
+              current={asTab ? role === item.key : item.key === 'home'}
               onClick={() => goSection(item.key)}
             />
           </Fragment>
@@ -1389,6 +1687,7 @@ function MainApp() {
         {scanTab && tabItems.length <= scanAt && scanButton}
       </nav>
 
+      </>}
       {/* 21st.dev Global Command Palette (Ctrl+K) */}
       {acc.staff && (
         <PasswordModal
@@ -1452,6 +1751,38 @@ function MainApp() {
         }
       />
 
+      {/* Индикатор pull-to-refresh (как в Telegram) */}
+      {(tabPager.pullPx > 8 || tabPager.refreshing) && (
+        <div
+          aria-live="polite"
+          className="pull-refresh-pill"
+          style={{
+            transform: `translate(-50%, ${Math.round(tabPager.refreshing ? 18 : Math.min(36, (tabPager.pullPx - 8) * 0.6))}px)`,
+            opacity: tabPager.refreshing ? 1 : Math.min(1, tabPager.pullPx / 32)
+          }}
+        >
+          <RefreshCw
+            className={`h-4 w-4 text-accent ${tabPager.refreshing ? 'animate-spin' : ''}`}
+            style={!tabPager.refreshing ? { transform: `rotate(${Math.round(tabPager.pullPx * 4)}deg)` } : undefined}
+          />
+          <span>{tabPager.refreshing ? 'Обновляем…' : tabPager.pullReady ? 'Отпустите' : 'Обновить'}</span>
+        </div>
+      )}
+
+      {showScrollTop && !chatOpen && !openPage && (
+        <button
+          type="button"
+          aria-label="Наверх"
+          onClick={() => {
+            haptic('tick');
+            scrollCurrentToTop();
+          }}
+          className="scroll-top-fab"
+        >
+          <ArrowUp className="h-5 w-5" />
+        </button>
+      )}
+
       {/* Уведомления-баннеры, как в iOS */}
       <div
         aria-live="polite"
@@ -1461,16 +1792,6 @@ function MainApp() {
         }`}
       >
         {toasts.map((t) => {
-          const ToastIcon =
-            t.type === 'success' ? CheckCircle2 : t.type === 'error' ? AlertCircle : t.type === 'warning' ? AlertTriangle : Info;
-          const iconColor =
-            t.type === 'success'
-              ? 'text-success'
-              : t.type === 'error'
-              ? 'text-danger'
-              : t.type === 'warning'
-              ? 'text-warning'
-              : 'text-accent';
           return (
             <div
               key={t.id}
@@ -1479,7 +1800,7 @@ function MainApp() {
                 t.type === 'error' ? 'ring-1 ring-danger-line' : ''
               }`}
             >
-              <ToastIcon className={`h-5 w-5 shrink-0 mt-0.5 ${iconColor}`} />
+              <ToastIcon key={t.turn} type={t.type} undoMs={t.action && UNDO_MS} />
               <div className="min-w-0 flex-1">
                 <div className="text-[15px] font-semibold text-ink">{t.title}</div>
                 {t.detail && <div className="text-[13px] text-muted mt-0.5 break-words">{t.detail}</div>}
@@ -1513,15 +1834,19 @@ function MainApp() {
   );
 }
 
-/** Кнопка нижнего меню: значок «подпрыгивает», когда раздел выбирают, и чуть проседает под пальцем */
+/** Кнопка нижнего меню: значок оживает, когда раздел выбирают, и чуть проседает под пальцем */
 function TabButton({
-  icon: Icon,
+  tabIdx,
+  section,
+  icon,
   label,
   badge,
   active,
   current,
   onClick
 }: {
+  tabIdx: number;
+  section: Role;
   icon: typeof House;
   label: string;
   badge?: number;
@@ -1533,27 +1858,25 @@ function TabButton({
   return (
     <button
       type="button"
+      data-tab-idx={tabIdx}
       aria-current={current ? 'page' : undefined}
       onClick={onClick}
-      className={`tab-press relative h-16 flex flex-col items-center justify-center gap-1 text-[11px] font-semibold cursor-pointer min-w-0 transition-colors duration-200 ${
-        active ? 'text-white' : 'text-muted'
+      className={`tab-press relative z-10 h-16 flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold cursor-pointer min-w-0 ${
+        active ? 'text-accent' : 'text-muted'
       }`}
     >
-      {/* Ключ меняется при выборе — анимация «подпрыгивания» запускается заново */}
-      <span key={active ? 'on' : 'off'} className={`inline-flex items-center ${active ? 'tab-pop' : ''}`}>
-        <Icon className="size-5" strokeWidth={active ? 2.2 : 1.8} />
+      <span className="relative flex h-6 w-6 items-center justify-center">
+        <NavIcon section={section} outline={icon} isActive={active} className="h-[22px] w-[22px]" />
         {badge !== undefined && (
           <span
             key={badge}
-            className={`badge-pop self-start -mt-1 min-w-4 h-4 px-0.5 rounded-full text-xs font-semibold tabular-nums flex items-center justify-center ${
-              active ? 'bg-white text-navy' : 'bg-accent text-white'
-            }`}
+            className="badge-pop absolute -top-1.5 left-[calc(100%-6px)] min-w-[17px] h-[17px] px-1 rounded-full text-[10px] leading-none font-bold tabular-nums flex items-center justify-center bg-accent text-white ring-2 ring-white"
           >
             {badge > 99 ? '99+' : badge}
           </span>
         )}
       </span>
-      <span className="truncate max-w-full px-0.5">{label}</span>
+      <span className="truncate max-w-full px-1 leading-tight">{label}</span>
     </button>
   );
 }

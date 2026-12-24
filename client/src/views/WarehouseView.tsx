@@ -66,6 +66,7 @@ function saveStaff(name: string) {
 const statusRank: Record<string, number> = { ready: 0, new: 1, issued: 2, cancelled: 3 };
 
 interface WarehouseViewProps {
+  isActive?: boolean;
   start?: SectionStart | null;
   orders: Order[];
   settings: Settings;
@@ -73,7 +74,7 @@ interface WarehouseViewProps {
   onNotify: (type: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
 }
 
-export function WarehouseView({ start, orders, settings, onRefreshAll, onNotify }: WarehouseViewProps) {
+export function WarehouseView({ isActive = true, start, orders, settings, onRefreshAll, onNotify }: WarehouseViewProps) {
   const isPhone = useIsPhone();
   const acc = useAccess();
   // На ТСД сканер свой, на кнопке: большая кнопка камеры там только занимала бы место
@@ -95,11 +96,11 @@ export function WarehouseView({ start, orders, settings, onRefreshAll, onNotify 
   const scanResultTimer = useRef<number | null>(null);
   const [activeData, setActiveData] = useState<ActiveData | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
-  useShellPage(activeData ? activeData.order.order_number : null, () => setActiveData(null));
+  useShellPage(isActive && activeData ? activeData.order.order_number : null, () => setActiveData(null));
 
   useEffect(() => {
-    if (!activeData && hasPhysicalKeyboard()) searchRef.current?.focus();
-  }, [activeData]);
+    if (isActive && !activeData && hasPhysicalKeyboard()) searchRef.current?.focus();
+  }, [activeData, isActive]);
 
   useEffect(
     () => () => {
@@ -250,7 +251,7 @@ export function WarehouseView({ start, orders, settings, onRefreshAll, onNotify 
     }
   };
 
-  useBarcodeWedge(handleCode, !scannerOpen && !invoiceOpen);
+  useBarcodeWedge(handleCode, isActive && !scannerOpen && !invoiceOpen);
 
   // QR отсканировали или накладную выбрали на главном экране: открываем её сразу
   const startRef = useRef(start);
@@ -435,7 +436,7 @@ export function WarehouseView({ start, orders, settings, onRefreshAll, onNotify 
                 </div>
               </div>
 
-              <div className="pick-bar space-y-2.5" data-tour="pick-bar">
+              <div className="pick-bar space-y-2.5">
                 <div
                   key={lastScan ? `${lastScan.ok}-${lastScan.text}-${pickedUnits}` : 'idle'}
                   className={`min-h-11 rounded-[10px] px-3 py-2.5 text-[15px] font-medium flex items-center gap-2.5 ${
@@ -498,7 +499,7 @@ export function WarehouseView({ start, orders, settings, onRefreshAll, onNotify 
             </div>
           )}
 
-          <div className={open ? 'pick-list space-y-3' : ''} data-tour={open ? 'pick-list' : undefined}>
+          <div className={open ? 'pick-list space-y-3' : ''}>
             <ul className="t-panel overflow-hidden divide-y divide-line">
               {sortedItems.map((it) => {
                 const done = it.picked_qty >= it.qty;
@@ -619,7 +620,7 @@ export function WarehouseView({ start, orders, settings, onRefreshAll, onNotify 
   // ---------- Очередь ----------
   return (
     <div className="screen-fill space-y-3">
-      <div className="kpi-strip grid-cols-3" data-tour="wh-kpi">
+      <div className="kpi-strip grid-cols-3">
         <KpiCard
           label="К выдаче"
           value={String(kpis.ready)}
@@ -645,7 +646,7 @@ export function WarehouseView({ start, orders, settings, onRefreshAll, onNotify 
       </div>
 
       <div className="t-toolbar">
-        <div className="relative flex-1 min-w-0 sm:min-w-52" data-tour="wh-scan">
+        <div className="relative flex-1 min-w-0 sm:min-w-52">
           <Search className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             ref={searchRef}
@@ -677,7 +678,6 @@ export function WarehouseView({ start, orders, settings, onRefreshAll, onNotify 
             type="button"
             onClick={() => setScannerOpen(true)}
             className="t-btn-primary"
-            data-tour="wh-camera"
           >
             <QrCode className="h-5 w-5 sm:h-4 sm:w-4" />
             <span className="sm:hidden">Скан QR</span>
@@ -686,7 +686,7 @@ export function WarehouseView({ start, orders, settings, onRefreshAll, onNotify 
         )}
       </div>
 
-      <div className="t-panel overflow-hidden" data-tour="wh-list">
+      <div className="t-panel overflow-hidden">
         <div className="lg:max-h-[calc(100vh-280px)] lg:overflow-auto">
           <table className="t-table">
             <thead className="max-sm:hidden">
@@ -817,7 +817,6 @@ export function WarehouseView({ start, orders, settings, onRefreshAll, onNotify 
             type="button"
             onClick={() => setScannerOpen(true)}
             className="t-btn-primary thumb-btn w-full"
-            data-tour="wh-camera"
           >
             <QrCode className="h-5 w-5" />
             Сканировать QR накладной

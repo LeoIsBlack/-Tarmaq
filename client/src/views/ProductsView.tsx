@@ -18,6 +18,7 @@ import { NewProductSheet } from '../components/NewProductSheet';
 import { emptyProductDraft, productToDraft, type ProductCardDraft } from '../lib/productDraft';
 
 interface ProductsViewProps {
+  isActive?: boolean;
   products: Product[];
   start?: SectionStart | null;
   onRefreshAll: () => Promise<void>;
@@ -28,7 +29,7 @@ type StockFilter = 'all' | 'low' | 'zero';
 /** Пункт в списке категорий: товары, которые сканером не найти */
 const NO_BARCODE = '__nobarcode__';
 
-export function ProductsView({ products, start, onRefreshAll, onNotify }: ProductsViewProps) {
+export function ProductsView({ isActive = true, products, start, onRefreshAll, onNotify }: ProductsViewProps) {
   const acc = useAccess();
   // Склад: остатки, полки, штрихкоды и инвентаризация. Без закупа, наценки, импорта и удаления
   const isAdmin = acc.canPrice;
@@ -49,10 +50,11 @@ export function ProductsView({ products, start, onRefreshAll, onNotify }: Produc
   const rowRefs = useRef<Record<number, HTMLTableRowElement | null>>({});
 
   useEffect(() => {
-    if (hasPhysicalKeyboard()) searchRef.current?.focus();
-  }, []);
+    if (isActive && hasPhysicalKeyboard()) searchRef.current?.focus();
+  }, [isActive]);
 
   useEffect(() => {
+    if (!isActive) return;
     const onKey = (e: KeyboardEvent) => {
       if (draft) return;
       const target = e.target as HTMLElement | null;
@@ -64,7 +66,7 @@ export function ProductsView({ products, start, onRefreshAll, onNotify }: Produc
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [draft]);
+  }, [draft, isActive]);
 
   const categoryNames = useMemo(() => {
     const set = new Set<string>();
@@ -92,22 +94,22 @@ export function ProductsView({ products, start, onRefreshAll, onNotify }: Produc
   }, [products]);
 
   const filteredProducts = useMemo(() => {
+    if (category === 'Все' && stockFilter === 'all' && !search.trim()) return products;
     const { items } = searchProductsFast(products, search, category === NO_BARCODE ? 'Все' : category, stockFilter === 'low');
     return items.filter((p) => (stockFilter !== 'zero' || p.stock <= 0) && (category !== NO_BARCODE || !p.barcode));
   }, [products, search, category, stockFilter]);
 
-  const page = useListPart(filteredProducts, `${category}|${stockFilter}|${search}`);
+  const page = useListPart(filteredProducts, `${category}|${stockFilter}|${search}`, 100, 24);
 
   useEffect(() => {
     setActiveIndex((prev) => (filteredProducts.length === 0 ? 0 : Math.min(prev, filteredProducts.length - 1)));
   }, [filteredProducts.length]);
 
-  useEffect(() => {
-    const active = filteredProducts[activeIndex];
-    if (active) rowRefs.current[active.id]?.scrollIntoView({ block: 'nearest' });
-  }, [activeIndex, filteredProducts]);
-
   const highlightIdx = navigated || search.trim() ? activeIndex : -1;
+  useEffect(() => {
+    const active = filteredProducts[highlightIdx];
+    if (active) rowRefs.current[active.id]?.scrollIntoView({ block: 'nearest' });
+  }, [highlightIdx, filteredProducts]);
 
   // Скан на странице товаров: 1 совпадение -> открыть карточку, 2+ -> выбор варианта, 0 -> новый товар
   const openByBarcode = (raw: string) => {
@@ -145,7 +147,7 @@ export function ProductsView({ products, start, onRefreshAll, onNotify }: Produc
     setDraft({ ...emptyProductDraft(), barcode: code });
   };
 
-  useBarcodeWedge(openByBarcode, !draft);
+  useBarcodeWedge(openByBarcode, isActive && !draft);
 
   // Код отсканировали на главном экране: такого товара в каталоге нет, заводим его здесь
   const startCode = useRef(start?.code);
@@ -218,7 +220,7 @@ export function ProductsView({ products, start, onRefreshAll, onNotify }: Produc
 
   return (
     <div className="space-y-3">
-      <div className="kpi-strip grid-cols-3 lg:grid-cols-[repeat(3,minmax(0,1fr))_minmax(0,1.5fr)]" data-tour="prod-kpi">
+      <div className="kpi-strip grid-cols-3 lg:grid-cols-[repeat(3,minmax(0,1fr))_minmax(0,1.5fr)]">
         {(
           [
             { id: 'all', label: 'Все товары', count: products.length, hint: `Категорий: ${categoryNames.length}`, tone: 'default' },
@@ -249,7 +251,7 @@ export function ProductsView({ products, start, onRefreshAll, onNotify }: Produc
       </div>
 
       <div className="t-toolbar @container">
-        <div className="relative flex-1 min-w-0 sm:min-w-52" data-tour="prod-search">
+        <div className="relative flex-1 min-w-0 sm:min-w-52">
           <Search className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             ref={searchRef}
@@ -299,13 +301,12 @@ export function ProductsView({ products, start, onRefreshAll, onNotify }: Produc
         </div>
 
         {isAdmin && (
-          <div className="flex items-center" data-tour="prod-actions">
+          <div className="flex items-center">
             <button
               type="button"
               onClick={() => setDraft(emptyProductDraft(categoryNames.includes(category) ? category : ''))}
               aria-label="Новый товар"
               className="t-btn-primary @max-sm:!w-11 @max-sm:!px-0"
-              data-tour="prod-add"
             >
               <Plus className="h-5 w-5 lg:h-4 lg:w-4" />
               <span className="@max-sm:hidden lg:hidden">Добавить</span>
@@ -315,7 +316,7 @@ export function ProductsView({ products, start, onRefreshAll, onNotify }: Produc
         )}
       </div>
 
-      <div className="t-panel overflow-hidden" data-tour="prod-list">
+      <div className="t-panel overflow-hidden">
         <div className="sm:max-h-[calc(100vh-280px)] sm:overflow-auto">
           <table className="t-table">
             <thead>

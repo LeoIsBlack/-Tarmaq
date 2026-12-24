@@ -38,6 +38,20 @@ export const tarmaqTheme = defineTheme({
     '--color-on-error': ['#FFFFFF', '#FFFFFF'],
     '--color-info': ['#2F6BEA', '#5B8DEF'],
     '--color-on-info': ['#FFFFFF', '#FFFFFF'],
+    // Графики: цвета тех же вещей, что и везде (Kaspi красный, наличные зелёные, карта синяя, долг оранжевый).
+    // Оттенки подобраны так, чтобы любые два сегмента отличал и человек, который путает красный с зелёным
+    '--color-data-categorical-red': ['#E02D1A', '#E02D1A'],
+    '--color-data-categorical-blue': ['#2F6BEA', '#5B8DEF'],
+    '--color-data-categorical-green': ['#14874E', '#14874E'],
+    '--color-data-categorical-purple': ['#5B39A9', '#8F6FE0'],
+    '--color-data-categorical-orange': ['#F5A420', '#F5A420'],
+    '--color-data-categorical-teal': ['#048673', '#14B8A6'],
+    '--color-data-neutral': ['#8E95A1', '#8E95A1'],
+    // Плитки значков в «Кабинете»: одна светлота, белый рисунок виден на каждой (контраст от 3,5)
+    '--color-icon-blue': ['#2F6BEA', '#5B8DEF'],
+    '--color-icon-purple': ['#7C56D7', '#9A7BE6'],
+    '--color-icon-cyan': ['#1A91C6', '#3FA9DB'],
+    '--color-icon-gray': ['#606C81', '#8490A6'],
     '--radius-element': '10px',
     '--radius-container': '14px',
     '--size-element-sm': '36px',
@@ -48,6 +62,8 @@ export const tarmaqTheme = defineTheme({
     'segmented-control': { base: { backgroundColor: 'var(--color-fill-2)' } },
     // Дорожка полоски загрузки — спокойный бетон Tarmaq под синим заполнением
     'progress-bar-track': { base: { backgroundColor: 'var(--color-fill-2)' } },
+    // Строка списка: те же отступы от краёв, что у таблиц и групп форм
+    item: { base: { paddingInline: '16px', paddingBlock: '10px', gap: '12px' } },
     // Поле даты — серая заливка без тёмной рамки, как у остальных полей (.t-input); рамка только у ошибки
     'date-input': {
       base: { backgroundColor: 'var(--color-fill)', borderColor: 'transparent' },

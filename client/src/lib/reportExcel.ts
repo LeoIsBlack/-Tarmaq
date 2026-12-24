@@ -140,6 +140,10 @@ export const MOVE_LABELS: Record<StockMove['type'], { label: string; badge: stri
 export const moveMeta = (m: ReportMove) =>
   m.ref_type === 'receipt_unpost'
     ? { label: 'Отмена приёмки', badge: 'badge-warning' }
+    : m.ref_type === 'stocktake'
+    ? { label: 'Ревизия', badge: 'badge-warning' }
+    : m.ref_type === 'stocktake_undo'
+    ? { label: 'Отмена ревизии', badge: 'badge-warning' }
     : MOVE_LABELS[m.type] || { label: m.type, badge: 'badge-neutral' };
 
 export const MONEY_KIND: Record<MoneyLogRow['kind'], string> = {
@@ -153,6 +157,10 @@ export const withVariant = (name: string, variant?: string) => (variant ? `${nam
 /** Откуда пришёл и куда ушёл товар — человеческими словами */
 export function moveRoute(m: ReportMove): { from: string; to: string } {
   if (m.ref_type === 'receipt_unpost') return { from: 'Склад', to: `Отмена ${m.ref_number || 'приёмки'}` };
+  if (m.ref_type === 'stocktake_undo') {
+    const undo = `Отмена ${m.ref_number || 'ревизии'}`;
+    return m.qty >= 0 ? { from: undo, to: 'Склад' } : { from: 'Склад', to: undo };
+  }
   switch (m.type) {
     case 'receipt':
       return { from: m.note || 'Поставщик', to: 'Склад' };

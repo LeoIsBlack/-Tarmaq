@@ -75,6 +75,9 @@ export function lookupAllFast(rawCode: string): CodeMatch[] {
   return bySku ? [{ product: bySku, matchType: 'unit', suggestedQty: 1 }] : [];
 }
 
+/** Сколько раз каталог приходил с сервера. Пришёл, пока читали сохранённый, — тот уже старше и не должен вернуть прежние цены и остатки */
+let freshCatalogs = 0;
+
 export async function hydrateCatalogFromIdb(): Promise<{
   products: Product[];
   clients: Client[];
@@ -83,6 +86,7 @@ export async function hydrateCatalogFromIdb(): Promise<{
   offlineCount: number;
   lastSyncedAt: string | null;
 } | null> {
+  const freshBefore = freshCatalogs;
   try {
     const [products, clients, clientPrices, settingRows, offlineCount, metaRow] = await Promise.all([
       tarmaqDb.products.orderBy('name').toArray(),
@@ -93,7 +97,7 @@ export async function hydrateCatalogFromIdb(): Promise<{
       tarmaqDb.meta.get('lastSyncedAt')
     ]);
 
-    if (products.length === 0 && clients.length === 0) {
+    if (freshCatalogs !== freshBefore || (products.length === 0 && clients.length === 0)) {
       return null;
     }
 
@@ -128,6 +132,7 @@ export async function saveCatalogToIdb(payload: {
   settings: Settings;
 }): Promise<string> {
   const syncedAt = new Date().toISOString();
+  freshCatalogs += 1;
   rebuildProductIndexes(payload.products);
 
   try {

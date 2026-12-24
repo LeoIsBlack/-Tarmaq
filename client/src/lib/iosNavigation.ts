@@ -11,10 +11,16 @@ function appleDevice() {
 const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const screen = () => document.querySelector<HTMLElement>('#app-shell > [data-ios-page]');
 const dock = () => Array.from(document.querySelectorAll<HTMLElement>('#app-shell > [data-ios-dock]'));
+const isMainTab = (role?: string) => role === 'invoice' || role === 'products' || role === 'office';
+const tabTiming = { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' };
+
+export function isHomeTabTransition(from: Role | undefined, to: Role) {
+  return (from === 'home' && isMainTab(to)) || (to === 'home' && isMainTab(from));
+}
 
 // Сохраняем только страницы, к которым действительно можно вернуться. Копии вне DOM,
 // без обработчиков React, запросов, окон и полей с паролями. 0 — главная, 1 — список.
-type Preview = { content: HTMLElement; dock: Node[]; scroll: number };
+type Preview = { content: HTMLElement; dock: Node[]; scroll: number; paneScroll: number };
 const stack: Preview[] = [];
 export const iosHomeScroll = () => stack[0]?.scroll ?? 0;
 
@@ -22,20 +28,21 @@ export function captureIosPage(role: Role) {
   if (!appleDevice() || reduceMotion()) return;
   const page = screen();
   if (!page || page.dataset.iosPage !== role) return;
+  const activePane = page.querySelector<HTMLElement>('.tab-pager-pane[data-active="true"]');
   const content = page.cloneNode(true) as HTMLElement;
   delete content.dataset.iosPage;
   content.classList.remove('shadow-2xl');
   content.querySelectorAll('.ios-backdrop, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-closing], input[type="password"]')
     .forEach(el => el.remove());
-  for (const el of content.querySelectorAll('[id], [data-tour], [autofocus]')) {
+  for (const el of content.querySelectorAll('[id], [autofocus]')) {
     el.removeAttribute('id');
-    el.removeAttribute('data-tour');
     el.removeAttribute('autofocus');
   }
   stack[role === 'home' ? 0 : 1 + pageDepth()] = {
     content,
     dock: dock().map(el => el.cloneNode(true)),
-    scroll: window.scrollY
+    scroll: window.scrollY,
+    paneScroll: activePane ? activePane.scrollTop : 0
   };
 }
 
@@ -43,6 +50,7 @@ type Target = NonNullable<ReturnType<typeof backTarget>>;
 type Slide = {
   front: HTMLElement;
   behind?: HTMLElement;
+  tab: boolean;
   animations: Animation[];
   target: Target | null;
   progress: number;
@@ -65,6 +73,7 @@ function layers(target: Target | null, preview: Preview | undefined) {
   const fullscreen = target instanceof HTMLElement;
   const front = fullscreen ? target : screen();
   if (!front || reduceMotion()) return null;
+  const tab = typeof target === 'function' && isMainTab(front.dataset.iosPage) && !front.hasAttribute('data-home-flow');
   let behind: HTMLElement | undefined;
   if (fullscreen) {
     if (!front.hasAttribute('data-fullscreen-page')) return null;
@@ -78,12 +87,16 @@ function layers(target: Target | null, preview: Preview | undefined) {
     const viewport = document.createElement('section');
     viewport.className = 'absolute inset-0 overflow-hidden';
     viewport.append(preview.content);
-    behind.append(viewport, ...preview.dock);
+    behind.append(viewport, ...(tab ? [] : preview.dock));
     front.before(behind);
     viewport.scrollTop = preview.scroll;
+    if (preview.paneScroll) {
+      const clonedPane = behind.querySelector<HTMLElement>('.tab-pager-pane[data-active="true"]');
+      if (clonedPane) clonedPane.scrollTop = preview.paneScroll;
+    }
   }
   front.classList.add('shadow-2xl');
-  slide = { front, behind, animations: [], target, progress: 0, closing: false };
+  slide = { front, behind, tab, animations: [], target, progress: 0, closing: false };
   return slide;
 }
 
@@ -94,7 +107,7 @@ function frames(layer: Slide, from: number, to: number, timing: KeyframeAnimatio
   const animations = [layer.front.animate(
     range.map(p => ({ transform: `translate3d(${p * 100}%, 0, 0)` })), timing
   )];
-  if (layer.behind) {
+  if (layer.behind && !layer.tab) {
     // Вкладки видны под сдвигаемой страницей. Её собственное меню уходит вниз,
     // освобождая место для основной кнопки. При отмене путь точно обратный.
     const hideAt = 0.22;
@@ -114,6 +127,8 @@ function frames(layer: Slide, from: number, to: number, timing: KeyframeAnimatio
         offset, transform: `translateY(calc(var(--spacing) * ${16 * hidden}))`
       })), timing));
     }
+  }
+  if (layer.behind) {
     animations.push(layer.behind.animate(
       range.map(p => ({ transform: `translate3d(${(p - 1) * 28}%, 0, 0)` })), timing
     ));
@@ -131,23 +146,24 @@ function settle(layer: Slide, back: boolean, velocity = 0, leave: () => void = c
   const finish = () => {
     if (slide !== layer) return;
     const shouldLeave = back && layer.target === backTarget();
-    clearSlide();
     if (shouldLeave) flushSync(leave);
+    if (slide === layer) clearSlide();
   };
   if (distance < 0.005 || reduceMotion()) return finish();
   // Учитываем оставшийся путь и скорость в ширинах экрана в секунду.
   const speed = Math.max(0, back ? velocity : -velocity);
-  const duration = Math.min(180 + distance * 230, Math.max(140, 1900 * distance / Math.max(1, speed)));
+  const quick = layer.tab || layer.front.dataset.iosPage === 'chats';
+  const duration = Math.min(quick ? tabTiming.duration : 180 + distance * 230, Math.max(140, 1900 * distance / Math.max(1, speed)));
   const slope = Math.min(0.88, speed * duration * 0.28 / (distance * 1000));
   layer.animations.forEach(a => a.cancel());
   layer.animations = frames(layer, layer.progress, end, {
-    duration, easing: `cubic-bezier(.28,${slope},.26,1)`, fill: 'both'
+    duration, easing: quick ? tabTiming.easing : `cubic-bezier(.28,${slope},.26,1)`, fill: 'both'
   });
   layer.animations[0].onfinish = finish;
 }
 
-export function useIosNavigation(role: Role, page: ShellPage | null) {
-  const previous = useRef({ role, depth: pageDepth() });
+export function useIosNavigation(role: Role, page: ShellPage | null, inHomeFlow = false) {
+  const previous = useRef({ role, depth: pageDepth(), inHomeFlow });
   useLayoutEffect(() => {
     if (!appleDevice()) return;
     const host = screen()?.parentElement;
@@ -160,11 +176,11 @@ export function useIosNavigation(role: Role, page: ShellPage | null) {
     };
   }, []);
   useLayoutEffect(() => {
-    if (!appleDevice()) return;
     const from = previous.current;
     const depth = pageDepth();
-    previous.current = { role, depth };
-    if (role === from.role && depth === from.depth) return;
+    previous.current = { role, depth, inHomeFlow };
+    if (role === from.role && depth === from.depth && inHomeFlow === from.inHomeFlow) return;
+    const swiped = slide?.closing;
     clearSlide();
     const level = role === 'home' ? 0 : depth + 1;
     // При возврате React снова добавляет крупный заголовок, и WebKit смещает
@@ -173,6 +189,23 @@ export function useIosNavigation(role: Role, page: ShellPage | null) {
       window.scrollTo(0, stack[level].scroll);
     }
     if (stack.length > level) stack.length = level;
+    // Вкладки переключаются сразу. Копия главной нужна только при движении пальцем.
+    // После завершённого свайпа экран уже на месте — второй переход не запускаем.
+    const isTabSwitch =
+      !inHomeFlow &&
+      !from.inHomeFlow &&
+      (isHomeTabTransition(from.role, role) || (from.role === 'chats' && role === 'home') || (!appleDevice() && role === 'chats'));
+    if (isTabSwitch) {
+      if (swiped || reduceMotion()) return;
+      const main = screen()?.querySelector('main');
+      if (!main || main.querySelector('[role="dialog"]') || main.querySelector('.tab-pager:not([hidden])')) return;
+      const animation = main.animate([
+        { transform: `translate3d(${role === 'home' || depth < from.depth ? -4 : 4}%, 0, 0)`, opacity: 0.55 },
+        { transform: 'translate3d(0, 0, 0)', opacity: 1 }
+      ], tabTiming);
+      return () => animation.cancel();
+    }
+    if (!appleDevice()) return;
     if ((from.role === 'home' || (from.role === role && depth > from.depth)) && !(backTarget() instanceof Element)) {
       const layer = layers(null, stack[level - 1]);
       if (layer) {
@@ -180,7 +213,7 @@ export function useIosNavigation(role: Role, page: ShellPage | null) {
         settle(layer, false);
       }
     }
-  }, [role, page]);
+  }, [role, page, inHomeFlow]);
 }
 
 type Phase = 'start' | 'move' | 'finish' | 'cancel';
@@ -207,7 +240,8 @@ export function legacyIosBack() {
 export function iosBack(leave?: () => void) {
   if (gesture || slide?.closing) return true;
   const target = appleDevice() && backTarget();
-  const layer = target ? begin(target) : null;
+  const tab = typeof target === 'function' && isMainTab(screen()?.dataset.iosPage) && !screen()?.hasAttribute('data-home-flow');
+  const layer = target && !tab ? begin(target) : null;
   if (layer) settle(layer, true, 0, leave);
   else if (leave) leave();
   else return closeTop();
@@ -251,10 +285,10 @@ function driveBack(source: Source, phase: Phase, progress: number, velocity = 0)
   else if (commit) closeTop();
 }
 
-// Поля ввода, ползунки и горизонтальные списки сохраняют свои жесты.
+// Поля ввода, ползунки, свайп-пейджер вкладок и горизонтальные списки сохраняют свои жесты.
 function handlesHorizontalDrag(target: EventTarget | null) {
   if (!(target instanceof Element)) return true;
-  if (target.closest('input, textarea, select, [contenteditable], [role="slider"], .hold-btn, .tabbar, .ios-sheet-grab')) return true;
+  if (target.closest('input, textarea, select, [contenteditable], [role="slider"], .hold-btn, .tabbar, .ios-sheet-grab, .tab-pager')) return true;
   for (let el: Element | null = target; el && !el.hasAttribute('data-ios-page'); el = el.parentElement) {
     if (el.scrollWidth > el.clientWidth && /auto|scroll/.test(getComputedStyle(el).overflowX)) return true;
   }

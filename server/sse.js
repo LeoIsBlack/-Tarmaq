@@ -15,7 +15,7 @@ export function sseHandler(req, res) {
 
   clients.add(res);
   if (req.staff) {
-    owners.set(res, { staffId: req.staff.id, session: req.staff.token_hash });
+    owners.set(res, { staffId: req.staff.id, session: req.staff.token_hash, chat: req.perms.includes('chat') });
     broadcast('staff_online');
   }
 
@@ -38,6 +38,14 @@ export function sseHandler(req, res) {
 /** id сотрудников, у которых программа сейчас открыта и на связи */
 export function onlineStaffIds() {
   return new Set([...owners.values()].map((o) => o.staffId));
+}
+
+// В событии только сигнал обновления. Тексты и фото доступны через авторизованный API.
+export function chatChanged(activeSession, room = null) {
+  for (const [res, owner] of owners) {
+    if (!owner.chat || !activeSession(owner.session)) continue;
+    res.write('event: chat_changed\ndata: ' + JSON.stringify({ room }) + '\n\n');
+  }
 }
 
 /** Сотрудника отключили или сменили ему доступ: открытые у него экраны сразу уходят на вход. keepSession — это устройство оставить */

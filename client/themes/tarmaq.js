@@ -184,15 +184,15 @@ export const tarmaqTheme = {
     "--color-text-teal": "light-dark(#00463d, #90d7c8)",
     "--color-background-cyan": "light-dark(#9ae2f4, #274046)",
     "--color-border-cyan": "light-dark(#85d5e9, #49adc4)",
-    "--color-icon-cyan": "light-dark(#004351, #71c7dd)",
+    "--color-icon-cyan": "light-dark(#1A91C6, #3FA9DB)",
     "--color-text-cyan": "light-dark(#004351, #85d5e9)",
     "--color-background-blue": "light-dark(#b9d7ff, #253c5a)",
     "--color-border-blue": "light-dark(#a1caff, #5aa0f8)",
-    "--color-icon-blue": "light-dark(#003978, #88bcff)",
+    "--color-icon-blue": "light-dark(#2F6BEA, #5B8DEF)",
     "--color-text-blue": "light-dark(#003978, #a1caff)",
     "--color-background-purple": "light-dark(#f7d5ff, #4a2f51)",
     "--color-border-purple": "light-dark(#f3bfff, #d885eb)",
-    "--color-icon-purple": "light-dark(#5c0e6c, #e496f6)",
+    "--color-icon-purple": "light-dark(#7C56D7, #9A7BE6)",
     "--color-text-purple": "light-dark(#5c0e6c, #eaacf8)",
     "--color-background-pink": "light-dark(#ffc0d7, #572b3d)",
     "--color-border-pink": "light-dark(#ffc0d7, #fc78b1)",
@@ -200,7 +200,7 @@ export const tarmaqTheme = {
     "--color-text-pink": "light-dark(#70003f, #ffa9ca)",
     "--color-background-gray": "light-dark(#e2e2e2, #303030)",
     "--color-border-gray": "light-dark(#d4d4d4, #262626)",
-    "--color-icon-gray": "light-dark(#474747, #9e9e9e)",
+    "--color-icon-gray": "light-dark(#606C81, #8490A6)",
     "--color-text-gray": "light-dark(#1b1b1b, #d4d4d4)",
     "--radius-none": "0px",
     "--radius-inner": "0.375rem",
@@ -219,6 +219,13 @@ export const tarmaqTheme = {
     "--shadow-inset-error": "inset 0px 0px 0px 2px #de47454D",
     "--ease-entrance": "cubic-bezier(0, 0, 0.2, 1)",
     "--ease-move": "cubic-bezier(0, 0, 0.2, 1)",
+    "--color-data-categorical-red": "light-dark(#E02D1A, #E02D1A)",
+    "--color-data-categorical-blue": "light-dark(#2F6BEA, #5B8DEF)",
+    "--color-data-categorical-green": "light-dark(#14874E, #14874E)",
+    "--color-data-categorical-purple": "light-dark(#5B39A9, #8F6FE0)",
+    "--color-data-categorical-orange": "light-dark(#F5A420, #F5A420)",
+    "--color-data-categorical-teal": "light-dark(#048673, #14B8A6)",
+    "--color-data-neutral": "light-dark(#8E95A1, #8E95A1)",
     "--size-element-sm": "36px",
     "--size-element-md": "44px"
   },
@@ -328,6 +335,11 @@ export const tarmaqTheme = {
     "item": {
       "selected": {
         "--color-text-secondary": "light-dark(#474747, #c6c6c6)"
+      },
+      "base": {
+        "paddingInline": "16px",
+        "paddingBlock": "10px",
+        "gap": "12px"
       }
     },
     "tree-list-item": {

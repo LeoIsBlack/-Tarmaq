@@ -202,7 +202,7 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
   return (
     <>
       <div className="screen-fill space-y-3">
-        <div className="t-toolbar @container !justify-start" data-tour="labels-options">
+        <div className="t-toolbar @container !justify-start">
           <div className="relative flex-1 min-w-0 sm:min-w-52">
             <Search className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -293,7 +293,7 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
         />
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
-          <section className="lg:col-span-7 t-panel overflow-hidden" data-tour="labels-list">
+          <section className="lg:col-span-7 t-panel overflow-hidden">
             <div className="px-3 py-2 sm:px-4 border-b border-line flex flex-wrap items-center justify-between gap-x-2">
               <SegmentedControl
                 label="Какие товары показать"
@@ -421,7 +421,6 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
 
           <section
             className={`lg:col-span-5 t-panel overflow-hidden ${labelsQueue.length === 0 || tab === 'all' ? 'max-lg:hidden' : ''}`}
-            data-tour="labels-preview"
           >
             <div className="h-14 px-4 border-b border-line flex items-center justify-between gap-3">
               <h2 className="section-title truncate">Так напечатается</h2>

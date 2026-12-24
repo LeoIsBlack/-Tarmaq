@@ -72,6 +72,7 @@ const ROLE_LABEL = { owner: 'Владелец', admin: 'Администрато
 
 /** Отдельные доступы. Каждый закрывает свою группу адресов API на сервере (см. RULES) */
 export const PERMISSIONS = [
+  'chat', 'manage_partners',
   'sales',
   'warehouse',
   'receiving',
@@ -84,6 +85,8 @@ export const PERMISSIONS = [
   'staff'
 ];
 const PERM_LABEL = {
+  chat: 'Чаты',
+  manage_partners: 'Управление партнёрами',
   sales: 'Продажа и заказы',
   warehouse: 'Выдача со склада',
   receiving: 'Приёмка',
@@ -99,8 +102,8 @@ const PERM_LABEL = {
 /** С чего начинается новый сотрудник этой роли; владелец/админ потом включает и выключает доступы поштучно */
 export const ROLE_PRESETS = {
   owner: [...PERMISSIONS],
-  admin: ['sales', 'warehouse', 'receiving', 'catalog', 'labels', 'costs', 'prices', 'settings', 'staff'],
-  office: ['sales', 'warehouse', 'receiving', 'catalog', 'labels', 'costs', 'prices'],
+  admin: ['sales', 'warehouse', 'receiving', 'catalog', 'labels', 'costs', 'prices', 'settings', 'staff', 'chat', 'manage_partners'],
+  office: ['sales', 'warehouse', 'receiving', 'catalog', 'labels', 'costs', 'prices', 'chat'],
   warehouse: ['warehouse', 'receiving', 'catalog', 'labels']
 };
 
@@ -109,6 +112,7 @@ function normalizePerms(role, list) {
   if (role === 'owner') return [...PERMISSIONS];
   const set = new Set((Array.isArray(list) ? list : []).filter((p) => PERMISSIONS.includes(p)));
   if (set.has('prices')) set.add('costs');
+  if (set.has('manage_partners')) set.add('chat');
   if (role !== 'admin') set.delete('staff');
   return PERMISSIONS.filter((p) => set.has(p));
 }
@@ -275,6 +279,8 @@ const onlyLabelTemplate = (body) => {
 
 // ---- Какой доступ нужен для какого адреса. null — любой вошедший. Не нашли правило — только владелец ----
 const RULES = [
+  ['*', /^\/chat\/(companies|partnerships)(\/|$)/, 'manage_partners'],
+  ['*', /^\/chat\//, 'chat'],
   ['GET', /^\/bootstrap$/, null],
   ['GET', /^\/events$/, null],
   ['GET', /^\/settings$/, null],
@@ -790,6 +796,10 @@ export function createAuthRoutes() {
         after: snapshot(staff),
         note: mgr.setup ? 'Первая настройка: вход по телефону включён' : null
       });
+      // После сброса владельца новая учётная запись не наследует ключ переписки.
+      if (mgr.setup && db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_installation'").get()) {
+        db.exec('DELETE FROM chat_installation');
+      }
       // Первый владелец сразу входит на этом устройстве, иначе он сам себе закроет доступ
       return { staff, token: mgr.setup ? newSession(staff.id) : undefined };
     });

@@ -239,7 +239,7 @@ export function StaffAccessPanel({
   const other = data.other;
 
   return (
-    <div data-tour="settings-staff" className="form-stack">
+    <div className="form-stack">
       <section className="form-box" aria-labelledby="team-title">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2.5 px-4 pt-3.5 pb-3">
           <h2 id="team-title" className="text-[17px] font-semibold leading-6 text-ink">
@@ -298,7 +298,7 @@ export function StaffAccessPanel({
           );
         })}
         {data.me.roles.length > 0 && (
-          <button type="button" data-tour="staff-add" onClick={() => setEditing('new')} className="form-more !min-h-[52px] text-accent">
+          <button type="button" onClick={() => setEditing('new')} className="form-more !min-h-[52px] text-accent">
             <span className="flex w-9 shrink-0 justify-center">
               <UserPlus className="h-5 w-5" />
             </span>
@@ -568,7 +568,7 @@ function OwnerSetup({ onNotify, onDone }: { onNotify: Notify; onDone: (token: st
   };
 
   return (
-    <form onSubmit={submit} noValidate data-tour="settings-staff">
+    <form onSubmit={submit} noValidate>
       <FormGroup
         title="Вход владельца"
         note="Сейчас отчёты и прибыль видит любой, кто откроет приложение. Задайте свой вход, и каждый сотрудник будет входить по своему номеру и паролю. Пароль запомните. Если забудете, на складском компьютере в папке программы есть файл reset-owner.bat: он сбросит вход владельца."
@@ -650,6 +650,7 @@ function StaffSheet({
   const lockReason = (p: Perm): string | null => {
     if (p === 'staff' && role !== 'admin') return 'Только для администратора';
     if (!me.perms.includes(p)) return 'Этого доступа нет у вас';
+    if (p === 'chat' && perms.has('manage_partners')) return 'Включается вместе с партнёрами';
     if (p === 'costs' && perms.has('prices')) return 'Включается вместе с ценами';
     return null;
   };
@@ -661,6 +662,7 @@ function StaffSheet({
       else {
         next.add(p);
         if (p === 'prices') next.add('costs');
+        if (p === 'manage_partners') next.add('chat');
       }
       return next;
     });

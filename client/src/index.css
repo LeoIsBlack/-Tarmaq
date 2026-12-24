@@ -1218,12 +1218,27 @@
     color: #FFFFFF;
   }
 
-  /* Нижнее меню телефона — плавающая капсула над контентом */
+  /* Нижнее меню телефона — плавающая матовая капсула как в Telegram / iOS */
   .tabbar {
-    background-color: rgba(255, 255, 255, 0.96);
+    background-color: rgba(255, 255, 255, 0.94);
     backdrop-filter: saturate(180%) blur(24px);
     -webkit-backdrop-filter: saturate(180%) blur(24px);
-    box-shadow: 0 0 0 1px rgba(15, 30, 54, 0.06), 0 10px 30px rgba(15, 30, 54, 0.16), 0 2px 6px rgba(15, 30, 54, 0.06);
+    box-shadow:
+      0 0 0 1px rgba(15, 30, 54, 0.07),
+      0 12px 32px rgba(15, 30, 54, 0.14),
+      0 2px 8px rgba(15, 30, 54, 0.05);
+  }
+  .tabbar-pill-inner {
+    background: linear-gradient(180deg, rgba(47, 107, 234, 0.15) 0%, rgba(47, 107, 234, 0.11) 100%);
+    box-shadow: inset 0 0 0 1px rgba(47, 107, 234, 0.14);
+  }
+  .scan-tab-orb {
+    box-shadow: 0 4px 12px rgba(47, 107, 234, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    transition: transform 0.18s var(--ease-ios), background-color 0.15s, box-shadow 0.18s;
+  }
+  .tab-press:active .scan-tab-orb {
+    background-color: var(--color-accent-hover);
+    box-shadow: 0 2px 6px rgba(47, 107, 234, 0.24);
   }
 
   /* Способ оплаты: плитка «значок над подписью» — шесть вариантов помещаются в любую ширину */
@@ -1834,37 +1849,6 @@ input[type='number'] {
   appearance: textfield;
 }
 
-/* Обучение: затемнение с «окном» вокруг нужной области */
-.tour-spot {
-  position: fixed;
-  border-radius: 16px;
-  box-shadow: 0 0 0 9999px rgba(15, 20, 35, 0.58);
-  outline: 2px solid var(--color-accent);
-  outline-offset: 0;
-  pointer-events: none;
-  transition: top 0.3s ease, left 0.3s ease, width 0.3s ease, height 0.3s ease;
-  animation: tour-ring 2s ease-in-out infinite;
-}
-@keyframes tour-ring {
-  0%, 100% { outline-color: color-mix(in srgb, var(--color-accent) 100%, transparent); }
-  50% { outline-color: color-mix(in srgb, var(--color-accent) 35%, transparent); }
-}
-.tour-card {
-  position: fixed;
-  background: #FFFFFF;
-  border-radius: 14px;
-  padding: 16px 18px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.22);
-  animation: tour-card-in 0.25s ease-out;
-}
-@keyframes tour-card-in {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .tour-spot, .tour-card { animation: none; transition: none; }
-}
-
 /* Неверный PIN: короткое покачивание точек, как в iOS */
 @keyframes pin-shake {
   0%, 100% { transform: translateX(0); }
@@ -1948,9 +1932,16 @@ input[type='number'] {
   .ios-section {
     animation: ios-fade-in 0.22s var(--ease-ios);
   }
+  @keyframes ios-push-in {
+    from { opacity: 0; transform: translate3d(24px, 0, 0); }
+    to { opacity: 1; transform: translate3d(0, 0, 0); }
+  }
+  .ios-section-push {
+    animation: ios-push-in 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
 
   /* Обе страницы уже видны во время жеста. Повторное проявление дало бы вспышку. */
-  [data-ios-stack] {
+  [data-ios-stack], [data-home-tab] {
     overflow-x: clip;
   }
   /* Горизонтальный жест в списке или поле не должен одновременно листать историю браузера. */
@@ -1958,7 +1949,9 @@ input[type='number'] {
   html:has([data-ios-stack] > [data-ios-page]:not([data-ios-page="home"])) {
     overscroll-behavior-x: none;
   }
+  [data-home-tab] .ios-section,
   [data-ios-stack] .ios-section,
+  [data-ios-stack] .ios-section-push,
   [data-ios-preview] * {
     animation: none;
   }
@@ -2080,36 +2073,52 @@ input[type='number'] {
   animation: toast-lift 0.22s ease-in forwards;
 }
 
-/* Нижнее меню: подложка выбранного раздела переезжает с пружинкой, значок «подпрыгивает».
-   Ширину и сдвиг задают классы w-1/5 и translate-x-… (свойство translate) в App.tsx */
+/* Нижнее меню: мягкая подложка выбранного раздела следует 1-в-1 за пальцем при свайпе и упруго переезжает при нажатии.
+   Ширину задают классы w-1/5…, позицию — GPU transform: translate3d(slot * 100%, 0, 0). */
 .tabbar-pill {
   position: absolute;
   top: 6px;
   left: 0;
   height: 52px;
-  transition: translate 0.45s var(--ease-ios);
+  transform: translate3d(0, 0, 0);
+  transition: transform 0.28s cubic-bezier(0.22, 1.1, 0.36, 1), opacity 0.18s ease;
+  will-change: transform;
   pointer-events: none;
 }
-@supports (transition-timing-function: linear(0, 1)) {
-  .tabbar-pill {
-    transition-duration: 0.6s;
-    transition-timing-function: linear(
-      0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%, 1.017 19.5%, 1.061 22.6%,
-      1.071 25.6%, 1.061 28.9%, 1.016 36.4%, 0.999 41.6%, 0.994 47.2%, 1.001 63.9%, 1
-    );
-  }
+/* Синхронная смена цвета текста/иконки вкладки при живом свайпе без React-ререндеров */
+.tabbar[data-swipe-target] [data-tab-idx] {
+  color: var(--color-muted);
 }
-@keyframes tab-pop {
-  0% { transform: scale(1); }
-  30% { transform: scale(0.84); }
-  65% { transform: scale(1.12); }
+.tabbar[data-swipe-target='0'] [data-tab-idx='0'],
+.tabbar[data-swipe-target='1'] [data-tab-idx='1'],
+.tabbar[data-swipe-target='2'] [data-tab-idx='2'],
+.tabbar[data-swipe-target='3'] [data-tab-idx='3'],
+.tabbar[data-swipe-target='4'] [data-tab-idx='4'] {
+  color: var(--color-accent);
+}
+@keyframes tab-icon-pop {
+  0% { transform: scale(0.86); }
+  55% { transform: scale(1.1); }
   100% { transform: scale(1); }
 }
-.tab-pop {
-  animation: tab-pop 0.45s var(--ease-ios);
+@media (prefers-reduced-motion: no-preference) {
+  .nav-icon-svg.is-live {
+    animation: tab-icon-pop 0.34s cubic-bezier(0.22, 1.2, 0.36, 1);
+  }
 }
+/* На переходах с главной индикатор приходит вместе с содержимым, без отскока. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-home-tab] .tabbar-pill {
+    transition: transform 220ms cubic-bezier(.2,.8,.2,1);
+  }
+  [data-home-tab] .tabbar .is-live [class*="mv-"] {
+    animation-duration: 220ms;
+    animation-delay: 0s;
+  }
+}
+/* Цвет меняется вместе с подъехавшей подложкой: иначе белая подпись на миг пропадала бы на белой капсуле */
 .tab-press {
-  transition: transform 0.16s var(--ease-ios);
+  transition: transform 0.16s var(--ease-ios), color 0.18s;
 }
 .tab-press:active {
   transform: scale(0.92);
@@ -2139,8 +2148,8 @@ input[type='number'] {
   .ios-sheet,
   .ios-backdrop,
   .ios-section,
+  .ios-section-push,
   .toast-drop,
-  .tab-pop,
   .load-delayed {
     animation: none;
   }
@@ -2177,8 +2186,290 @@ input[type='number'] {
   .ios-backdrop,
   .ios-backdrop-out,
   .ios-section,
+  .ios-section-push,
   .toast-drop,
   .toast-lift {
     animation: none !important;
+  }
+}
+
+
+
+
+
+
+/* ───────── Живые значки ─────────
+   Как в Telegram: предмет на значке один раз делает своё дело — грузовик подъезжает, строки пишутся, столбики растут.
+   Класс mv-… стоит на подвижной части рисунка, движение включает .is-live на самом значке.
+   Без движения рисунок всегда закончен: анимация только приводит к нему.
+   В слое нарочно: [data-ios-preview] * { animation: none } выше остаётся сильнее. */
+@layer components {
+  .mv-draw,
+  .mv-write,
+  .mv-grow,
+  .mv-drop,
+  .mv-pop,
+  .mv-turn,
+  .mv-lift,
+  .mv-swing,
+  .mv-drive,
+  .mv-seek,
+  .mv-scan,
+  .mv-feed {
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+  .mv-write { transform-origin: left center; }
+  .mv-grow { transform-origin: center bottom; }
+  .mv-swing { transform-origin: center top; }
+  /* Ярлык качается вокруг своего отверстия, а не вокруг середины */
+  .mv-at-hole { transform-origin: 28% 28%; }
+  /* Человек приподнимается меньше, чем крышка коробки */
+  .mv-low { --mv-rise: -12%; --mv-tilt: 0deg; }
+  /* Очередь: вторая часть чуть позже первой */
+  .mv-2 { --mv-step: 0.09s; }
+  .mv-3 { --mv-step: 0.18s; }
+  .mv-4 { --mv-step: 0.27s; }
+
+  /* Волна по сетке значков на главном экране: от левого верхнего угла к правому нижнему */
+  .mv-wave > :nth-child(3n + 2) { --mv-wait: 0.07s; }
+  .mv-wave > :nth-child(3n) { --mv-wait: 0.14s; }
+  .mv-wave > :nth-child(n + 4) { --mv-wait: 0.07s; }
+  .mv-wave > :nth-child(3n + 5) { --mv-wait: 0.14s; }
+  .mv-wave > :nth-child(3n + 6) { --mv-wait: 0.21s; }
+  .mv-wave > :nth-child(n + 7) { --mv-wait: 0.14s; }
+  .mv-wave > :nth-child(3n + 8) { --mv-wait: 0.21s; }
+  .mv-wave > :nth-child(3n + 9) { --mv-wait: 0.28s; }
+
+  /* Плитки «Кабинета»: линия между строками начинается от текста, а не под плиткой */
+  .form-box:has(.row-tile) > *::before { left: 58px; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .is-live :is(.mv-draw, .mv-write, .mv-grow, .mv-drop, .mv-pop, .mv-turn, .mv-lift, .mv-swing, .mv-drive, .mv-seek, .mv-scan, .mv-feed) {
+      animation-duration: 0.5s;
+      animation-timing-function: var(--ease-ios);
+      animation-delay: calc(var(--mv-wait, 0s) + var(--mv-step, 0s));
+      animation-fill-mode: backwards;
+    }
+    .is-live .mv-draw { animation-name: mv-draw; animation-duration: 0.4s; }
+    .is-live .mv-write { animation-name: mv-write; animation-duration: 0.36s; }
+    .is-live .mv-grow { animation-name: mv-grow; }
+    .is-live .mv-drop { animation-name: mv-drop; animation-duration: 0.4s; }
+    .is-live .mv-pop { animation-name: mv-pop; animation-duration: 0.45s; }
+    .is-live .mv-turn { animation-name: mv-turn; }
+    .is-live .mv-lift { animation-name: mv-lift; animation-duration: 0.55s; }
+    .is-live .mv-swing { animation-name: mv-swing; animation-duration: 0.8s; animation-timing-function: ease-in-out; }
+    .is-live .mv-drive { animation-name: mv-drive; animation-duration: 0.6s; }
+    .is-live .mv-seek { animation-name: mv-seek; animation-duration: 0.9s; animation-timing-function: ease-in-out; }
+    .is-live .mv-scan { animation-name: mv-scan; animation-duration: 0.9s; animation-timing-function: ease-in-out; }
+    .is-live .mv-feed { animation-name: mv-feed; animation-duration: 0.7s; }
+  }
+
+  /* Круглый график: значки летят от середины к краю выбранной части. px — единицы рисунка 200 × 200, кольцо от 54 до 94 */
+  .donut-spark {
+    transform-box: fill-box;
+    transform-origin: center;
+    opacity: 0;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .donut-spark { animation: donut-spark 1.5s linear 2 backwards; }
+    .donut-sparks > :nth-child(3n + 2) > .donut-spark { animation-delay: 0.45s; }
+    .donut-sparks > :nth-child(3n) > .donut-spark { animation-delay: 0.9s; }
+    .donut-sparks > :nth-child(4n) > .donut-spark { animation-delay: 0.2s; }
+  }
+  @keyframes donut-spark {
+    0% { transform: translateY(-60px) scale(0.5); opacity: 0; }
+    30%, 60% { opacity: 0.85; }
+    100% { transform: translateY(-90px) scale(1); opacity: 0; }
+  }
+
+  /* Счётчик: новая цифра приезжает, прежняя (она в data-was) уезжает и гаснет */
+  .digit-roll {
+    --roll: 1;
+    position: relative;
+    display: inline-block;
+  }
+  .digit-roll.is-down { --roll: -1; }
+  .digit-roll::before {
+    content: attr(data-was);
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .digit-roll > span {
+      display: inline-block;
+      animation: digit-in 0.18s ease-out;
+    }
+    .digit-roll::before { animation: digit-out 0.18s ease-out; }
+  }
+  @keyframes digit-in {
+    from { transform: translateY(calc(var(--roll) * 60%)); opacity: 0; }
+  }
+  @keyframes digit-out {
+    from { opacity: 1; }
+    to { transform: translateY(calc(var(--roll) * -60%)); opacity: 0; }
+  }
+
+  /* Линия рисуется: у контура pathLength={1} */
+  @keyframes mv-draw {
+    0% { stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0; }
+    12% { opacity: 1; }
+    100% { stroke-dasharray: 1; stroke-dashoffset: 0; }
+  }
+  @keyframes mv-write {
+    from { transform: scaleX(0); }
+  }
+  @keyframes mv-grow {
+    0% { transform: scaleY(0.12); }
+    55% { transform: scaleY(1.09); }
+    80% { transform: scaleY(0.98); }
+  }
+  @keyframes mv-drop {
+    0% { transform: translateY(-70%); opacity: 0; }
+    55% { transform: translateY(8%); opacity: 1; }
+  }
+  @keyframes mv-pop {
+    0% { transform: scale(0); }
+    55% { transform: scale(1.15); }
+    80% { transform: scale(0.97); }
+  }
+  @keyframes mv-turn {
+    0% { transform: rotate(-180deg) scale(0.4); }
+    60% { transform: rotate(10deg) scale(1.08); }
+  }
+  @keyframes mv-lift {
+    0% { transform: none; }
+    35% { transform: translateY(var(--mv-rise, -34%)) rotate(var(--mv-tilt, -4deg)); }
+    72% { transform: translateY(2%); }
+  }
+  @keyframes mv-swing {
+    0% { transform: none; }
+    18% { transform: rotate(-16deg); }
+    42% { transform: rotate(11deg); }
+    64% { transform: rotate(-6deg); }
+    84% { transform: rotate(2deg); }
+  }
+  @keyframes mv-drive {
+    0% { transform: translateX(-70%); opacity: 0; }
+    25% { opacity: 1; }
+    62% { transform: translateX(7%); }
+    82% { transform: translateX(-2%); }
+  }
+  @keyframes mv-seek {
+    25% { transform: translate(-6%, 3%); }
+    50% { transform: translate(4%, 6%); }
+    75% { transform: translate(6%, -4%); }
+  }
+  /* Луч сканера проходит по штрихкоду вверх и вниз; px здесь — единицы рисунка 48 × 48 */
+  @keyframes mv-scan {
+    28% { transform: translateY(-10px); }
+    72% { transform: translateY(10px); }
+  }
+  /* Лента идёт рывками, как у термопринтера */
+  @keyframes mv-feed {
+    0%, 8% { transform: translateY(-86%); }
+    30%, 40% { transform: translateY(-52%); }
+    62%, 70% { transform: translateY(-22%); }
+  }
+
+  /* ───────── Яркий красный бейдж «Бета» с мягким свечением ───────── */
+  .chat-beta-glow {
+    background-color: var(--color-danger) !important;
+    color: #FFFFFF !important;
+    box-shadow: 0 0 0 1px rgba(198, 40, 40, 0.25), 0 0 10px rgba(239, 68, 68, 0.65);
+    animation: beta-glow 2s ease-in-out infinite;
+  }
+  @keyframes beta-glow {
+    0%, 100% {
+      box-shadow: 0 0 0 1px rgba(198, 40, 40, 0.28), 0 0 8px rgba(239, 68, 68, 0.55);
+    }
+    50% {
+      box-shadow: 0 0 0 1px rgba(220, 38, 38, 0.45), 0 0 16px rgba(239, 68, 68, 0.9);
+    }
+  }
+
+  /* ───────── 1-в-1 GPU-пейджер вкладок как в Telegram ───────── */
+  .tab-pager {
+    position: relative;
+    flex: 1 1 0%;
+    min-height: 0;
+    overflow: hidden;
+    width: 100%;
+    touch-action: pan-y;
+  }
+  .tab-pager-pane {
+    width: 100%;
+    height: 100%;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
+    background-color: var(--color-fill);
+  }
+  .tab-pager-pane[data-active='true'] {
+    position: relative;
+    visibility: visible;
+    pointer-events: auto;
+    z-index: 1;
+  }
+  .tab-pager-pane[data-active='false'] {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
+    pointer-events: none;
+    z-index: 0;
+  }
+  .tab-pane-shadow {
+    box-shadow: -8px 0 24px rgba(15, 30, 54, 0.08), 8px 0 24px rgba(15, 30, 54, 0.08);
+  }
+  .pull-refresh-pill {
+    position: fixed;
+    left: 50%;
+    top: calc(env(safe-area-inset-top, 0px) + 12px);
+    z-index: 45;
+    pointer-events: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 36px;
+    padding: 0 14px;
+    border-radius: 999px;
+    background-color: var(--surface);
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 600;
+    box-shadow: 0 0 0 1px rgba(15, 30, 54, 0.08), 0 8px 24px rgba(15, 30, 54, 0.16);
+  }
+  .scroll-top-fab {
+    position: fixed;
+    right: 12px;
+    bottom: calc(var(--tabbar-clear) + 12px);
+    z-index: 25;
+    height: 44px;
+    width: 44px;
+    border-radius: 999px;
+    background-color: var(--surface);
+    color: var(--text-primary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: 0 0 0 1px rgba(15, 30, 54, 0.06), 0 8px 24px rgba(15, 30, 54, 0.16);
+    transition: transform 0.16s var(--ease-ios), background-color 0.15s;
+  }
+  .scroll-top-fab:active { transform: scale(0.92); }
+  @media (min-width: 640px) {
+    .scroll-top-fab { right: 24px; }
+  }
+  @media (min-width: 1024px) {
+    .scroll-top-fab { bottom: 24px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .chat-beta-glow {
+      animation: none;
+    }
+    .scroll-top-fab {
+      transition: none;
+    }
   }
 }

@@ -32,6 +32,7 @@ import { Select } from '../components/Select';
 import { confirmDialog } from '../components/ConfirmDialog';
 
 interface OfficeViewProps {
+  isActive?: boolean;
   start?: SectionStart | null;
   orders: Order[];
   clients: Client[];
@@ -83,6 +84,7 @@ const LEDGER_LABELS: Record<DebtTransaction['type'], string> = {
 };
 
 export function OfficeView({
+  isActive = true,
   start,
   orders,
   clients,
@@ -131,8 +133,8 @@ export function OfficeView({
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (hasPhysicalKeyboard()) searchRef.current?.focus();
-  }, [tab]);
+    if (isActive && hasPhysicalKeyboard()) searchRef.current?.focus();
+  }, [tab, isActive]);
 
   useHotkeys(
     {
@@ -140,12 +142,13 @@ export function OfficeView({
         if (selected) setInvoiceOpen(true);
       }
     },
-    Boolean(selected)
+    isActive && Boolean(selected)
   );
 
   const freshOrders = useFreshKeys(useMemo(() => orders.map((o) => String(o.id)), [orders]));
   const filteredOrders = useMemo(() => {
     const q = search.trim().toLowerCase();
+    if (!q && statusFilter === 'all') return orders;
     return orders.filter((o) => {
       if (statusFilter === 'debt') {
         if (o.debt_amount <= 0 || o.status === 'cancelled') return false;
@@ -162,10 +165,11 @@ export function OfficeView({
       );
     });
   }, [orders, statusFilter, search]);
-  const orderPage = useListPart(filteredOrders, `${statusFilter}|${search}`);
+  const orderPage = useListPart(filteredOrders, `${statusFilter}|${search}`, 100, 24);
 
   const filteredClients = useMemo(() => {
     const q = search.trim().toLowerCase();
+    if (!q && !onlyDebtors) return clients;
     return clients.filter((c) => {
       if (onlyDebtors && (c.debt || 0) <= 0) return false;
       if (!q) return true;
@@ -459,16 +463,17 @@ export function OfficeView({
   };
 
   const visiblePriceProducts = useMemo(() => {
+    if (!pricesClient) return [];
     const tokens = searchTokens(priceSearch);
-    return products.filter((p) => matchesProduct(p, tokens));
-  }, [products, priceSearch]);
+    return tokens.length ? products.filter((p) => matchesProduct(p, tokens)) : products;
+  }, [products, priceSearch, pricesClient]);
 
   const orderClient = order?.client_id ? clients.find((c) => c.id === order.client_id) ?? null : null;
 
   return (
     <div className="space-y-3">
       {/* Число и есть фильтр: нажали — в списке ровно эти накладные или клиенты */}
-      <div className="kpi-strip grid-cols-2 lg:grid-cols-4" data-tour="office-kpi">
+      <div className="kpi-strip grid-cols-2 lg:grid-cols-4">
         <KpiCard
           label="Ждут оплаты"
           value={String(kpis.waiting)}
@@ -505,7 +510,7 @@ export function OfficeView({
       </div>
 
       <div className="t-toolbar @container">
-        <div data-tour="office-tabs" className="max-sm:w-full">
+        <div className="max-sm:w-full">
           <SegmentedControl
             label="Раздел заказов и клиентов"
             size="md"
@@ -521,7 +526,7 @@ export function OfficeView({
           </SegmentedControl>
         </div>
 
-        <div className="relative flex-1 min-w-0 sm:min-w-52" data-tour="office-search">
+        <div className="relative flex-1 min-w-0 sm:min-w-52">
           <Search className="@max-xs:hidden h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             ref={searchRef}
@@ -572,7 +577,7 @@ export function OfficeView({
       </div>
 
       {tab === 'orders' ? (
-        <div className="t-panel overflow-hidden" data-tour="office-list">
+        <div className="t-panel overflow-hidden">
           <div className="lg:max-h-[calc(100vh-280px)] lg:overflow-auto">
             <table className="t-table">
               <thead className="max-sm:hidden">
@@ -717,7 +722,7 @@ export function OfficeView({
           </div>
         </div>
       ) : (
-        <div className="t-panel overflow-hidden" data-tour="office-list">
+        <div className="t-panel overflow-hidden">
           <div className="lg:max-h-[calc(100vh-280px)] lg:overflow-auto">
             <table className="t-table">
               <thead className="max-sm:hidden">

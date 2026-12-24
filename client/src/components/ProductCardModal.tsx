@@ -28,6 +28,11 @@ const MOVE_LABELS: Record<StockMove['type'], string> = {
   writeoff: 'Списание',
   initial: 'Ввод остатка'
 };
+/** «Приёмка ПР-0003», «Ревизия РВ-0001» */
+const moveTitle = (m: StockMove) => {
+  const kind = m.ref_type === 'stocktake' ? 'Ревизия' : m.ref_type === 'stocktake_undo' ? 'Отмена ревизии' : MOVE_LABELS[m.type] || m.type;
+  return [kind, m.ref_number].filter(Boolean).join(' ');
+};
 
 const REASONS = {
   set: [
@@ -814,10 +819,10 @@ function ProductCard({
                       <div key={m.id} className="form-item">
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-[15px] text-ink">
-                            {[MOVE_LABELS[m.type] || m.type, m.ref_number].filter(Boolean).join(' ')}
+                            {moveTitle(m)}
                           </span>
                           <span className="line-clamp-2 text-[13px] text-muted">
-                            {[formatWhen(m.created_at), m.user_name, m.note !== MOVE_LABELS[m.type] && m.note].filter(Boolean).join(', ')}
+                            {[formatWhen(m.created_at), m.user_name, m.note !== MOVE_LABELS[m.type] && m.note !== moveTitle(m) && m.note].filter(Boolean).join(', ')}
                           </span>
                         </span>
                         <span className="shrink-0 text-right tabular-nums">

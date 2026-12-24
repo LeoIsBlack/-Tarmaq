@@ -1,6 +1,6 @@
 /** Куда открыть раздел с главного экрана или из поиска: нужная вкладка, запись или отсканированный код */
 export interface SectionStart {
-  view?: 'debtors' | 'suppliers' | 'new-receipt' | 'low' | 'excel' | 'staff';
+  view?: 'debtors' | 'suppliers' | 'new-receipt' | 'low' | 'excel' | 'staff' | 'chat-profile';
   /** За какое время открыть отчёт */
   period?: ReportPeriod;
   code?: string;
@@ -11,7 +11,7 @@ export interface SectionStart {
 
 export type ReportPeriod = 'day' | 'week' | 'month';
 
-export type Role = 'home' | 'invoice' | 'products' | 'office' | 'warehouse' | 'receiving' | 'labels' | 'owner' | 'cabinet';
+export type Role = 'home' | 'invoice' | 'products' | 'office' | 'warehouse' | 'receiving' | 'labels' | 'stocktake' | 'owner' | 'cabinet' | 'chats';
 
 export type PriceTier = 'wholesale' | 'bulk';
 
@@ -189,6 +189,64 @@ export interface ClientPrice {
   client_id: number;
   product_id: number;
   custom_price: number;
+}
+
+/** open — считают, review — сверяют расхождения, posted — проведена, остатки исправлены */
+export type StocktakeStatus = 'open' | 'review' | 'posted' | 'cancelled';
+
+export interface Stocktake {
+  id: number;
+  number: string;
+  /** Что считаем: весь склад, одну категорию или один стеллаж (scope_value) */
+  scope: 'all' | 'category' | 'rack';
+  scope_value: string;
+  status: StocktakeStatus;
+  /** Растёт с каждым изменением: по нему видно, что считают и на другом устройстве */
+  rev: number;
+  created_by: string;
+  created_at: string;
+  submitted_by: string;
+  submitted_at: string | null;
+  closed_by: string;
+  closed_at: string | null;
+  /** Сколько товаров не посчитано; у закрытой — сколько осталось к закрытию */
+  uncounted: number;
+  /** Суммы приходят только тем, кто видит закуп */
+  totals: {
+    counted: number;
+    short_count: number;
+    short_qty: number;
+    short_sum?: number;
+    over_count: number;
+    over_qty: number;
+    over_sum?: number;
+  };
+}
+
+export interface StocktakeItem {
+  id: number;
+  /** null — товар потом удалили из каталога */
+  product_id: number | null;
+  product_name: string;
+  unit: string;
+  shelf: string;
+  counted: number;
+  /** Остаток в программе, когда товар начали считать: разница — counted − book */
+  book: number;
+  /** Остаток при последнем скане: не равен book — товар продавали или принимали, пока считали */
+  stock_seen: number;
+  unit_cost?: number;
+  /** Не нашли: ноль записан при проведении */
+  auto_zero: number;
+  updated_by: string;
+  updated_at: string;
+}
+
+export interface StocktakeDetails {
+  stocktake: Stocktake;
+  items: StocktakeItem[];
+  /** Собрано по накладным, но ещё не выдано: товар стоит отдельно от своей полки */
+  picked: { product_id: number; qty: number }[];
 }
 
 export interface Order {

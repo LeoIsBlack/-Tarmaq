@@ -197,7 +197,7 @@ export function ReportsPanel({
     <div className="space-y-3">
       <div className="t-toolbar">
         <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
-          <div data-tour="owner-period" className="min-w-0 max-w-full max-sm:flex-1">
+          <div className="min-w-0 max-w-full max-sm:flex-1">
             {isPhone ? (
               <Select ariaLabel="Период отчёта" title="Период" value={period} options={[...PERIODS]} onChange={pickPeriod} className="w-full" />
             ) : (
@@ -208,7 +208,7 @@ export function ReportsPanel({
               </SegmentedControl>
             )}
           </div>
-          <div data-tour="owner-excel" className="sm:order-1 sm:ml-auto">
+          <div className="sm:order-1 sm:ml-auto">
             {inside ? (
               <MenuButton
                 label="Excel"
@@ -258,7 +258,7 @@ export function ReportsPanel({
       </div>
 
       {!pageOpen && !isPhone && (
-        <div data-tour="owner-reports">
+        <div>
           <ScrollTabs>
             <SegmentedControl label="Раздел отчёта" size="md" value={section} onChange={(v) => open(v as ReportTab)}>
               {REPORTS.map((r) => (
@@ -501,7 +501,7 @@ function Overview({
       </div>
 
       {isPhone && (
-        <div data-tour="owner-reports">
+        <div>
           <FormGroup title="Подробнее">
             <LinkRow label="Продажи" value={goodsCount(full.productSales.length)} onClick={() => onOpen('sales')} />
             <LinkRow label="Деньги" value={`${net > 0 ? '+' : ''}${formatTenge(net)}`} onClick={() => onOpen('money')} />

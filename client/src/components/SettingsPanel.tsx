@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Barcode, Building2, ReceiptText, Smartphone } from 'lucide-react';
 import type { AndroidAppInfo, NetworkUrl, Order, OrderItem, Product, Settings } from '../types';
 import { apiFetch, formatDay, plural, publicOrigin } from '../lib/api';
 import { formatPhone } from '../lib/auth';
@@ -7,6 +6,7 @@ import { cleanPhoneInput } from '../lib/limits';
 import { isIosApp, isNativeApp, nativeAppInfo, openAppSettings } from '../lib/native';
 import { QrCodeImg } from './QrCodeImg';
 import { ReceiptDesigner } from './ReceiptDesigner';
+import { RowTile } from './RowTile';
 import { FormGroup, FormRow, GrowingTextarea, LinkRow, TarmaqModal } from './ui';
 
 type Notify = (type: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
@@ -42,7 +42,7 @@ export function StoreSettings({
       <FormGroup title="Магазин">
         {canSettings && (
           <LinkRow
-            icon={<Building2 className="h-5 w-5" />}
+            icon={<RowTile name="company" />}
             label="Реквизиты"
             hint={noBin ? <span className="text-warning">Не заполнен БИН или ИИН</span> : settings.company_name}
             onClick={() => setOpen('company')}
@@ -50,22 +50,22 @@ export function StoreSettings({
         )}
         {canSettings && (
           <LinkRow
-            icon={<ReceiptText className="h-5 w-5" />}
+            icon={<RowTile name="receipt" />}
             label="Вид чека и логотип"
             hint="Чек 58 и 80 мм, накладная A5 и A4"
             onClick={() => setOpen('receipt')}
           />
         )}
-        <div data-tour="settings-devices" className="form-row">
+        <div className="form-row">
           <LinkRow
-            icon={<Smartphone className="h-5 w-5" />}
+            icon={<RowTile name="devices" />}
             label="Телефоны и ТСД"
             hint="Подключить по QR-коду, скачать приложение"
             onClick={() => setOpen('devices')}
           />
         </div>
         <LinkRow
-          icon={<Barcode className="h-5 w-5" />}
+          icon={<RowTile name="names" />}
           label="Названия по штрихкоду"
           hint="Откуда программа их берёт"
           onClick={() => setOpen('names')}

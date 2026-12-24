@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { iosBack } from '../lib/iosNavigation';
+import { useMediaQuery } from '@astryxdesign/core/hooks';
 import {
   Barcode,
   Camera,
@@ -42,6 +43,7 @@ import { MAX_LINE_QTY, MAX_ORDER_TOTAL, barcodeError, normalizeBarcode } from '.
 import { haptic } from '../lib/haptics';
 import { HoldButton, stepTo, useNumberPop } from '../components/HoldButton';
 import { formatPhone, useAccess } from '../lib/auth';
+import { RollingText } from '../components/RollingText';
 import { EmptyState, MoreRow, useListPart } from '../components/ui';
 import { emptyProductDraft, type ProductCardDraft } from '../lib/productDraft';
 import { useHotkeys } from '../hooks/useHotkeys';
@@ -98,6 +100,7 @@ export interface SaleDraft {
 }
 
 interface SellerViewProps {
+  isActive?: boolean;
   products: Product[];
   clients: Client[];
   clientPrices: ClientPrice[];
@@ -120,6 +123,7 @@ interface SellerViewProps {
 }
 
 export function SellerView({
+  isActive = true,
   products,
   clients,
   clientPrices,
@@ -195,8 +199,8 @@ export function SellerView({
   }, []);
 
   useEffect(() => {
-    focusScan();
-  }, [focusScan]);
+    if (isActive) focusScan();
+  }, [focusScan, isActive]);
 
   useEffect(() => {
     try {
@@ -236,6 +240,7 @@ export function SellerView({
   const [confirmClear, setConfirmClear] = useState(false);
   // Телефон: накладная и оплата открываются окном поверх каталога
   const [sheetOpen, setSheetOpen] = useState(false);
+  const isWide = useMediaQuery('(min-width: 64rem)');
   // Имя продавца вводят один раз: в окне накладной поле показываем, только пока оно пустое
   const [sellerNameSaved, setSellerNameSaved] = useState(false);
   useEffect(() => {
@@ -263,13 +268,13 @@ export function SellerView({
   }, [scanQuery]);
   const searchText = qtyPrefix ? qtyPrefix.rest : scanQuery;
 
-  const { items: filteredProducts } = useMemo(
-    () => searchProductsFast(products, searchText, category, false),
+  const filteredProducts = useMemo(
+    () => category === 'Все' && !searchText.trim() ? products : searchProductsFast(products, searchText, category, false).items,
     [products, searchText, category]
   );
 
   // Каталог в тысячи товаров показываем частями: иначе на ТСД каждая буква в поиске тормозит
-  const goods = useListPart(filteredProducts, `${category}|${searchText}`);
+  const goods = useListPart(filteredProducts, `${category}|${searchText}`, 100, 24);
 
   useEffect(() => {
     setActiveRowIdx((prev) => {
@@ -279,11 +284,12 @@ export function SellerView({
   }, [filteredProducts.length]);
 
   useEffect(() => {
+    if (!rowActive) return;
     const active = filteredProducts[activeRowIdx];
     if (active && rowRefs.current[active.id]) {
       rowRefs.current[active.id]?.scrollIntoView({ block: 'nearest' });
     }
-  }, [activeRowIdx, filteredProducts]);
+  }, [rowActive, activeRowIdx, filteredProducts]);
 
   // Порядок строк = порядок добавления. Object.entries сортирует числовые ключи по возрастанию,
   // из-за чего новая позиция с меньшим id «впрыгивала» наверх и сдвигала остальные строки.
@@ -310,13 +316,26 @@ export function SellerView({
   const sending = useRef(false);
   /** Меняется с каждой новой накладной: «Вернуть» от прошлой уже не действует */
   const invoiceNo = useRef(0);
+  const wasActiveRef = useRef(isActive);
   useEffect(() => {
-    if (sending.current) return;
+    if (isActive && !wasActiveRef.current) {
+      const d = draft.current;
+      cartOrderRef.current = d?.order ? [...d.order] : [];
+      setCart(d?.cart ? { ...d.cart } : {});
+      setSelectedClientId(d?.clientId ?? 0);
+      setComment(d?.comment ?? '');
+      setFastPayMode(d?.payMode ?? null);
+      setPartialPaid(d?.partialPaid ?? '');
+    }
+    wasActiveRef.current = isActive;
+  }, [isActive, draft]);
+  useEffect(() => {
+    if (!isActive || sending.current) return;
     const started = Object.keys(cart).length > 0 || selectedClientId !== 0 || comment.trim() !== '';
     draft.current = started
       ? { cart, order: cartOrderRef.current, clientId: selectedClientId, comment, payMode: fastPayMode, partialPaid }
       : null;
-  }, [cart, selectedClientId, comment, fastPayMode, partialPaid, draft]);
+  }, [isActive, cart, selectedClientId, comment, fastPayMode, partialPaid, draft]);
 
   const totalAmount = useMemo(
     () => cartLines.reduce((acc, line) => acc + line.qty * line.unitPrice, 0),
@@ -444,7 +463,7 @@ export function SellerView({
     if (!handleBarcodeScan(code)) handleUnknownCode(code);
   };
 
-  useBarcodeWedge(scanOrAsk, !newClientModal && !printOpen && !newProduct && !unknownCode);
+  useBarcodeWedge(scanOrAsk, isActive && !newClientModal && !printOpen && !newProduct && !unknownCode);
 
   const handleScanInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowDown') {
@@ -734,7 +753,7 @@ export function SellerView({
         else if (sheetOpen) setSheetOpen(false);
       }
     },
-    true
+    isActive
   );
 
   const payModes: { id: FastPayMode; label: string }[] = [
@@ -795,7 +814,7 @@ export function SellerView({
   }, [sheetOpen]);
 
   const renderClient = (sfx: string) => (
-    <section className="t-panel p-4 sm:p-5 space-y-3" aria-labelledby={`step-client${sfx}`} data-tour="seller-client">
+    <section className="t-panel p-4 sm:p-5 space-y-3" aria-labelledby={`step-client${sfx}`}>
       <div className="flex items-center justify-between gap-3">
         <h2 id={`step-client${sfx}`} className="section-title flex items-center gap-2.5">
           <StepNum n={1} state={stepState.client} />
@@ -898,7 +917,7 @@ export function SellerView({
         )}
 
         {/* Шаг 1. Покупатель (на телефоне он внутри окна накладной) */}
-        <div className="hidden lg:block">{renderClient('')}</div>
+        {isWide && renderClient('')}
 
         {/* Шаг 2. Товары */}
         <section
@@ -907,7 +926,6 @@ export function SellerView({
             stepState.goods === 'current' ? 'step-current-lg' : ''
           }`}
           aria-labelledby="step-goods"
-          data-tour="seller-goods"
         >
           <div className="on-ground max-sm:pb-3 sm:p-5 space-y-3">
             <h2 id="step-goods" className="section-title flex items-center gap-2.5 max-lg:sr-only">
@@ -1070,27 +1088,31 @@ export function SellerView({
                                 Кор. ×{p.pack_size}
                               </button>
                             )}
-                            {/* Место под счётчик зарезервировано всегда (invisible), чтобы при первом «+» строка не расширялась и список не прыгал */}
-                            {(
+                            {/* Резервируем ширину двух кнопок, но создаём счётчик только для товаров в накладной. */}
+                            {!isWide && (
                               <span
                                 aria-hidden={inCart > 0 ? undefined : true}
-                                className={`lg:hidden inline-flex items-center rounded-full bg-accent-soft text-accent ${inCart > 0 ? '' : 'invisible'}`}
+                                className={`w-22 inline-flex items-center rounded-full bg-accent-soft text-accent ${inCart > 0 ? '' : 'invisible'}`}
                               >
-                                <HoldButton
-                                  aria-label={inCart === 1 ? `Убрать: ${p.name}` : `Меньше на 1: ${p.name}`}
-                                  onStep={(size, held) => stepCart(p, -1, size, held)}
-                                  className="h-11 w-11 rounded-full inline-flex items-center justify-center cursor-pointer"
-                                >
-                                  {inCart === 1 ? <Trash2 className="h-4 w-4" /> : <Minus className="h-4 w-4" strokeWidth={2.5} />}
-                                </HoldButton>
-                                <span onClick={(e) => e.stopPropagation()}>
-                                  <QtyInput
-                                    value={inCart}
-                                    label={`Количество: ${p.name}`}
-                                    onCommit={(qty) => updateCartQty(p, qty)}
-                                    className="w-11 h-11 bg-transparent text-center text-[16px] font-semibold tabular-nums text-accent focus:outline-none focus:bg-white rounded-full"
-                                  />
-                                </span>
+                                {inCart > 0 && (
+                                  <>
+                                    <HoldButton
+                                      aria-label={inCart === 1 ? `Убрать: ${p.name}` : `Меньше на 1: ${p.name}`}
+                                      onStep={(size, held) => stepCart(p, -1, size, held)}
+                                      className="h-11 w-11 rounded-full inline-flex items-center justify-center cursor-pointer"
+                                    >
+                                      {inCart === 1 ? <Trash2 className="h-4 w-4" /> : <Minus className="h-4 w-4" strokeWidth={2.5} />}
+                                    </HoldButton>
+                                    <span onClick={(e) => e.stopPropagation()}>
+                                      <QtyInput
+                                        value={inCart}
+                                        label={`Количество: ${p.name}`}
+                                        onCommit={(qty) => updateCartQty(p, qty)}
+                                        className="w-11 h-11 bg-transparent text-center text-[16px] font-semibold tabular-nums text-accent focus:outline-none focus:bg-white rounded-full"
+                                      />
+                                    </span>
+                                  </>
+                                )}
                               </span>
                             )}
                             <HoldButton
@@ -1135,14 +1157,15 @@ export function SellerView({
             <button
               type="button"
               onClick={() => setSheetOpen(true)}
-              data-tour="seller-cart-bar"
               className="w-full h-14 rounded-[16px] bg-accent text-white pl-3 pr-3 flex items-center gap-3 shadow-[0_8px_24px_rgba(15,30,54,0.18)] cursor-pointer active:scale-[0.99] transition-transform"
             >
               <span className="h-8 min-w-8 px-2 rounded-full bg-white/20 text-[15px] font-bold tabular-nums inline-flex items-center justify-center">
                 {cartLines.length}
               </span>
               <span className="text-[16px] font-semibold">Накладная</span>
-              <span className="ml-auto text-[18px] font-bold tabular-nums whitespace-nowrap">{formatTenge(totalAmount)}</span>
+              <span className="ml-auto text-[18px] font-bold tabular-nums whitespace-nowrap">
+                <RollingText text={formatTenge(totalAmount)} />
+              </span>
               <ChevronRight className="h-5 w-5 opacity-80" />
             </button>
           </div>
@@ -1150,7 +1173,7 @@ export function SellerView({
       </div>
 
       {/* ПРАВАЯ КОЛОНКА: накладная и шаг 3. На телефоне — окно на весь экран */}
-      <div
+      {(isWide || sheetOpen) && <div
         className={`lg:col-span-5 lg:sticky lg:top-[73px] lg:space-y-4 min-w-0 lg:block ${
           sheetOpen ? 'kb-fit max-lg:fixed max-lg:inset-0 max-lg:z-40 max-lg:flex max-lg:flex-col max-lg:bg-[var(--bg-main)] ios-sheet' : 'max-lg:hidden'
         }`}
@@ -1172,8 +1195,8 @@ export function SellerView({
           </div>
         </div>
         <div className="max-lg:flex-1 max-lg:overflow-y-auto max-lg:overscroll-contain max-lg:p-3 flex flex-col gap-3 lg:gap-4">
-        <div className="lg:hidden">{renderClient('-m')}</div>
-        <section className="t-panel max-lg:order-2" aria-labelledby="cart-title" data-tour="seller-cart">
+        {!isWide && renderClient('-m')}
+        <section className="t-panel max-lg:order-2" aria-labelledby="cart-title">
           <div className="px-4 sm:px-5 pt-4 sm:pt-5 pb-3 min-h-[68px] flex items-center justify-between gap-3">
             <div>
               <h2 id="cart-title" className="section-title">Накладная</h2>
@@ -1290,7 +1313,6 @@ export function SellerView({
           ref={payRef}
           className={`t-panel p-4 sm:p-5 space-y-3 max-lg:order-1 scroll-mt-3 ${stepState.pay === 'current' ? 'step-current-lg' : ''}`}
           aria-labelledby="step-pay"
-          data-tour="seller-pay"
         >
           <h2 id="step-pay" className="section-title flex items-center gap-2.5">
             <StepNum n={3} state={stepState.pay} />
@@ -1368,17 +1390,16 @@ export function SellerView({
               <span className="text-[15px] text-muted whitespace-nowrap shrink-0">Итого к оплате</span>
               <span
                 className={`min-w-0 text-right font-bold tracking-tight tabular-nums [overflow-wrap:anywhere] ${
-                  formatTenge(totalAmount).length > 14 ? 'text-[22px]' : 'text-[28px]'
+                  formatTenge(totalAmount).length > 14 ? 'text-[22px]' : formatTenge(totalAmount).length > 10 ? 'text-[28px] max-[340px]:text-[22px]' : 'text-[28px]'
                 }`}
               >
-                {formatTenge(totalAmount)}
+                <RollingText text={formatTenge(totalAmount)} />
               </span>
             </div>
             <button
               type="button"
               disabled={cartLines.length === 0 || submitting}
               onClick={() => submitOrder(false)}
-              data-tour="submit"
               className={`${cartLines.length === 0 ? 't-btn-secondary' : fastPayMode || !online ? 't-btn-primary' : 't-btn-secondary !text-accent'} w-full !h-[52px] !text-[17px] !rounded-[14px] ${readyToSubmit ? 'btn-ready' : ''}`}
             >
               {!online && <WifiOff className="h-5 w-5" />}
@@ -1395,7 +1416,7 @@ export function SellerView({
             </button>
           </div>
         </div>
-      </div>
+      </div>}
 
       <NewClientSheet
         open={newClientModal}
