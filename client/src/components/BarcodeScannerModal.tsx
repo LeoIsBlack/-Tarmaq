@@ -25,6 +25,7 @@ export function BarcodeScannerModal({
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
   const [photoState, setPhotoState] = useState<'idle' | 'reading' | 'failed'>('idle');
+  const manualInput = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   // Родитель передаёт новую функцию при каждой перерисовке — камера от этого перезапускаться не должна
@@ -38,6 +39,24 @@ export function BarcodeScannerModal({
   const native = isNativeApp();
   const [nativeState, setNativeState] = useState<'scanning' | 'manual' | 'denied'>('scanning');
   const [nativeAttempt, setNativeAttempt] = useState(0);
+  useEffect(() => {
+    if (open && hasPhysicalKeyboard()) manualInput.current?.focus({ preventScroll: true });
+  }, [open, nativeState]);
+
+  // Скрытая вкладка или свёрнутое приложение никогда не держит камеру включённой
+  useEffect(() => {
+    if (!open) return;
+    const stopCamera = () => onCloseRef.current();
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') onCloseRef.current();
+    };
+    window.addEventListener('tarmaq:tab-change', stopCamera);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('tarmaq:tab-change', stopCamera);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open || !native) return;
@@ -168,7 +187,7 @@ export function BarcodeScannerModal({
               <input
                 id={`${regionId}-native-code`}
                 type="text"
-                autoFocus
+                ref={manualInput}
                 value={manualCode}
                 onChange={(e) => setManualCode(e.target.value)}
                 placeholder="Например: 4870201190024"
@@ -241,7 +260,7 @@ export function BarcodeScannerModal({
             <input
               id={`${regionId}-manual-code`}
               type="text"
-              autoFocus={Boolean(cameraError) || hasPhysicalKeyboard()}
+              ref={manualInput}
               value={manualCode}
               onChange={(e) => setManualCode(e.target.value)}
               placeholder="Например: 4870201190024"

@@ -87,7 +87,6 @@ export function NewClientSheet({
           <FormRow label="Название" htmlFor="nc-name">
             <input
               id="nc-name"
-              autoFocus
               maxLength={120}
               value={draft.name}
               onChange={(e) => patch({ name: e.target.value })}

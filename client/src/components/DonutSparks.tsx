@@ -18,24 +18,39 @@ const ART: Record<SparkName, ReactNode> = {
 
 const DEG = 180 / Math.PI;
 /** Ближе к краю части значок не помещается */
-const EDGE = 0.13;
-/** Посередине стоят проценты: значки летят по бокам от них */
-const LABEL = 0.32;
-const STEP = 0.26;
+const EDGE = 0.16;
+/** Значки распределены по сектору, обходя подпись процента в середине */
+const LABEL = 0.34;
+const STEP = 0.32;
 
 /**
- * Из выбранной части кольца вылетают её значки, как в «Использовании памяти» Telegram: два раза, и снова тихо.
- * Без движения не видны совсем. Полёт — .donut-spark в index.css.
+ * Мини-иконки внутри сектора, как в «Использовании памяти» Telegram:
+ *  • в режиме `ambient` — полупрозрачные значки плавно дрейфуют внутри главного сектора;
+ *  • в режиме `active` — ярче оживают при выборе или наведении на сектор.
  */
-export function DonutSparks({ from, to, name, className }: { from: number; to: number; name: SparkName; className: string }) {
+export function DonutSparks({
+  from,
+  to,
+  name,
+  mode = 'active',
+  className
+}: {
+  from: number;
+  to: number;
+  name: SparkName;
+  mode?: 'ambient' | 'active';
+  className: string;
+}) {
   const mid = (from + to) / 2;
+  const half = (to - from) / 2;
   const lanes: number[] = [];
-  for (let a = LABEL; a <= (to - from) / 2 - EDGE; a += STEP) lanes.push(mid - a, mid + a);
+  for (let a = LABEL; a <= half - EDGE; a += STEP) lanes.push(mid - a, mid + a);
+  if (lanes.length === 0 && half > EDGE) lanes.push(mid);
   return (
     <g aria-hidden="true" className={`donut-sparks pointer-events-none ${className}`}>
       {lanes.map((a, i) => (
         <g key={i} transform={`rotate(${(a * DEG).toFixed(1)} 100 100)`}>
-          <g className="donut-spark">
+          <g className={mode === 'ambient' ? 'donut-spark-ambient' : 'donut-spark'}>
             {/* Луч повёрнут, а сам значок стоит прямо */}
             <g transform={`rotate(${(-a * DEG).toFixed(1)} 100 100) translate(94.4 94.4) scale(0.7)`}>{ART[name]}</g>
           </g>

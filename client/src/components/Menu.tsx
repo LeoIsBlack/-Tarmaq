@@ -47,19 +47,19 @@ export function MenuButton({
         e.preventDefault();
         e.stopImmediatePropagation();
         setOpen(false);
-        buttonRef.current?.focus();
+        buttonRef.current?.focus({ preventScroll: true });
       } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && els.length > 0) {
         e.preventDefault();
         e.stopImmediatePropagation();
         const next = e.key === 'ArrowDown' ? (idx + 1) % els.length : (idx - 1 + els.length) % els.length;
-        els[next]?.focus();
+        els[next]?.focus({ preventScroll: true });
       } else if (e.key === 'Tab') {
         setOpen(false);
       }
     };
     document.addEventListener('mousedown', onDown);
     window.addEventListener('keydown', onKey, true);
-    listRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+    listRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus({ preventScroll: true });
     return () => {
       document.removeEventListener('mousedown', onDown);
       window.removeEventListener('keydown', onKey, true);

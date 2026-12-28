@@ -9,11 +9,13 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
@@ -66,13 +68,14 @@ class MainActivity : Activity() {
 
     private lateinit var prefs: Prefs
     private lateinit var webContainer: FrameLayout
-    private lateinit var splash: SplashSkeletonView
+    private lateinit var splash: View
     private lateinit var errorView: View
     private lateinit var errorMessage: TextView
     private lateinit var errorDetail: TextView
     private lateinit var webViewOutdatedView: View
 
     private var webView: WebView? = null
+    private var keyboardOverlap = 0
     private var shellCache: ShellCache? = null
     private var scanner: HardwareScanner? = null
     private var updater: Updater? = null
@@ -93,6 +96,7 @@ class MainActivity : Activity() {
     private val io = Executors.newSingleThreadExecutor()
     private val retryRunnable = Runnable { retryIfReachable() }
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var backCallback: OnBackInvokedCallback? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -108,7 +112,21 @@ class MainActivity : Activity() {
         scanRequestId = savedInstanceState?.getString(STATE_SCAN_ID)
 
         setContentView(R.layout.activity_main)
-        SystemBars.setup(this, findViewById(R.id.root), light = true)
+        // До Android 11 AndroidX получает IME insets через режим adjustResize.
+        if (android.os.Build.VERSION.SDK_INT < 30) {
+            window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        SystemBars.setup(this, findViewById(R.id.root), light = true) { overlap ->
+            if (keyboardOverlap != overlap) {
+                keyboardOverlap = overlap
+                sendKeyboard()
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val cb = OnBackInvokedCallback { handleSystemBack() }
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb)
+            backCallback = cb
+        }
         webContainer = findViewById(R.id.web_container)
         splash = findViewById(R.id.splash)
         errorView = findViewById(R.id.error_view)
@@ -201,6 +219,10 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            backCallback?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
+            backCallback = null
+        }
         handler.removeCallbacksAndMessages(null)
         fileCallback?.onReceiveValue(null)
         fileCallback = null
@@ -225,7 +247,7 @@ class MainActivity : Activity() {
             return false
         }
         wv.layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-        wv.setBackgroundColor(getColor(R.color.fill))
+        wv.setBackgroundColor(getColor(R.color.white))
         wv.overScrollMode = View.OVER_SCROLL_NEVER
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG || prefs.webDebug)
 
@@ -262,7 +284,7 @@ class MainActivity : Activity() {
 
     private fun loadServer() {
         hideError()
-        showSplash()
+        splash.visibility = View.VISIBLE
         pageReady = false
         webView?.loadUrl("$serverUrl/")
     }
@@ -275,6 +297,16 @@ class MainActivity : Activity() {
     private fun isServerUrl(url: String?): Boolean = serverOrigin != null && ServerAddress.originOf(url) == serverOrigin
 
     /** Вызовы моста — только от страницы нашей программы */
+    private fun sendKeyboard() {
+        val view = webView ?: return
+        if (!pageReady || !trusted()) return
+        val height = keyboardOverlap / view.resources.displayMetrics.density
+        view.evaluateJavascript(
+            "window.dispatchEvent(new CustomEvent('tarmaq:keyboard',{detail:{height:$height,duration:0}}));void 0;",
+            null
+        )
+    }
+
     private fun trusted(): Boolean = isServerUrl(webView?.url)
 
     private inner class Client : WebViewClient() {
@@ -299,6 +331,10 @@ class MainActivity : Activity() {
             if (errorShown || !isServerUrl(url)) return
             hideSplash()
             pageReady = true
+            if (BuildConfig.DEBUG) {
+                view.evaluateJavascript("document.documentElement.dataset.keyboardDebug='true'", null)
+            }
+            sendKeyboard()
             updater?.checkQuietly(serverUrl)
         }
 
@@ -317,12 +353,6 @@ class MainActivity : Activity() {
     }
 
     private inner class Chrome : WebChromeClient() {
-        override fun onProgressChanged(view: WebView, newProgress: Int) {
-            if (!errorShown && isServerUrl(view.url)) {
-                splash.onWebProgress(newProgress)
-            }
-        }
-
         override fun onShowFileChooser(
             webView: WebView,
             filePathCallback: ValueCallback<Array<Uri>>,
@@ -444,23 +474,17 @@ class MainActivity : Activity() {
 
     // ---------------- «Назад» ----------------
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
+    private fun handleSystemBack() {
         val wv = webView
         if (wv == null || errorShown || !pageReady) {
-            @Suppress("DEPRECATION")
-            super.onBackPressed()
+            finish()
             return
         }
-        // Сначала страница: закрыть открытое окно так же, как клавишей Esc
+        // Единая точка с SPA-роутером: верхняя шторка -> верхний экран стека -> главный экран -> выход
         wv.evaluateJavascript(
             "(function(){try{return !!(window.__tarmaqNative&&window.__tarmaqNative.back());}catch(e){return false;}})()",
         ) { result ->
             if (result == "true") return@evaluateJavascript
-            if (wv.canGoBack()) {
-                wv.goBack()
-                return@evaluateJavascript
-            }
             val now = SystemClock.elapsedRealtime()
             if (now - lastBackAt < 2000) {
                 finish()
@@ -471,15 +495,15 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---------------- Заставка ----------------
-
-    private fun showSplash() {
-        splash.start()
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        handleSystemBack()
     }
 
-    /** Заставка доводит полоску до 100 % и мягко растворяется над открытой программой */
+    // ---------------- Заставка ----------------
+
     private fun hideSplash() {
-        splash.finish()
+        splash.visibility = View.GONE
     }
 
     // ---------------- Нет связи ----------------

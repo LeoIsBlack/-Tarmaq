@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Switch } from '@astryxdesign/core/Switch';
@@ -298,7 +299,10 @@ export function StaffAccessPanel({
           );
         })}
         {data.me.roles.length > 0 && (
-          <button type="button" onClick={() => setEditing('new')} className="form-more !min-h-[52px] text-accent">
+          <button type="button" onClick={() => {
+            flushSync(() => setEditing('new'));
+            document.getElementById('st-name')?.focus({ preventScroll: true });
+          }} className="form-more !min-h-[52px] text-accent">
             <span className="flex w-9 shrink-0 justify-center">
               <UserPlus className="h-5 w-5" />
             </span>
@@ -599,11 +603,7 @@ function OwnerSetup({ onNotify, onDone }: { onNotify: Notify; onDone: (token: st
           <PasswordInput id="own-pw2" value={pw2} onChange={setPw2} autoComplete="new-password" placeholder="Тот же пароль" />
         </FormRow>
       </FormGroup>
-      {error && (
-        <div className="px-4 pt-3 text-[14px] font-medium text-danger" role="alert">
-          {error}
-        </div>
-      )}
+      <p role="alert" className="min-h-8 px-4 pt-3 text-sm font-medium text-danger">{error}</p>
       <button type="submit" disabled={busy} className="t-btn-primary mt-3 max-sm:w-full">
         {busy ? 'Включаем…' : 'Включить вход по телефону'}
       </button>
@@ -738,7 +738,6 @@ function StaffSheet({
                 placeholder="Ерлан"
                 className="t-input w-full"
                 autoComplete="off"
-                autoFocus={isNew}
               />
             </FormRow>
             <FormRow label="Телефон" htmlFor="st-phone" note={phoneProblem(phone) || '10 цифр после +7'} noteTone={phoneProblem(phone) ? 'danger' : 'muted'}>
@@ -785,11 +784,7 @@ function StaffSheet({
           )}
         </fieldset>
 
-        {error && (
-          <div className="px-4 text-[14px] font-medium text-danger" role="alert">
-            {error}
-          </div>
-        )}
+        <p role="alert" className="min-h-5 px-4 text-sm font-medium text-danger">{error}</p>
       </form>
     </TarmaqModal>
   );

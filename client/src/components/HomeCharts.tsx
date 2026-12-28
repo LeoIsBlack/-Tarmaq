@@ -39,7 +39,7 @@ const goodsWord = (n: number) => plural(n, 'товар', 'товара', 'тов
 export function HomeCharts({
   orders,
   ordersReady,
-  products,
+  stock,
   online,
   allowed,
   onOpen
@@ -47,7 +47,7 @@ export function HomeCharts({
   orders: Order[];
   /** Заказы уже пришли с сервера: до этого пустой список ничего не значит */
   ordersReady: boolean;
-  products: Product[];
+  stock: ReturnType<typeof countStock>;
   online: boolean;
   allowed: Role[];
   onOpen: (role: Role, start?: SectionStart) => void;
@@ -57,7 +57,6 @@ export function HomeCharts({
   const [off, setOff] = useState(memory.off);
 
   const counts = useMemo(() => countOrders(orders), [orders]);
-  const stock = useMemo(() => countStock(products), [products]);
 
   const seesOrders = allowed.includes('office') || allowed.includes('warehouse');
   const charts: Chart[] = [];
@@ -97,7 +96,7 @@ export function HomeCharts({
         : { label: 'Выдача со склада', onClick: () => onOpen('warehouse') }
     });
   }
-  if (products.length > 0) {
+  if (stock.total > 0) {
     const short = stock.low + stock.none;
     charts.push({
       key: 'stock',
@@ -118,9 +117,9 @@ export function HomeCharts({
   }
 
   // Совсем новый магазин: ни товаров, ни заказов — показывать пока нечего
-  if (charts.length === 0 || (products.length === 0 && orders.length === 0)) return null;
+  if (charts.length === 0 || (stock.total === 0 && orders.length === 0)) return null;
 
-  const body = (c: Chart): ReactNode => {
+  const body = (c: Chart, isVisible = true): ReactNode => {
     if (c.key !== 'stock' && !ordersReady) {
       return online ? (
         <DonutPlaceholder text="Загружаем заказы…" isLoading />
@@ -132,6 +131,7 @@ export function HomeCharts({
     return (
       <DonutChart
         id={c.key}
+        isVisible={isVisible}
         label={c.label}
         slices={c.slices}
         unit={c.unit}
@@ -152,8 +152,8 @@ export function HomeCharts({
         {charts.map((c) => (
           <section key={c.key} aria-labelledby={`chart-${c.key}`} className="t-panel flex flex-col overflow-hidden">
             <VStack gap={3} className="mx-auto w-full max-w-lg flex-1 px-4 pb-3 pt-5">
-              <h2 id={`chart-${c.key}`} className="section-title text-center font-semibold">
-                {c.title}
+              <h2 id={`chart-${c.key}`} className="section-title px-1">
+                {c.key === 'pay' ? 'Способы оплаты' : c.key === 'stock' ? 'Остатки на складе' : c.title}
               </h2>
               {body(c)}
             </VStack>
@@ -166,7 +166,7 @@ export function HomeCharts({
 
   const current = charts.find((c) => c.key === tab) ?? charts[0];
   return (
-    <section aria-label="Графики" className="t-panel overflow-hidden">
+    <section aria-label="Графики" className="t-panel overflow-hidden" data-no-tab-swipe>
       <VStack gap={4} className="mx-auto w-full max-w-lg p-3 sm:p-4">
         {charts.length > 1 ? (
           <SegmentedControl
@@ -186,7 +186,14 @@ export function HomeCharts({
         ) : (
           <h2 className="section-title pt-1 text-center font-semibold">{current.title}</h2>
         )}
-        <VStack key={current.key}>{body(current)}</VStack>
+        {/* Одна ячейка сохраняет высоту самого высокого графика даже в конце прокрутки. */}
+        <Grid columns={1}>
+          {charts.map((c) => (
+            <VStack key={c.key} className={`col-start-1 row-start-1 ${c === current ? '' : 'invisible'}`}>
+              {body(c, c === current)}
+            </VStack>
+          ))}
+        </Grid>
       </VStack>
       <VStack className="border-t border-line">{link(current)}</VStack>
     </section>
@@ -212,8 +219,8 @@ function countOrders(orders: Order[]) {
 }
 
 /** «Мало» и «Нет в наличии» вместе — те же товары, что в «Мало на складе» */
-function countStock(products: Product[]) {
-  const stock = { enough: 0, low: 0, none: 0 };
+export function countStock(products: Product[]) {
+  const stock = { total: products.length, enough: 0, low: 0, none: 0 };
   for (const p of products) {
     if (p.stock <= 0) stock.none += 1;
     else if (p.stock <= lowStockLimit(p)) stock.low += 1;

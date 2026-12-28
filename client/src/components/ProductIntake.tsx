@@ -228,7 +228,7 @@ export function ProductIntakeCard({
                 type="button"
                 onClick={() => {
                   onName(`${makerName} `);
-                  nameRef.current?.focus();
+                  nameRef.current?.focus({ preventScroll: true });
                 }}
                 className="t-chip mt-1.5 max-w-full"
               >

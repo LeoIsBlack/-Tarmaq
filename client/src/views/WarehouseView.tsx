@@ -1,6 +1,9 @@
+import { SectionSearch } from '../components/SectionSearch';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Text } from '@astryxdesign/core/Text';
+import { VStack } from '@astryxdesign/core/VStack';
 import { useFreshKeys } from '../hooks/useFreshKeys';
-import { Camera, CheckCircle2, ChevronRight, Minus, PackageCheck, Printer, QrCode, ScanLine, Search, XCircle } from 'lucide-react';
+import { Camera, CheckCircle2, ChevronRight, Minus, PackageCheck, Printer, QrCode, ScanLine, XCircle } from 'lucide-react';
 import { Banner } from '../components/ui21st/Banner';
 import { CircleProgress } from '../components/ui21st/CircleProgress';
 import { OrderPayBadge, PayIcon, payIconModeOfOrder } from '../components/PayIcon';
@@ -16,6 +19,7 @@ import {
   orderStatusMeta,
   orderVersion,
   paymentMeta,
+  plural,
   showName
 } from '../lib/api';
 import { useAccess } from '../lib/auth';
@@ -29,7 +33,8 @@ import { useBarcodeWedge } from '../hooks/useBarcodeWedge';
 import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
 import { InvoiceA4Modal } from '../components/InvoiceA4Modal';
 import { Select } from '../components/Select';
-import { FormGroup, FormRow, KpiCard, MoreRow, useIsPhone, useListPart } from '../components/ui';
+import { SectionEmptyArt, SectionHero, SectionSummary } from '../components/SectionHero';
+import { FormGroup, FormRow, MoreRow, useIsPhone, useListPart } from '../components/ui';
 
 const STAFF_KEY = 'tarmaq.warehouseStaff';
 
@@ -99,7 +104,7 @@ export function WarehouseView({ isActive = true, start, orders, settings, onRefr
   useShellPage(isActive && activeData ? activeData.order.order_number : null, () => setActiveData(null));
 
   useEffect(() => {
-    if (isActive && !activeData && hasPhysicalKeyboard()) searchRef.current?.focus();
+    if (isActive && !activeData && hasPhysicalKeyboard()) searchRef.current?.focus({ preventScroll: true });
   }, [activeData, isActive]);
 
   useEffect(
@@ -619,72 +624,76 @@ export function WarehouseView({ isActive = true, start, orders, settings, onRefr
 
   // ---------- Очередь ----------
   return (
-    <div className="screen-fill space-y-3">
-      <div className="kpi-strip grid-cols-3">
-        <KpiCard
-          label="К выдаче"
-          value={String(kpis.ready)}
-          hint="Оплачены"
-          selected={!query && filter === 'ready'}
-          onClick={() => toggleFilter('ready')}
+    <VStack gap={3} className="screen-fill">
+      <SectionSummary>
+        <SectionHero
+          main={{
+            label: 'К выдаче',
+            value: kpis.ready,
+            hint: 'Оплачены',
+            selected: !query && filter === 'ready',
+            onClick: () => toggleFilter('ready')
+          }}
+          caption={plural(kpis.ready, 'накладная', 'накладные', 'накладных')}
+          illustration={{ src: '/brand/warehouse-racks.webp', width: 720, height: 480 }}
+          metrics={[
+            {
+              label: 'Ждут оплаты',
+              value: kpis.waiting,
+              hint: 'Выдавать нельзя',
+              selected: !query && filter === 'new',
+              onClick: () => toggleFilter('new')
+            },
+            {
+              label: 'Выдано сегодня',
+              value: kpis.issuedToday,
+              hint: kpis.issued > 0 ? `Всего ${kpis.issued.toLocaleString('ru-RU')}` : undefined,
+              selected: !query && (filter === 'today' || filter === 'issued'),
+              onClick: () => toggleFilter('today')
+            }
+          ]}
         />
-        <KpiCard
-          label="Ждут оплаты"
-          value={String(kpis.waiting)}
-          hint="Выдавать нельзя"
-          tone={kpis.waiting > 0 ? 'warning' : 'default'}
-          selected={!query && filter === 'new'}
-          onClick={() => toggleFilter('new')}
-        />
-        <KpiCard
-          label="Выдано сегодня"
-          value={String(kpis.issuedToday)}
-          hint={kpis.issued > 0 ? `Всего ${kpis.issued.toLocaleString('ru-RU')}` : undefined}
-          selected={!query && (filter === 'today' || filter === 'issued')}
-          onClick={() => toggleFilter('today')}
-        />
-      </div>
 
-      <div className="t-toolbar">
-        <div className="relative flex-1 min-w-0 sm:min-w-52">
-          <Search className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            ref={searchRef}
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            onKeyDown={handleQueueKeyDown}
-            aria-label="Номер накладной или клиент"
+        <section aria-label="Поиск накладной" className="t-toolbar lg:flex-col lg:flex-nowrap lg:items-stretch lg:justify-center lg:gap-3 lg:p-6">
+          <Text weight="semibold" className="hidden text-lg lg:block">Найти накладную</Text>
+          <SectionSearch
+            active={isActive}
+            inputRef={searchRef}
+            label="Номер накладной или клиент"
             placeholder={tsd ? 'Поиск' : 'Номер или клиент'}
-            className="t-input w-full !pl-9"
+            hints={tsd ? undefined : ['Номер накладной', 'Имя клиента']}
+            value={search}
+            onChange={setSearch}
+            onKeyDown={handleQueueKeyDown}
+            className="sm:min-w-52 lg:flex-none"
           />
-        </div>
 
-        {!isPhone && (
-          <Select<QueueFilter>
-            ariaLabel="Какие накладные показать"
-            value={filter}
-            onChange={(v) => {
-              setSearch('');
-              setFilter(v);
-            }}
-            className="w-[180px]"
-            options={QUEUE_FILTERS}
-          />
-        )}
+          {!isPhone && (
+            <Select<QueueFilter>
+              ariaLabel="Какие накладные показать"
+              value={filter}
+              onChange={(v) => {
+                setSearch('');
+                setFilter(v);
+              }}
+              className="w-45 lg:w-full"
+              options={QUEUE_FILTERS}
+            />
+          )}
 
-        {(!isPhone || tsd) && (
-          <button
-            type="button"
-            onClick={() => setScannerOpen(true)}
-            className="t-btn-primary"
-          >
-            <QrCode className="h-5 w-5 sm:h-4 sm:w-4" />
-            <span className="sm:hidden">Скан QR</span>
-            <span className="max-sm:hidden">Сканировать QR</span>
-          </button>
-        )}
-      </div>
+          {(!isPhone || tsd) && (
+            <button
+              type="button"
+              onClick={() => setScannerOpen(true)}
+              className="t-btn-primary"
+            >
+              <QrCode className="h-5 w-5 sm:h-4 sm:w-4" />
+              <Text type="inherit" color="inherit" className="sm:hidden">Скан QR</Text>
+              <Text type="inherit" color="inherit" className="max-sm:hidden">Сканировать QR</Text>
+            </button>
+          )}
+        </section>
+      </SectionSummary>
 
       <div className="t-panel overflow-hidden">
         <div className="lg:max-h-[calc(100vh-280px)] lg:overflow-auto">
@@ -703,31 +712,34 @@ export function WarehouseView({ isActive = true, start, orders, settings, onRefr
             <tbody>
               {displayedOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="text-center !py-10 px-4 text-[14px] text-muted">
-                    {query ? (
-                      <div className="mx-auto max-w-md space-y-2">
-                        <div className="text-[16px] font-semibold text-ink">Накладная не найдена</div>
-                        <div>Проверьте номер документа, имя клиента или отсканируйте QR-код с бумажной накладной.</div>
-                        <button type="button" onClick={() => setSearch('')} className="t-btn-secondary mt-1">
-                          Сбросить поиск
-                        </button>
-                      </div>
-                    ) : filter === 'today' || filter === 'issued' ? (
-                      <div className="mx-auto max-w-md space-y-2">
-                        <div className="text-[16px] font-semibold text-ink">Сегодня выдач ещё не было</div>
-                        <div>Отсканируйте QR оплаченной накладной клиента или перейдите к очереди к выдаче.</div>
-                        <button type="button" onClick={() => setFilter('ready')} className="t-btn-secondary mt-1">
-                          Показать очередь к выдаче
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="mx-auto max-w-md space-y-1">
-                        <div className="text-[16px] font-semibold text-ink">
-                          {filter === 'new' ? 'Все накладные уже оплачены' : 'Очередь к выдаче пуста'}
-                        </div>
-                        <div>Когда касса подтвердит оплату заказа, накладная сразу появится здесь.</div>
-                      </div>
-                    )}
+                  <td colSpan={7} className="text-center !py-4 sm:!py-6 px-4 text-sm text-muted">
+                    <VStack hAlign="center" gap={2} className="mx-auto max-w-md">
+                      {!query && <SectionEmptyArt />}
+                      {query ? (
+                        <>
+                          <Text weight="semibold">Накладная не найдена</Text>
+                          <Text color="inherit" size="sm" justify="center">Проверьте номер документа, имя клиента или отсканируйте QR-код с бумажной накладной.</Text>
+                          <button type="button" onClick={() => setSearch('')} className="t-btn-secondary mt-1">
+                            Сбросить поиск
+                          </button>
+                        </>
+                      ) : filter === 'today' || filter === 'issued' ? (
+                        <>
+                          <Text weight="semibold">Сегодня выдач ещё не было</Text>
+                          <Text color="inherit" size="sm" justify="center">Отсканируйте QR оплаченной накладной клиента или перейдите к очереди к выдаче.</Text>
+                          <button type="button" onClick={() => setFilter('ready')} className="t-btn-secondary mt-1">
+                            Показать очередь к выдаче
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <Text weight="semibold">
+                            {filter === 'new' ? 'Все накладные уже оплачены' : 'Очередь к выдаче пуста'}
+                          </Text>
+                          <Text color="inherit" size="sm" justify="center">Когда касса подтвердит оплату заказа, накладная сразу появится здесь.</Text>
+                        </>
+                      )}
+                    </VStack>
                   </td>
                 </tr>
               ) : (
@@ -812,7 +824,7 @@ export function WarehouseView({ isActive = true, start, orders, settings, onRefr
 
       {/* Телефон: главное действие склада — внизу, под большим пальцем */}
       {isPhone && !tsd && (
-        <div className="screen-bar">
+        <VStack className={displayedOrders.length ? 'screen-bar' : 'mt-auto'}>
           <button
             type="button"
             onClick={() => setScannerOpen(true)}
@@ -821,7 +833,7 @@ export function WarehouseView({ isActive = true, start, orders, settings, onRefr
             <QrCode className="h-5 w-5" />
             Сканировать QR накладной
           </button>
-        </div>
+        </VStack>
       )}
 
       <BarcodeScannerModal
@@ -831,6 +843,6 @@ export function WarehouseView({ isActive = true, start, orders, settings, onRefr
         onDetected={handleCode}
         onClose={() => setScannerOpen(false)}
       />
-    </div>
+    </VStack>
   );
 }

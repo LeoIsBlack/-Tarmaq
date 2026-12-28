@@ -88,7 +88,7 @@ export function Select<T extends string | number>({
 
   const close = (refocus = true) => {
     setOpen(false);
-    if (refocus) triggerRef.current?.focus();
+    if (refocus) triggerRef.current?.focus({ preventScroll: true });
   };
 
   const choose = (opt: SelectOption<T>) => {
@@ -98,8 +98,8 @@ export function Select<T extends string | number>({
 
   useLayoutEffect(() => {
     if (!open) return;
-    if (withSearch && !mobile) searchRef.current?.focus();
-    else listRef.current?.focus();
+    if (withSearch && !mobile) searchRef.current?.focus({ preventScroll: true });
+    else listRef.current?.focus({ preventScroll: true });
   }, [open, withSearch, mobile]);
 
   useEffect(() => {
@@ -111,17 +111,23 @@ export function Select<T extends string | number>({
     const onMove = () => place();
     document.addEventListener('mousedown', onDown);
     window.addEventListener('resize', onMove);
-    window.addEventListener('scroll', onMove, true);
+    document.addEventListener('scroll', onMove, true);
     return () => {
       document.removeEventListener('mousedown', onDown);
       window.removeEventListener('resize', onMove);
-      window.removeEventListener('scroll', onMove, true);
+      document.removeEventListener('scroll', onMove, true);
     };
   }, [open, mobile]);
 
   useEffect(() => {
     if (!open) return;
-    listRef.current?.querySelector<HTMLElement>(`[data-i="${active}"]`)?.scrollIntoView({ block: 'nearest' });
+    const list = listRef.current;
+    const item = list?.querySelector<HTMLElement>(`[data-i="${active}"]`);
+    if (!list || !item) return;
+    const bounds = list.getBoundingClientRect();
+    const row = item.getBoundingClientRect();
+    if (row.top < bounds.top) list.scrollTop += row.top - bounds.top;
+    else if (row.bottom > bounds.bottom) list.scrollTop += row.bottom - bounds.bottom;
   }, [active, open]);
 
   useEffect(() => {
@@ -236,7 +242,7 @@ export function Select<T extends string | number>({
         createPortal(
           mobile ? (
             <div
-              className="kb-fit fixed inset-0 z-[70] flex items-end bg-black/35 ios-backdrop"
+              className="sheet-backdrop fixed inset-0 z-[70] flex items-end bg-black/35 ios-backdrop"
               onClick={() => close()}
               role="presentation"
             >
@@ -244,7 +250,7 @@ export function Select<T extends string | number>({
                 role="dialog"
                 aria-modal="true"
                 aria-label={title || ariaLabel || 'Выберите'}
-                className="ios-sheet w-full rounded-t-[22px] bg-white safe-bottom pb-2"
+                className="ios-sheet flex flex-col w-full rounded-t-[22px] bg-white safe-bottom pb-2"
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="mx-auto mt-2 h-1.5 w-10 rounded-full bg-line-strong" />

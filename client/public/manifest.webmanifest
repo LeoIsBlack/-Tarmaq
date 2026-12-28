@@ -4,7 +4,7 @@
   "description": "Оптовая торговля: приёмка, накладные с QR и выдача со склада",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0F1E36",
+  "background_color": "white",
   "theme_color": "#EEF0F3",
   "orientation": "any",
   "icons": [

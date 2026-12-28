@@ -1,3 +1,6 @@
+import { SectionSearch } from '../components/SectionSearch';
+import { VStack } from '@astryxdesign/core/VStack';
+import { SectionEmptyArt, SectionHero, SectionSummary } from '../components/SectionHero';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import {
@@ -14,7 +17,6 @@ import {
   Plus,
   RotateCcw,
   ScanLine,
-  Search,
   Send,
   Tag,
   Trash2
@@ -526,7 +528,7 @@ export function ReceivingView({
       setActive(res);
       flashRow(res.scanned_item_id, qty);
       setScanInput('');
-      if (hasPhysicalKeyboard()) scanRef.current?.focus();
+      if (hasPhysicalKeyboard()) scanRef.current?.focus({ preventScroll: true });
     } catch (err) {
       onNotify('error', 'Не удалось добавить товар', err instanceof Error ? err.message : undefined);
     }
@@ -633,7 +635,8 @@ export function ReceivingView({
 
   /** Нажали на показатель: приёмки этого вида; ещё раз — снова все */
   const toggleReceipts = (filter: ReceiptFilter) => {
-    setReceiptFilter(topTab === 'receipts' && receiptFilter === filter ? 'all' : filter);
+    setSearch('');
+    setReceiptFilter(!search && topTab === 'receipts' && receiptFilter === filter ? 'all' : filter);
     setTopTab('receipts');
   };
   const changeStaffName = (name: string) => {
@@ -1798,111 +1801,115 @@ export function ReceivingView({
     );
   }
 
+  const debtSelected = !search && topTab === 'suppliers' && onlyDebtSuppliers;
   // ==================== СПИСОК ПРИЁМОК И ПОСТАВЩИКОВ ====================
   return (
     <div className="space-y-3">
       {/* Число и есть фильтр: нажали — в списке ровно эти приёмки или поставщики с долгом */}
-      <div className={`kpi-strip ${costs ? 'grid-cols-2 lg:grid-cols-4' : 'grid-cols-3'}`}>
-        <KpiCard
-          label="Идёт приёмка"
-          value={String(kpis.openCnt)}
-          hint="Сканируют на складе"
-          selected={topTab === 'receipts' && receiptFilter === 'open'}
-          onClick={() => toggleReceipts('open')}
+      <SectionSummary>
+        <SectionHero
+          main={{
+            label: 'В работе',
+            value: kpis.openCnt,
+            hint: 'Сканируют на складе',
+            selected: !search && topTab === 'receipts' && receiptFilter === 'open',
+            onClick: () => toggleReceipts('open')
+          }}
+          caption={plural(kpis.openCnt, 'приёмка', 'приёмки', 'приёмок')}
+          illustration={{ src: '/brand/receiving.webp', width: 720, height: 480 }}
+          metrics={[
+            {
+              label: 'Ждут офис',
+              value: kpis.reviewCnt,
+              hint: 'Проверить цены и провести',
+              selected: !search && topTab === 'receipts' && receiptFilter === 'review',
+              onClick: () => toggleReceipts('review')
+            },
+            {
+              label: 'Проведено',
+              value: kpis.postedCnt,
+              hint: costs && kpis.postedSum > 0 ? `На ${formatTenge(kpis.postedSum)}` : 'Товар уже в остатках',
+              selected: !search && topTab === 'receipts' && receiptFilter === 'posted',
+              onClick: () => toggleReceipts('posted')
+            }
+          ]}
         />
-        <KpiCard
-          label="Ждут офис"
-          value={String(kpis.reviewCnt)}
-          hint="Проверить цены и провести"
-          tone={kpis.reviewCnt > 0 ? 'warning' : 'default'}
-          selected={topTab === 'receipts' && receiptFilter === 'review'}
-          onClick={() => toggleReceipts('review')}
-        />
-        <KpiCard
-          label="Проведено"
-          value={String(kpis.postedCnt)}
-          hint={costs && kpis.postedSum > 0 ? `На ${formatTenge(kpis.postedSum)}` : 'Товар уже в остатках'}
-          selected={topTab === 'receipts' && receiptFilter === 'posted'}
-          onClick={() => toggleReceipts('posted')}
-        />
-        {costs && (
-          <KpiCard
-            label="Долг поставщикам"
-            value={formatTenge(kpis.supplierDebt)}
-            hint={kpis.debtors > 0 ? `Поставщиков: ${kpis.debtors}` : 'Всё оплачено'}
-            tone={kpis.supplierDebt > 0 ? 'danger' : 'default'}
-            selected={topTab === 'suppliers' && onlyDebtSuppliers}
-            onClick={() => {
-              setOnlyDebtSuppliers(!(topTab === 'suppliers' && onlyDebtSuppliers));
-              setTopTab('suppliers');
-            }}
-          />
-        )}
-      </div>
-
-      <div className="t-toolbar">
-        {costs && (
-          <div className="max-lg:w-full">
-            <SegmentedControl
-              label="Приёмки или поставщики"
-              size="md"
-              layout="fill"
-              value={topTab}
-              onChange={(v) => {
-                setTopTab(v as TopTab);
+        <VStack gap={3} vAlign="center">
+          {costs && (
+            <KpiCard
+              label="Долг поставщикам"
+              value={formatTenge(kpis.supplierDebt)}
+              hint={kpis.debtors > 0 ? `Поставщиков: ${kpis.debtors}` : 'Всё оплачено'}
+              selected={debtSelected}
+              onClick={() => {
                 setSearch('');
+                setOnlyDebtSuppliers(!debtSelected);
+                setTopTab('suppliers');
               }}
+            />
+          )}
+          <section className="t-toolbar">
+            {costs && (
+              <div className="w-full">
+                <SegmentedControl
+                  label="Приёмки или поставщики"
+                  size="md"
+                  layout="fill"
+                  value={topTab}
+                  onChange={(v) => {
+                    setTopTab(v as TopTab);
+                    setSearch('');
+                  }}
+                >
+                  <SegmentedControlItem value="receipts" label="Приёмки" />
+                  <SegmentedControlItem value="suppliers" label="Поставщики" />
+                </SegmentedControl>
+              </div>
+            )}
+
+            <SectionSearch
+              active={isActive}
+              label={topTab === 'receipts' ? 'Поиск приёмки' : 'Поиск поставщика'}
+              placeholder={isPhone ? 'Поиск' : topTab === 'receipts' ? 'Номер, поставщик' : 'Название или БИН'}
+              hints={topTab === 'receipts' ? ['Номер', 'Поставщик'] : ['Название', 'БИН']}
+              value={search}
+              onChange={setSearch}
+            />
+
+            {!isPhone &&
+              (topTab === 'receipts' ? (
+                <Select<ReceiptFilter>
+                  ariaLabel="Какие приёмки показать"
+                  value={receiptFilter}
+                  onChange={setReceiptFilter}
+                  className="w-[170px]"
+                  options={RECEIPT_FILTERS}
+                />
+              ) : (
+                <Select<'all' | 'debt'>
+                  ariaLabel="Каких поставщиков показать"
+                  value={onlyDebtSuppliers ? 'debt' : 'all'}
+                  onChange={(v) => setOnlyDebtSuppliers(v === 'debt')}
+                  className="w-[190px]"
+                  options={[
+                    { value: 'all', label: 'Все поставщики' },
+                    { value: 'debt', label: 'Кому мы должны' }
+                  ]}
+                />
+              ))}
+
+            <button
+              type="button"
+              onClick={() => (topTab === 'receipts' ? setReceiptForm('new') : setSupplierForm({ open: true, supplier: null }))}
+              className="t-btn-primary"
             >
-              <SegmentedControlItem value="receipts" label="Приёмки" />
-              <SegmentedControlItem value="suppliers" label="Поставщики" />
-            </SegmentedControl>
-          </div>
-        )}
-
-        <div className="relative flex-1 min-w-0 sm:min-w-52">
-          <Search className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            aria-label={topTab === 'receipts' ? 'Поиск приёмки' : 'Поиск поставщика'}
-            placeholder={isPhone ? 'Поиск' : topTab === 'receipts' ? 'Номер, поставщик' : 'Название или БИН'}
-            className="t-input w-full !pl-9"
-          />
-        </div>
-
-        {!isPhone &&
-          (topTab === 'receipts' ? (
-            <Select<ReceiptFilter>
-              ariaLabel="Какие приёмки показать"
-              value={receiptFilter}
-              onChange={setReceiptFilter}
-              className="w-[170px]"
-              options={RECEIPT_FILTERS}
-            />
-          ) : (
-            <Select<'all' | 'debt'>
-              ariaLabel="Каких поставщиков показать"
-              value={onlyDebtSuppliers ? 'debt' : 'all'}
-              onChange={(v) => setOnlyDebtSuppliers(v === 'debt')}
-              className="w-[190px]"
-              options={[
-                { value: 'all', label: 'Все поставщики' },
-                { value: 'debt', label: 'Кому мы должны' }
-              ]}
-            />
-          ))}
-
-        <button
-          type="button"
-          onClick={() => (topTab === 'receipts' ? setReceiptForm('new') : setSupplierForm({ open: true, supplier: null }))}
-          className="t-btn-primary"
-        >
-          <Plus className="h-5 w-5 lg:h-4 lg:w-4" />
-          <span className="lg:hidden">{topTab === 'receipts' ? 'Приёмка' : 'Добавить'}</span>
-          <span className="max-lg:hidden">{topTab === 'receipts' ? 'Новая приёмка' : 'Новый поставщик'}</span>
-        </button>
-      </div>
+              <Plus className="h-5 w-5 lg:h-4 lg:w-4" />
+              <span className="lg:hidden">{topTab === 'receipts' ? 'Приёмка' : 'Добавить'}</span>
+              <span className="max-lg:hidden">{topTab === 'receipts' ? 'Новая приёмка' : 'Новый поставщик'}</span>
+            </button>
+          </section>
+        </VStack>
+      </SectionSummary>
 
       {topTab === 'receipts' ? (
         <div className="t-panel overflow-hidden">
@@ -1925,6 +1932,7 @@ export function ReceivingView({
                     <td colSpan={7} className="text-center !py-10 px-4 text-[14px] text-muted">
                       {receipts.length === 0 ? (
                         <div className="mx-auto max-w-md space-y-2">
+                          <SectionEmptyArt />
                           <div className="text-[16px] font-semibold text-ink">Приёмок пока нет</div>
                           <div>Откройте новую приёмку, когда приедет машина от поставщика, и сканируйте коробки или штуки.</div>
                           <button type="button" onClick={() => setReceiptForm('new')} className="t-btn-primary mt-1">

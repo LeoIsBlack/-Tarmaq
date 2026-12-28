@@ -118,18 +118,17 @@ export function ReceiptItemSheet({
   }, [unitHint, unitTouched]);
 
   // Название нашлось — курсор в количестве: набрал число, Enter — готово. Не нашлось — в названии.
-  // На телефоне курсор ставим только туда, где без набора не обойтись: иначе клавиатура закроет пол-экрана
   const { status } = lookup;
   useEffect(() => {
     if (!open) return;
     if (status === 'found') {
-      if (hasPhysicalKeyboard()) qtyRef.current?.focus();
+      if (hasPhysicalKeyboard()) qtyRef.current?.focus({ preventScroll: true });
     } else if (status === 'unknown' || status === 'offline' || status === 'internal') {
-      if (!nameRef.current?.value) nameRef.current?.focus();
+      if (hasPhysicalKeyboard() && !nameRef.current?.value) nameRef.current?.focus({ preventScroll: true });
     }
   }, [open, status]);
   useEffect(() => {
-    if (open && !code && hasPhysicalKeyboard()) nameRef.current?.focus();
+    if (open && !code && hasPhysicalKeyboard()) nameRef.current?.focus({ preventScroll: true });
     // только при открытии
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -219,7 +218,7 @@ export function ReceiptItemSheet({
     if (!ready || lookup.needsChoice) {
       vibrate([60, 40, 60]);
       onNotify('warning', ready ? 'Сначала выберите название' : 'Сначала назовите этот товар', 'Потом сканируйте следующий');
-      if (!ready) nameRef.current?.focus();
+      if (!ready) nameRef.current?.focus({ preventScroll: true });
       return;
     }
     if (await save()) onNextScan(next);
@@ -247,7 +246,7 @@ export function ReceiptItemSheet({
       patch({ box_barcode: scanned });
       onNotify('info', 'Это код коробки', 'Укажите, сколько штук внутри');
       setRevealMore((n) => n + 1);
-      window.setTimeout(() => packRef.current?.focus(), 60);
+      if (hasPhysicalKeyboard()) window.setTimeout(() => packRef.current?.focus({ preventScroll: true }), 60);
     } else if (item) {
       vibrate([60, 40, 60]);
       onNotify('warning', 'Сначала сохраните этот товар', 'Потом сканируйте следующий');

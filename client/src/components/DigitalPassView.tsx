@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, RefreshCw } from 'lucide-react';
 import { apiFetch, formatDateTime, formatTenge, showName } from '../lib/api';
 import { QrCodeImg } from './QrCodeImg';
-import { DigitalPassSkeleton, TopLoadBar } from './StoreSkeleton';
+import { BootSplash, TopLoadBar } from './StoreSkeleton';
 import { TarmaqLogo } from './TarmaqLogo';
 import { OrderPayBadge } from './PayIcon';
 
@@ -72,12 +72,12 @@ export function DigitalPassView({ token }: { token: string }) {
   }, [loadPass]);
 
   if (!data && !error) {
-    return <DigitalPassSkeleton />;
+    return <BootSplash />;
   }
 
   if (!data) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-fill p-4">
+      <div className="min-h-full flex items-center justify-center bg-fill p-4">
         <div className="max-w-sm w-full t-panel p-6 text-center space-y-3">
           <h1 className="text-[19px] font-bold text-ink">Не удалось открыть накладную</h1>
           <p className="text-[14px] text-muted">
@@ -98,7 +98,7 @@ export function DigitalPassView({ token }: { token: string }) {
   const isReady = order.status === 'ready';
 
   return (
-    <div className="min-h-screen bg-fill">
+    <div className="min-h-full bg-fill">
       <TopLoadBar />
       <header className="glass sticky top-0 z-10 border-b border-line safe-top">
         <div className="mx-auto max-w-md min-h-13 px-4 py-1 flex items-center justify-between gap-3">

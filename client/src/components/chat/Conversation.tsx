@@ -70,7 +70,7 @@ function Photo({ message: m }: { message: Message }) {
         >
           <X />
         </button>
-        <img className="max-h-screen w-full object-contain" src={url} alt="Фотография в переписке" />
+        <img className="max-h-full w-full object-contain" src={url} alt="Фотография в переписке" />
       </dialog>
     </>
   );
@@ -434,7 +434,7 @@ export function Conversation({
               type="submit"
               aria-label="Отправить"
               disabled={compressing || (!text.trim() && !photo)}
-              className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-full bg-accent text-white transition-transform active:scale-95 disabled:opacity-50"
+              className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-full bg-accent text-white transition-transform active:opacity-90 disabled:opacity-50"
             >
               <Send className="size-5" />
             </button>

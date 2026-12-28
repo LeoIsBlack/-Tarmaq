@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type FocusEvent, type PointerEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FocusEvent, type PointerEvent } from 'react';
+import { HStack } from '@astryxdesign/core/HStack';
 import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
 import { haptic } from '../lib/haptics';
@@ -14,24 +15,22 @@ export interface DonutSlice {
   value: number;
   /** Токен темы --color-data-… */
   color: string;
-  /** Цвет светлый: проценты и галочка на нём тёмные */
+  /** Цвет светлый: текст и галочка на нём тёмные */
   light?: boolean;
-  /** Что вылетает из части, когда её выбрали */
+  /** Что плавает внутри сектора, как иконки в «Использовании памяти» Telegram */
   spark?: SparkName;
 }
 
-// Кольцо в квадрате 200 × 200. До края остаётся место: нажатая часть чуть вырастает
+// Кольцо в квадрате 200 × 200, как в Telegram: широкая сочная лента (48 → 94) и чёткие разделители
 const MID = 100;
 const R_OUT = 94;
-const R_IN = 54;
-const GAP = 1.5;
-const CORNER = 3;
+const R_IN = 48;
+const GAP = 1.4;
+const CORNER = 1.6;
 const TURN = Math.PI * 2;
 /** Уже этого часть не бывает, иначе её не увидеть и не нажать */
-const MIN_ANGLE = TURN / 36;
-/** С этого угла проценты помещаются на самой части */
-const LABEL_ANGLE = TURN / 14;
-const ANIMATION_MS = 500;
+const MIN_ANGLE = TURN / 32;
+const ANIMATION_MS = 480;
 
 /** Точка на луче angle (0 — вверх, по часовой стрелке) в r от центра и в side поперёк луча */
 function point(angle: number, r: number, side = 0): string {
@@ -40,7 +39,21 @@ function point(angle: number, r: number, side = 0): string {
   return `${x.toFixed(2)} ${y.toFixed(2)}`;
 }
 
-/** Часть кольца со скруглёнными углами; просвет между соседями одинаковый по всей ширине */
+/** Координаты центра подписи внутри сектора */
+function labelCoords(from: number, to: number): { x: number; y: number; size: number } | null {
+  const angle = to - from;
+  if (angle < 0.16) return null;
+  const mid = from + angle / 2;
+  const r = angle >= 0.55 ? (R_OUT + R_IN) / 2 : angle >= 0.3 ? 73 : 76.5;
+  const size = angle >= 0.55 ? 13 : angle >= 0.3 ? 11 : 9.2;
+  return {
+    x: Number((MID + r * Math.sin(mid)).toFixed(2)),
+    y: Number((MID - r * Math.cos(mid)).toFixed(2)),
+    size
+  };
+}
+
+/** Сектор кольца в стиле Telegram: чёткие лучи-разделители и минимальное скругление углов */
 function slicePath(from: number, to: number): string {
   const angle = to - from;
   if (angle >= TURN - 0.0001) {
@@ -48,7 +61,6 @@ function slicePath(from: number, to: number): string {
       `M${point(0, r)}A${r} ${r} 0 0 ${sweep} ${point(Math.PI, r)}A${r} ${r} 0 0 ${sweep} ${point(0, r)}Z`;
     return ring(R_OUT, 1) + ring(R_IN, 0);
   }
-  // Остальные почти исчезли: просвет сходится, и кольцо замыкается без рывка
   const closing = Math.min(1, (TURN - angle) / MIN_ANGLE);
   const gap = GAP * closing;
   const s = Math.sin(Math.min(angle / 2, Math.PI / 2));
@@ -57,7 +69,6 @@ function slicePath(from: number, to: number): string {
     const edge = Math.sqrt(R_OUT ** 2 - gap ** 2);
     return `M${point((from + to) / 2, gap / s)}L${point(from, edge, gap)}A${R_OUT} ${R_OUT} 0 0 1 ${point(to, edge, -gap)}Z`;
   }
-  // Узкой части — меньшее скругление, иначе углы налезут друг на друга
   const rc = Math.min(CORNER * closing, s < 1 ? (R_IN * s - gap) / (1 - s) : CORNER);
   const side = gap + rc;
   const outEdge = Math.sqrt((R_OUT - rc) ** 2 - side ** 2);
@@ -89,27 +100,23 @@ function toAngles(values: number[]): number[] {
   return exact.map((a) => (tiny(a) ? MIN_ANGLE : (a / rest) * free));
 }
 
-/** Целые проценты, которые в сумме дают ровно 100 */
-function toPercents(values: number[]): number[] {
-  const total = sum(values);
-  if (!total) return values.map(() => 0);
-  const exact = values.map((v) => (v / total) * 100);
-  const whole = exact.map(Math.floor);
-  exact
-    .map((e, i) => ({ i, tail: e - whole[i] }))
-    .sort((a, b) => b.tail - a.tail)
-    .slice(0, 100 - sum(whole))
-    .forEach(({ i }) => (whole[i] += 1));
-  return whole;
+/** Точные проценты в формате Telegram (62.4%, 21.7%, 8.2% или целое 100%) */
+function formatPercent(value: number, total: number): string {
+  if (value <= 0 || total <= 0) return '';
+  const raw = (value / total) * 100;
+  if (raw < 0.1) return '<0.1%';
+  if (raw >= 99.95 && value < total) return '>99.9%';
+  if (Math.abs(raw - Math.round(raw)) < 0.05) return `${Math.round(raw)}%`;
+  return `${raw.toFixed(1)}%`;
 }
 
 const num = (n: number) => n.toLocaleString('ru-RU');
 
-/** Число в центре кольца: чем длиннее, тем мельче */
-const bigSize = (text: string) => (text.length <= 4 ? 36 : text.length <= 6 ? 27 : text.length <= 9 ? 20 : 15);
+/** Число в центре кольца (внутренний диаметр 96 px): подстраиваем кегль под длину */
+const bigSize = (text: string) => (text.length <= 3 ? 27 : text.length <= 5 ? 22 : text.length <= 7 ? 17 : 13.5);
 
 /** Плавный переход к новым долям. В покое — ровно итоговые углы и число */
-function useRing(angles: number[], total: number, isIntro: boolean) {
+function useRing(angles: number[], total: number, isIntro: boolean, isVisible: boolean) {
   const [frame, setFrame] = useState(() =>
     isIntro && !prefersReducedMotion() ? { angles: angles.map(() => 0), total } : { angles, total }
   );
@@ -118,6 +125,7 @@ function useRing(angles: number[], total: number, isIntro: boolean) {
   goal.current = { angles, total };
   const goalKey = `${total}|${angles.map((a) => a.toFixed(4)).join()}`;
   useEffect(() => {
+    if (!isVisible) return;
     const from = now.current;
     const to = goal.current;
     const put = (f: typeof frame) => {
@@ -147,7 +155,7 @@ function useRing(angles: number[], total: number, isIntro: boolean) {
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [goalKey]);
+  }, [goalKey, isVisible]);
   return frame;
 }
 
@@ -155,11 +163,14 @@ function useRing(angles: number[], total: number, isIntro: boolean) {
 const shown = new Set<string>();
 
 /**
- * Круглый график, как в Telegram: общее число в центре, доли на кольце, под ним список с цветными галочками.
- * Нажали строку — часть убралась и доли пересчитались; нажали часть кольца — в центре её число.
+ * Круглый график в стиле Telegram («Использование памяти»):
+ *  • широкое многоцветное кольцо с процентами прямо внутри каждого сектора;
+ *  • плавающие мини-иконки внутри главного или выбранного сектора (строго по его контуру);
+ *  • итоговое число по центру и список с цветными галочками и процентами под графиком.
  */
 export function DonutChart({
   id,
+  isVisible = true,
   label,
   slices,
   unit,
@@ -168,6 +179,7 @@ export function DonutChart({
   onOffChange
 }: {
   id: string;
+  isVisible?: boolean;
   /** О чём график — для чтения вслух */
   label: string;
   slices: DonutSlice[];
@@ -179,23 +191,33 @@ export function DonutChart({
   off: readonly string[];
   onOffChange: (off: string[]) => void;
 }) {
+  const uid = useId();
   const rows = slices.filter((s) => s.value > 0);
   // Единственная видимая часть сама опустела: показываем всё, а не пустое кольцо
   const isOff = (s: DonutSlice) => off.includes(s.key) && rows.some((r) => !off.includes(r.key));
   const values = slices.map((s) => (isOff(s) ? 0 : s.value));
   const total = sum(values);
   const angles = useMemo(() => toAngles(values), [values.join()]);
-  const percents = toPercents(values);
-  const percentText = (i: number) => {
-    if (percents[i] === 0) return '<1%';
-    return percents[i] === 100 && values[i] < total ? '>99%' : `${percents[i]}%`;
-  };
+  const percentText = (i: number) => formatPercent(values[i], total);
+
+  // Главный (самый крупный) сектор — в нём в покое мягко плавают мини-иконки, как в Telegram
+  const dominantKey = useMemo(() => {
+    let bestIdx = -1;
+    let bestVal = 0;
+    for (let i = 0; i < values.length; i++) {
+      if (values[i] > bestVal) {
+        bestVal = values[i];
+        bestIdx = i;
+      }
+    }
+    return bestIdx >= 0 ? slices[bestIdx].key : null;
+  }, [slices, values]);
 
   const [isIntro] = useState(() => !shown.has(id));
   useEffect(() => {
-    if (total > 0) shown.add(id);
-  }, [id, total]);
-  const frame = useRing(angles, total, isIntro);
+    if (isVisible && total > 0) shown.add(id);
+  }, [id, total, isVisible]);
+  const frame = useRing(angles, total, isIntro, isVisible);
 
   // Мышь и клавиатура подсвечивают, пока стоят на части; палец — до следующего нажатия
   const [hovered, setHovered] = useState<string | null>(null);
@@ -230,26 +252,50 @@ export function DonutChart({
     onOffChange(next);
   };
 
-  const big = active ? percentText(activeAt) : num(frame.total);
+  const big = active ? num(active.value) : num(frame.total);
   const word = active ? active.label : unit(total);
-  const small = active ? `${num(active.value)} ${unit(active.value)}` : note;
+  const small = active ? percentText(activeAt) : note;
   const summary = `${label}: ${num(total)} ${unit(total)}. ${slices
     .map((s, i) => (values[i] > 0 ? `${s.rowLabel ?? s.label} ${num(s.value)}, ${percentText(i)}` : ''))
     .filter(Boolean)
     .join('; ')}`;
 
-  let from = 0;
+  // Собираем геометрию секторов заранее для клипов и подписей
+  let cursor = 0;
+  const geom = slices.map((s, i) => {
+    const start = cursor;
+    const angle = frame.angles[i] ?? 0;
+    cursor += angle;
+    const d = slicePath(start, start + angle);
+    return { s, i, start, end: start + angle, angle, d, clipId: `${uid}-s-${i}` };
+  });
+
   return (
     <VStack className="@container">
-      <VStack hAlign="center" gap={3} className="@sm:flex-row @sm:gap-6">
-        <svg ref={ringRef} viewBox="0 0 200 200" role="img" aria-label={summary} className="w-full max-w-52 select-none @sm:w-48">
-          {slices.map((s, i) => {
-            const start = from;
-            const angle = frame.angles[i] ?? 0;
-            from += angle;
-            const d = slicePath(start, start + angle);
+      <VStack hAlign="center" gap={4} className="@sm:flex-row @sm:gap-6">
+        <svg
+          ref={ringRef}
+          viewBox="0 0 200 200"
+          role="img"
+          aria-label={summary}
+          className="home-ring w-full max-w-[220px] select-none @sm:w-48"
+        >
+          <defs>
+            {geom.map((g) =>
+              g.d ? (
+                <clipPath key={g.clipId} id={g.clipId}>
+                  <path d={g.d} />
+                </clipPath>
+              ) : null
+            )}
+          </defs>
+          {geom.map(({ s, i, start, end, angle, d, clipId }) => {
             if (!d) return null;
-            const [x, y] = point(start + angle / 2, (R_OUT + R_IN) / 2).split(' ');
+            const pct = percentText(i);
+            const pos = pct ? labelCoords(start, end) : null;
+            const isSelected = active?.key === s.key;
+            const isAmbient = !active && s.key === dominantKey && angle >= 0.65;
+            const showSparks = Boolean(s.spark && isVisible && (isSelected || isAmbient));
             return (
               <g
                 key={s.key}
@@ -263,59 +309,73 @@ export function DonutChart({
                   setPicked((k) => (k === s.key ? null : s.key));
                 }}
                 className={`origin-center cursor-pointer transition-[scale,opacity] duration-200 ease-out ${
-                  active ? (active.key === s.key ? 'scale-104' : 'opacity-40') : ''
+                  active ? (isSelected ? 'scale-104' : 'opacity-40') : ''
                 }`}
               >
                 <path d={d} fill={s.color} />
-                {s.spark && active?.key === s.key && (
-                  <DonutSparks from={start} to={start + angle} name={s.spark} className={s.light ? 'fill-ink text-ink' : 'fill-white text-white'} />
+                {showSparks && s.spark && (
+                  <g clipPath={`url(#${clipId})`}>
+                    <DonutSparks
+                      from={start}
+                      to={end}
+                      name={s.spark}
+                      mode={isSelected ? 'active' : 'ambient'}
+                      className={s.light ? 'fill-ink text-ink' : 'fill-white text-white'}
+                    />
+                  </g>
                 )}
-                {values[i] > 0 && angle > LABEL_ANGLE * 0.8 && (
+                {pos && (
                   <text
-                    x={x}
-                    y={y}
-                    dy="0.35em"
+                    x={pos.x}
+                    y={pos.y}
+                    fontSize={pos.size}
                     textAnchor="middle"
-                    fontSize="13"
-                    opacity={Math.min(1, (angle / LABEL_ANGLE - 0.8) * 5)}
-                    className={`pointer-events-none font-semibold ${s.light ? 'fill-ink' : 'fill-white'}`}
+                    dominantBaseline="central"
+                    className={`pointer-events-none font-bold tabular-nums ${s.light ? 'fill-ink' : 'fill-white'}`}
                   >
-                    {percentText(i)}
+                    {pct}
                   </text>
                 )}
               </g>
             );
           })}
           <g textAnchor="middle" className="pointer-events-none">
-            <text x={MID} y={small ? 95 : 103} fontSize={bigSize(big)} className="fill-ink font-bold">
+            <text x={MID} y={small ? 94 : 100} fontSize={bigSize(big)} className="fill-ink font-bold tabular-nums">
               {big}
             </text>
-            <text x={MID} y={small ? 114 : 122} fontSize="13" className="fill-ink">
+            <text x={MID} y={small ? 111 : 117} fontSize="11.5" className="fill-ink font-medium">
               {word}
             </text>
             {small && (
-              <text x={MID} y="130" fontSize="12" className="fill-muted">
+              <text x={MID} y="125" fontSize="10.5" className="fill-muted tabular-nums">
                 {small}
               </text>
             )}
           </g>
         </svg>
 
-        <VStack as="ul" aria-label="Что входит в график" className="w-full min-w-0 @sm:flex-1">
+        <VStack as="ul" aria-label="Что входит в график" className="w-full min-w-0 divide-y divide-line @sm:flex-1">
           {rows.map((s) => {
             const on = !isOff(s);
             const at = slices.indexOf(s);
+            const pct = on ? percentText(at) : '';
             const row = (
               <>
                 <CheckDot slice={s} isOn={on} />
-                <Text className="min-w-0 truncate text-base text-ink">{s.rowLabel ?? s.label}</Text>
-                <Text className="flex-1 text-sm text-muted">{on ? percentText(at) : ''}</Text>
-                <Text hasTabularNumbers className={`text-base font-medium ${on ? 'text-ink' : 'text-muted'}`}>
+                <HStack gap={1.5} vAlign="center" className="min-w-0 flex-1">
+                  <Text className="truncate text-[15px] font-medium text-ink">{s.rowLabel ?? s.label}</Text>
+                  {pct && (
+                    <Text hasTabularNumbers className="shrink-0 text-[14px] text-muted">
+                      {pct}
+                    </Text>
+                  )}
+                </HStack>
+                <Text hasTabularNumbers className={`shrink-0 text-right text-[15px] font-semibold ${on ? 'text-ink' : 'text-muted'}`}>
                   {num(s.value)}
                 </Text>
               </>
             );
-            const rowClass = 'flex min-h-11 w-full items-center gap-2.5 rounded-lg px-1 text-left lg:min-h-9';
+            const rowClass = 'flex min-h-11 w-full items-center gap-3 px-1.5 text-left lg:min-h-10';
             return (
               <li key={s.key}>
                 {rows.length === 1 ? (
@@ -325,7 +385,7 @@ export function DonutChart({
                     type="button"
                     role="checkbox"
                     aria-checked={on}
-                    aria-label={`${s.rowLabel ?? s.label}: ${num(s.value)}${on ? `, ${percentText(at)}` : ''}`}
+                    aria-label={`${s.rowLabel ?? s.label}: ${num(s.value)}${pct ? `, ${pct}` : ''}`}
                     onClick={() => toggle(s)}
                     {...pointAt(s.key)}
                     onFocus={(e: FocusEvent<HTMLButtonElement>) => {
@@ -350,7 +410,7 @@ export function DonutChart({
 export function DonutPlaceholder({ text, isLoading = false }: { text: string; isLoading?: boolean }) {
   return (
     <VStack hAlign="center" gap={3}>
-      <svg viewBox="0 0 200 200" aria-hidden="true" className={`w-full max-w-52 ${isLoading ? 'animate-pulse' : ''}`}>
+      <svg viewBox="0 0 200 200" aria-hidden="true" className={`home-ring w-full max-w-[220px] ${isLoading ? 'motion-safe:animate-pulse' : ''}`}>
         <circle cx={MID} cy={MID} r={(R_OUT + R_IN) / 2} strokeWidth={R_OUT - R_IN} fill="none" className="stroke-fill" />
       </svg>
       <Text justify="center" className="min-h-11 text-base text-muted">
@@ -360,17 +420,17 @@ export function DonutPlaceholder({ text, isLoading = false }: { text: string; is
   );
 }
 
-/** Цветная галочка строки: выключили — остаётся только обводка того же цвета */
+/** Цветная круглая галочка в стиле Telegram: выключили — остаётся только обводка того же цвета */
 function CheckDot({ slice, isOn }: { slice: DonutSlice; isOn: boolean }) {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" className="size-6">
-      <circle cx="12" cy="12" r="9.2" fill="none" stroke={slice.color} strokeWidth="1.8" />
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" className="size-[22px] shrink-0">
+      <circle cx="12" cy="12" r="9.4" fill="none" stroke={slice.color} strokeWidth="1.9" />
       <g className={`origin-center transition-[scale,opacity] duration-200 ease-out ${isOn ? '' : 'scale-50 opacity-0'}`}>
-        <circle cx="12" cy="12" r="10" fill={slice.color} />
+        <circle cx="12" cy="12" r="10.2" fill={slice.color} />
         <path
-          d="M7.6 12.4l3 3 5.8-6.2"
+          d="M7.5 12.3l3 3 6-6.3"
           fill="none"
-          strokeWidth="2.2"
+          strokeWidth="2.3"
           strokeLinecap="round"
           strokeLinejoin="round"
           className={slice.light ? 'stroke-ink' : 'stroke-white'}

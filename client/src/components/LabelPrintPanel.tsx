@@ -1,7 +1,9 @@
+import { SectionSearch } from './SectionSearch';
+import { SectionEmptyArt, SectionHero, SectionSummary } from './SectionHero';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
-import { Check, LayoutTemplate, Printer, Search } from 'lucide-react';
+import { Check, LayoutTemplate, Printer } from 'lucide-react';
 import type { Product, Settings } from '../types';
 import { plural, productLabel, showName } from '../lib/api';
 import { feedbackError } from '../lib/feedback';
@@ -202,18 +204,34 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
   return (
     <>
       <div className="screen-fill space-y-3">
-        <div className="t-toolbar @container !justify-start">
-          <div className="relative flex-1 min-w-0 sm:min-w-52">
-            <Search className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="search"
+        <SectionSummary>
+          <SectionHero
+            main={{ label: 'К печати', value: labelsQueue.length }}
+            caption={plural(labelsQueue.length, 'этикетка', 'этикетки', 'этикеток')}
+            illustration={{ src: '/brand/labels.webp', width: 720, height: 480 }}
+            stackMetrics
+            metrics={[
+              {
+                label: 'Товаров',
+                value: picked.length,
+                hint: 'Показать выбранные товары',
+                selected: tab === 'picked',
+                onClick: () => {
+                  setTab(tab === 'picked' ? 'all' : 'picked');
+                  setQuery('');
+                }
+              },
+              { label: 'Размер', value: `${effW}×${effH} мм`, onClick: () => setDesignOpen(true) }
+            ]}
+          />
+          <section className="t-toolbar @container !justify-start lg:content-center">
+            <SectionSearch
+              label="Поиск товара"
+              placeholder="Название или код"
+              hints={['Название', 'Штрихкод']}
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              aria-label="Поиск товара"
-              placeholder={isPhone ? 'Поиск' : 'Название или код'}
-              className="t-input w-full !pl-9"
-              onKeyDown={(e) => {
-                // сканер в поле поиска: код и Enter
+              onChange={setQuery}
+              onKeyDown={e => {
                 if (e.key === 'Enter' && /^\d{8,}$/.test(normalizeBarcode(query.trim()))) {
                   e.preventDefault();
                   addByBarcode(query);
@@ -221,60 +239,60 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
                 }
               }}
             />
-          </div>
-          <ScanButton onCode={addByBarcode} title="Выбрать товар сканом" label={isPhone ? undefined : 'Скан'} />
+            <ScanButton onCode={addByBarcode} title="Выбрать товар сканом" label={isPhone ? undefined : 'Скан'} />
 
-          <div className="@max-3xl:w-full @max-3xl:order-1 flex items-center gap-2">
-            <Select<string>
-              ariaLabel="Размер этикетки"
-              value={template.sizePreset}
-              onChange={(v) => {
-                const p = LABEL_SIZE_PRESETS.find((x) => x.id === v);
-                if (p) updateTemplate({ ...template, sizePreset: p.id, widthMm: p.w, heightMm: p.h });
-                else {
-                  updateTemplate({ ...template, sizePreset: 'custom' });
-                  setDesignOpen(true);
-                }
-              }}
-              className="@max-3xl:flex-1 min-w-0 @3xl:w-36"
-              options={[
-                ...LABEL_SIZE_PRESETS.map((p) => ({ value: p.id as string, label: `${p.label} мм` })),
-                template.sizePreset === 'custom'
-                  ? { value: 'custom', label: `${template.widthMm}×${template.heightMm} мм` }
-                  : { value: 'custom', label: 'Свой размер' }
-              ]}
-            />
-            <Select<LabelTemplate['codeType']>
-              ariaLabel="Какой штрихкод печатать"
-              value={codeType}
-              onChange={(v) => updateTemplate({ ...template, codeType: v })}
-              className="@max-3xl:flex-1 min-w-0 @3xl:w-36"
-              options={[
-                { value: 'unit', label: 'На штуку' },
-                { value: 'box', label: 'На коробку' }
-              ]}
-            />
-          </div>
-          <button
-            type="button"
-            onClick={() => setDesignOpen(true)}
-            title="Макет этикетки: что печатать, размер шрифта, порядок строк"
-            className="t-btn-secondary shrink-0"
-          >
-            <LayoutTemplate className="size-4 @max-xs:hidden" />
-            Макет
-          </button>
+            <div className="@max-3xl:w-full @max-3xl:order-1 flex items-center gap-2">
+              <Select<string>
+                ariaLabel="Размер этикетки"
+                value={template.sizePreset}
+                onChange={(v) => {
+                  const p = LABEL_SIZE_PRESETS.find((x) => x.id === v);
+                  if (p) updateTemplate({ ...template, sizePreset: p.id, widthMm: p.w, heightMm: p.h });
+                  else {
+                    updateTemplate({ ...template, sizePreset: 'custom' });
+                    setDesignOpen(true);
+                  }
+                }}
+                className="@max-3xl:flex-1 min-w-0 @3xl:w-36"
+                options={[
+                  ...LABEL_SIZE_PRESETS.map((p) => ({ value: p.id as string, label: `${p.label} мм` })),
+                  template.sizePreset === 'custom'
+                    ? { value: 'custom', label: `${template.widthMm}×${template.heightMm} мм` }
+                    : { value: 'custom', label: 'Свой размер' }
+                ]}
+              />
+              <Select<LabelTemplate['codeType']>
+                ariaLabel="Какой штрихкод печатать"
+                value={codeType}
+                onChange={(v) => updateTemplate({ ...template, codeType: v })}
+                className="@max-3xl:flex-1 min-w-0 @3xl:w-36"
+                options={[
+                  { value: 'unit', label: 'На штуку' },
+                  { value: 'box', label: 'На коробку' }
+                ]}
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => setDesignOpen(true)}
+              title="Макет этикетки: что печатать, размер шрифта, порядок строк"
+              className="t-btn-secondary shrink-0"
+            >
+              <LayoutTemplate className="size-4 @max-xs:hidden" />
+              Макет
+            </button>
 
-          <button
-            type="button"
-            disabled={labelsQueue.length === 0}
-            onClick={() => void handlePrint()}
-            className="t-btn-primary max-lg:hidden"
-          >
-            <Printer className="h-4 w-4" />
-            {labelsQueue.length > 0 ? `Напечатать ${labelsCount(labelsQueue.length)}` : 'Напечатать'}
-          </button>
-        </div>
+            <button
+              type="button"
+              disabled={labelsQueue.length === 0}
+              onClick={() => void handlePrint()}
+              className="t-btn-primary max-lg:hidden"
+            >
+              <Printer className="h-4 w-4" />
+              {labelsQueue.length > 0 ? `Напечатать ${labelsCount(labelsQueue.length)}` : 'Напечатать'}
+            </button>
+          </section>
+        </SectionSummary>
 
         <LabelDesigner
           open={designOpen}
@@ -344,6 +362,7 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
                           </div>
                         ) : tab === 'picked' ? (
                           <div className="mx-auto max-w-md space-y-2">
+                            <SectionEmptyArt />
                             <div className="text-[16px] font-semibold text-ink">Пока ничего не выбрано для печати</div>
                             <div>Отсканируйте товар сканером или выберите позиции во вкладке «Все».</div>
                             <button type="button" onClick={() => setTab('all')} className="t-btn-secondary mt-1">
@@ -352,6 +371,7 @@ export function LabelPrintPanel({ products, settings, preselect, onNotify }: Lab
                           </div>
                         ) : (
                           <div className="mx-auto max-w-md space-y-1">
+                            <SectionEmptyArt />
                             <div className="text-[16px] font-semibold text-ink">Каталог товаров пока пуст</div>
                             <div>Добавьте товары через «Приёмку» или раздел «Товары», чтобы печатать этикетки.</div>
                           </div>

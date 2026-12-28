@@ -1,5 +1,10 @@
+import { createPortal, flushSync } from 'react-dom';
+import { appScroll, toggleKeyboardDebug } from './lib/keyboard';
+import { getActiveStackController, getRoute, requestAppBack, syncRoleUrl, useRoute } from './lib/router';
 import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
+import { HStack } from '@astryxdesign/core/HStack';
+import { prefersReducedMotion } from './components/ui';
 import {
   ArrowUp,
   BarChart3,
@@ -9,14 +14,16 @@ import {
   Ellipsis,
   FilePlus2,
   House,
-  IdCard,
   KeyRound,
   LogOut,
+  MessagesSquare,
   Package,
   PackageCheck,
+  Plus,
   RefreshCw,
   ScanBarcode,
   Search,
+  Settings as SettingsIcon,
   Smartphone,
   Tag,
   Truck,
@@ -32,6 +39,7 @@ import type {
   Order,
   Product,
   Receipt,
+  ReportPeriod,
   Role,
   SectionStart,
   Settings,
@@ -58,13 +66,11 @@ import {
   saveCatalogToIdb
 } from './lib/db';
 import { DigitalPassView } from './components/DigitalPassView';
-import { MessagesSquare } from 'lucide-react';
 import { chatRefresh, useChatStatus } from './lib/chat';
 import { ChatBeta } from './components/chat/ChatBeta';
 import { NavIcon } from './components/NavIcon';
 import { ToastIcon } from './components/ToastIcon';
-import { AppBootSkeleton, StoreSectionSkeleton, TopLoadBar } from './components/StoreSkeleton';
-import { dismissBootSplash } from './lib/loadingProgress';
+import { BootSplash, TopLoadBar } from './components/StoreSkeleton';
 import { TarmaqLogo, TarmaqMark } from './components/TarmaqLogo';
 import { ConfirmHost, chooseDialog } from './components/ConfirmDialog';
 import { BarcodeScannerModal } from './components/BarcodeScannerModal';
@@ -87,6 +93,7 @@ import { CabinetView } from './views/CabinetView';
 import { ReportsPanel } from './components/ReportsPanel';
 import { LabelPrintPanel } from './components/LabelPrintPanel';
 import { CommandPalette } from './components/ui21st/CommandPalette';
+import { QuickSearch } from './components/QuickSearch';
 import { LoginScreen } from './components/LoginScreen';
 import { CredentialsScreen, PasswordModal } from './components/CredentialsForm';
 import { formatPhone } from './lib/auth';
@@ -100,8 +107,8 @@ type Toast = ToastMessage & {
   turn: number;
 };
 import { isNativeApp, nativeAppInfo, openAppSettings } from './lib/native';
-import { setHomeBack, useOpenPage } from './lib/back';
-import { captureIosPage, iosBack, iosHomeScroll, isHomeTabTransition, useIosNavigation } from './lib/iosNavigation';
+import { closeTop, openOverlays, setHomeBack, useOpenPage } from './lib/back';
+import { iosBack } from './lib/iosNavigation';
 import {
   ACCESS_LABELS,
   AUTH_REQUIRED_EVENT,
@@ -178,97 +185,128 @@ interface PagerPaneContentProps {
   onOpenRole: (r: Role, start?: SectionStart) => void;
   onScan: () => void;
   onSearch: () => void;
+  networkUrls: NetworkUrl[];
+  androidApp: AndroidAppInfo | null;
+  staffKey: number;
+  onChangePassword: () => void;
+  onChatProfile?: () => void;
+  onOpenReport?: (period: ReportPeriod) => void;
+  onOpenOrder?: (order: Order) => void;
   onNotify: (type: ToastMessage['type'], title: string, detail?: string, action?: { label: string; run: () => void }) => void;
 }
 
-const PagerPaneContent = memo(function PagerPaneContent(p: PagerPaneContentProps) {
-  switch (p.sectionRole) {
-    case 'home':
-      return (
-        <HomeView
-          isActive={p.isActive}
-          allowed={p.allowedSections}
-          badges={p.homeBadges}
-          orders={p.orders}
-          ordersReady={p.ordersReady}
-          products={p.products}
-          online={p.homeOnline}
-          onOpen={p.onOpenRole}
-          onScan={p.onScan}
-          onSearch={p.onSearch}
-        />
-      );
-    case 'invoice':
-      return (
-        <SellerView
-          isActive={p.isActive}
-          products={p.products}
-          clients={p.clients}
-          clientPrices={p.clientPrices}
-          settings={p.settings}
-          online={p.online}
-          quickAddSignal={p.quickAddSignal}
-          draft={p.saleDraft}
-          onClientsChanged={p.onClientsChanged}
-          onProductsChanged={p.onProductsChanged}
-          onOrdersChanged={p.onOrdersChanged}
-          onOfflineQueued={p.onOfflineQueued}
-          onOrderSubmitting={p.onOrderSubmitting}
-          onNotify={p.onNotify}
-        />
-      );
-    case 'products':
-      return (
-        <ProductsView
-          isActive={p.isActive}
-          start={p.start}
-          products={p.products}
-          onRefreshAll={p.onProductsChanged}
-          onNotify={p.onNotify}
-        />
-      );
-    case 'office':
-      return (
-        <OfficeView
-          isActive={p.isActive}
-          start={p.start}
-          orders={p.orders}
-          clients={p.clients}
-          products={p.products}
-          clientPrices={p.clientPrices}
-          settings={p.settings}
-          onRefreshAll={p.onProductsChanged}
-          onNotify={p.onNotify}
-        />
-      );
-    case 'warehouse':
-      return (
-        <WarehouseView
-          isActive={p.isActive}
-          start={p.start}
-          orders={p.orders}
-          settings={p.settings}
-          onRefreshAll={p.onProductsChanged}
-          onNotify={p.onNotify}
-        />
-      );
-    case 'receiving':
-      return (
-        <ReceivingView
-          isActive={p.isActive}
-          start={p.start}
-          receipts={p.receipts}
-          suppliers={p.suppliers}
-          products={p.products}
-          onRefreshAll={p.onProductsChanged}
-          onPrintLabels={p.onPrintLabels}
-          onNotify={p.onNotify}
-        />
-      );
-    default:
-      return null;
-  }
-});
+const PagerPaneContent = memo(
+  function PagerPaneContent(p: PagerPaneContentProps) {
+    switch (p.sectionRole) {
+      case 'home':
+        return (
+          <HomeView
+            isActive={p.isActive}
+            allowed={p.allowedSections}
+            badges={p.homeBadges}
+            orders={p.orders}
+            ordersReady={p.ordersReady}
+            products={p.products}
+            online={p.homeOnline}
+            onOpen={p.onOpenRole}
+            onScan={p.onScan}
+            onSearch={p.onSearch}
+          />
+        );
+      case 'invoice':
+        return (
+          <SellerView
+            isActive={p.isActive}
+            products={p.products}
+            clients={p.clients}
+            clientPrices={p.clientPrices}
+            settings={p.settings}
+            online={p.online}
+            quickAddSignal={p.quickAddSignal}
+            draft={p.saleDraft}
+            onClientsChanged={p.onClientsChanged}
+            onProductsChanged={p.onProductsChanged}
+            onOrdersChanged={p.onOrdersChanged}
+            onOfflineQueued={p.onOfflineQueued}
+            onOrderSubmitting={p.onOrderSubmitting}
+            onNotify={p.onNotify}
+          />
+        );
+      case 'products':
+        return (
+          <ProductsView
+            isActive={p.isActive}
+            start={p.start}
+            products={p.products}
+            onRefreshAll={p.onProductsChanged}
+            onNotify={p.onNotify}
+          />
+        );
+      case 'office':
+        return (
+          <OfficeView
+            isActive={p.isActive}
+            start={p.start}
+            orders={p.orders}
+            clients={p.clients}
+            products={p.products}
+            clientPrices={p.clientPrices}
+            settings={p.settings}
+            onRefreshAll={p.onProductsChanged}
+            onNotify={p.onNotify}
+          />
+        );
+      case 'warehouse':
+        return (
+          <WarehouseView
+            isActive={p.isActive}
+            start={p.start}
+            orders={p.orders}
+            settings={p.settings}
+            onRefreshAll={p.onProductsChanged}
+            onNotify={p.onNotify}
+          />
+        );
+      case 'receiving':
+        return (
+          <ReceivingView
+            isActive={p.isActive}
+            start={p.start}
+            receipts={p.receipts}
+            suppliers={p.suppliers}
+            products={p.products}
+            onRefreshAll={p.onProductsChanged}
+            onPrintLabels={p.onPrintLabels}
+            onNotify={p.onNotify}
+          />
+        );
+      case 'cabinet':
+        return (
+          <CabinetView
+            isActive={p.isActive}
+            start={p.start}
+            products={p.products}
+            orders={p.orders}
+            settings={p.settings}
+            networkUrls={p.networkUrls}
+            androidApp={p.androidApp}
+            staffKey={p.staffKey}
+            onChangePassword={p.onChangePassword}
+            onChatProfile={p.onChatProfile}
+            onOpenReport={p.onOpenReport}
+            onOpenOrder={p.onOpenOrder}
+            onRefreshAll={p.onProductsChanged}
+            onNotify={p.onNotify}
+          />
+        );
+      default:
+        return null;
+    }
+  },
+  // Скрытая вкладка не перерисовывается от фоновых обновлений и не шлёт повторных запросов,
+  // а при активации сразу получает актуальные данные
+  (prev, next) => !prev.isActive && !next.isActive && prev.sectionRole === next.sectionRole
+);
 
 const DEFAULT_SETTINGS: Settings = {
   company_name: 'ТОО «Tarmaq ОптБаза»',
@@ -285,10 +323,6 @@ export function App() {
     return match ? decodeURIComponent(match[1]) : null;
   }, []);
 
-  useEffect(() => {
-    if (passToken) dismissBootSplash();
-  }, [passToken]);
-
   if (passToken) {
     return <DigitalPassView token={passToken} />;
   }
@@ -301,22 +335,32 @@ export function App() {
  * Без сети работаем по запомненному входу, чтобы продажа офлайн не вставала.
  */
 function AuthGate() {
-  const [auth, setAuth] = useState<{ checked: boolean; enabled: boolean; staff: StaffMember | null }>(() => {
+  const [auth, setAuth] = useState<{ checked: boolean; enabled: boolean; staff: StaffMember | null; needsConnection?: boolean }>(() => {
     const cached = getStaffToken() ? getCachedStaff() : null;
     return { checked: false, enabled: Boolean(cached) || wasAccessEnabled(), staff: cached };
   });
 
   const recheck = useCallback(() => {
-    apiFetch<{ enabled: boolean; staff: StaffMember | null }>('/api/auth/me')
+    const token = getStaffToken();
+    setAuth(a => a.needsConnection ? { ...a, checked: false, needsConnection: false } : a);
+    apiFetch<{ enabled: boolean; staff: StaffMember | null }>('/api/auth/me', { signal: AbortSignal.timeout?.(10000) })
       .then((r) => {
+        if (token !== getStaffToken()) return;
         rememberAccessEnabled(r.enabled);
         if (!r.staff) clearStaffSession();
         else saveStaffSession(getStaffToken(), r.staff);
         setAuth({ checked: true, enabled: r.enabled, staff: r.enabled ? r.staff : null });
       })
-      // Нет сети: работаем по запомненному входу. Если вход по PIN был включён, а сотрудник не выбран —
-      // экран входа (он сам покажет «Нет связи»), а не открытое приложение с правами владельца
-      .catch(() => setAuth((a) => ({ ...a, checked: true, enabled: a.enabled || wasAccessEnabled() })));
+      .catch(async () => {
+        // Офлайн можно продолжить работу по сохранённому входу или каталогу.
+        // На новом устройстве сначала нужно дождаться ответа своего сервера.
+        const synced = await tarmaqDb.meta.get('lastSyncedAt').catch(() => undefined);
+        if (token !== getStaffToken()) return;
+        setAuth(a => ({
+          ...a, checked: true, enabled: a.enabled || wasAccessEnabled(),
+          needsConnection: !a.checked && !a.staff && !synced
+        }));
+      });
   }, []);
 
   useEffect(() => {
@@ -351,20 +395,11 @@ function AuthGate() {
   );
 
   const access = useMemo(() => accessInfo(auth.enabled, auth.staff), [auth.enabled, auth.staff]);
-  const showingAuthForm =
-    (auth.checked || Boolean(auth.staff)) &&
-    auth.enabled &&
-    (!auth.staff || Boolean(auth.staff.needs_password));
-
-  useEffect(() => {
-    if (showingAuthForm) dismissBootSplash();
-  }, [showingAuthForm]);
-
   if (!auth.checked && !auth.staff) {
-    return <AppBootSkeleton label="Подключаемся к магазину…" />;
+    return <BootSplash />;
   }
-  if (auth.enabled && !auth.staff) {
-    return <LoginScreen onLoggedIn={actions.login} offlineHint={!auth.checked} />;
+  if ((auth.enabled || auth.needsConnection) && !auth.staff) {
+    return <LoginScreen onLoggedIn={actions.login} retryConnection={auth.needsConnection ? recheck : undefined} />;
   }
   // Вошёл по старому PIN — сначала свой номер и пароль, потом работа
   if (auth.enabled && auth.staff?.needs_password) {
@@ -387,13 +422,17 @@ function MainApp() {
   const chat = useChatStatus(allowedSections.includes('chats'));
   const canOpen = useCallback((r: Role) => r === 'home' || allowedSections.includes(r), [allowedSections]);
   const isMobileShell = useIsMobileShell();
-  // Где мы: раздел и что в нём сразу открыть. visit растёт, когда нужно открыть раздел заново на новом месте
-  const [place, setPlace] = useState<{ role: Role; from?: Role; start: SectionStart | null; visit: number; fromHome?: boolean; wasHomeFlow?: boolean }>({ role: 'home', start: null, visit: 0 });
+  const route = useRoute();
+  // Где мы: раздел и что в нём сразу открыть. visit растёт только при целевом переходе с параметром start
+  const [place, setPlace] = useState<{ role: Role; from?: Role; start: SectionStart | null; visit: number }>(() => {
+    const initialRole = getRoute().role;
+    return { role: canOpen(initialRole) ? initialRole : 'home', start: null, visit: 0 };
+  });
   const role = place.role;
   const pageRef = useRef<HTMLDivElement>(null);
   const pagerRef = useRef<HTMLDivElement>(null);
   const paneRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const homeScrollRef = useRef(0);
+  const paneScrollsRef = useRef<Partial<Record<Role, number>>>({});
   const pillRef = useRef<HTMLSpanElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const [tabStartNonce, setTabStartNonce] = useState<Partial<Record<Role, number>>>({});
@@ -403,22 +442,33 @@ function MainApp() {
   const saleDraft = useRef<SaleDraft | null>(null);
   // Все переходы идут через проверку: склад не откроет отчёты ни из меню, ни по Alt+7, ни из поиска
   const setRole = useCallback(
-    (r: Role, start: SectionStart | null = null, opts?: { fromHome?: boolean }) => {
+    (r: Role, start: SectionStart | null = null) => {
       if (!canOpen(r)) return;
-      if (r !== 'home') {
-        if (paneRefs.current[0]) homeScrollRef.current = paneRefs.current[0].scrollTop;
-        captureIosPage('home');
-      }
       setQuickAddSignal(null);
-      const nextFromHome = r !== 'home' && Boolean(opts?.fromHome);
+      setAccountMenuOpen(false);
+      setScanOpen(false);
+      // При смене раздела закрываем всплывающие модалки и отпускаем камеру скрываемых вкладок
+      window.dispatchEvent(new CustomEvent('tarmaq:tab-change'));
+      while (openOverlays('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]').length > 0) {
+        if (!closeTop()) break;
+      }
       if (start) {
         setTabStarts((prev) => ({ ...prev, [r]: start }));
         setTabStartNonce((prev) => ({ ...prev, [r]: (prev[r] ?? 0) + 1 }));
       }
-      setPlace((p) => ({ role: r, from: p.role, start, visit: start ? p.visit + 1 : p.visit, fromHome: nextFromHome, wasHomeFlow: p.fromHome }));
+      syncRoleUrl(r);
+      setPlace((p) => ({ role: r, from: p.role, start, visit: start ? p.visit + 1 : p.visit }));
     },
     [canOpen]
   );
+
+  // Реакция на системную кнопку «Назад» / смену URL в истории браузера
+  useEffect(() => {
+    if (route.role !== place.role && canOpen(route.role)) {
+      window.dispatchEvent(new CustomEvent('tarmaq:tab-change'));
+      setPlace((p) => ({ role: route.role, from: p.role, start: null, visit: p.visit }));
+    }
+  }, [route.role, place.role, canOpen]);
   const [scanOpen, setScanOpen] = useState(false);
   const [peek, setPeek] = useState<Product | null>(null);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
@@ -437,11 +487,6 @@ function MainApp() {
 
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [products, setProducts] = useState<Product[]>([]);
-  useEffect(() => {
-    if (!loading || products.length > 0) {
-      dismissBootSplash();
-    }
-  }, [loading, products.length]);
   const [clients, setClients] = useState<Client[]>([]);
   const [clientPrices, setClientPrices] = useState<ClientPrice[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -842,9 +887,9 @@ function MainApp() {
     },
     {
       key: 'cabinet',
-      label: 'Кабинет',
-      shortLabel: 'Кабинет',
-      icon: IdCard,
+      label: 'Настройки',
+      shortLabel: 'Настройки',
+      icon: SettingsIcon,
       hotkey: 'Alt+8'
     }
   ];
@@ -852,16 +897,16 @@ function MainApp() {
 
   const activeNav = navItems.find((n) => n.key === role) || homeItem;
 
-  // Телефон и ТСД: «Главная», первые разделы и «Скан» посередине. Остальные разделы — на главном экране.
-  // У ТСД сканер свой, на кнопке: место отдаём ещё одному разделу
+  // Телефон и ТСД: 4 основные вкладки («Главная», «Продажа», «Товары», «Заказы») и «Скан» посередине.
+  // У ТСД сканер свой, на кнопке: место отдаём ещё одному разделу.
   const scanTab = !nativeAppInfo()?.tsd;
-  const tabItems = [homeItem, ...navItems.slice(0, MAX_TABS - (scanTab ? 2 : 1))];
+  const tabSlots = MAX_TABS - (scanTab ? 1 : 0);
+  const tabItems = [homeItem, ...navItems.slice(0, Math.max(0, tabSlots - 1))];
   const tabCount = tabItems.length + (scanTab ? 1 : 0);
   const scanAt = 2;
   const inTabs = tabItems.some((n) => n.key === role);
-  const inHomeFlow = isMobileShell && Boolean(place.fromHome) && role !== 'home';
-  const asTab = inTabs && !inHomeFlow;
-  // Раздел открыт с главного экрана — внизу подсвечена «Главная»
+  const asTab = inTabs;
+  // Не-вкладочный раздел (Склад, Приёмка, Настройки, Отчёты…) открыт с главной — внизу подсвечена «Главная»
   const activeIdx = asTab ? Math.max(0, tabItems.findIndex((n) => n.key === role)) : 0;
   const activeTab = scanTab && activeIdx >= scanAt ? activeIdx + 1 : activeIdx;
   const hiddenBadge = navItems.filter((n) => !tabItems.includes(n)).reduce((sum, n) => sum + (n.badge || 0), 0);
@@ -889,11 +934,10 @@ function MainApp() {
   // Нажали на раздел, который уже открыт: возврат к списку, а из списка — наверх, как в iOS
   const openPage = useOpenPage();
   const chatOpen = role === 'chats' && Boolean(openPage);
-  const pagerMounted = isMobileShell && !(loading && products.length === 0);
+  const booting = loading && products.length === 0;
+  const pagerMounted = isMobileShell && !booting;
   const showPager = pagerMounted && asTab && !chatOpen;
-  const swipeEnabled = showPager && !openPage && !scanOpen && !commandOpen && !peek;
-  const isHomeTab = !inHomeFlow && !place.wasHomeFlow && isHomeTabTransition(place.from, role);
-  useIosNavigation(role, openPage, inHomeFlow);
+  const pullEnabled = showPager && !openPage && !scanOpen && !commandOpen && !peek;
 
   // Шапка: пока страница наверху — её не видно; начали листать — матовая полоса,
   // а на телефоне крупный заголовок, уйдя под неё, появляется в ней коротким
@@ -907,7 +951,7 @@ function MainApp() {
     const scroller = showPager ? paneRefs.current[activeIdx] : null;
     const measure = () => {
       raf = 0;
-      const y = scroller ? scroller.scrollTop : window.scrollY;
+      const y = scroller ? scroller.scrollTop : appScroll().scrollTop;
       setScrolled(y > 2);
       setShowScrollTop(y > 480);
       const t = scroller
@@ -922,7 +966,7 @@ function MainApp() {
       if (!raf) raf = window.requestAnimationFrame(measure);
     };
     measure();
-    const target: EventTarget = scroller || window;
+    const target: EventTarget = scroller || appScroll();
     target.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', onScroll);
     return () => {
@@ -930,22 +974,34 @@ function MainApp() {
       window.removeEventListener('resize', onScroll);
       if (raf) window.cancelAnimationFrame(raf);
     };
-  }, [showPager, activeIdx, role, openPage]);
+  }, [showPager, activeIdx, role, openPage, booting]);
 
   // Синхронизируем положение pill-индикатора после смены activeTab/tabCount
   useLayoutEffect(() => {
     const pill = pillRef.current;
     if (!pill) return;
     pill.style.transform = `translate3d(${activeTab * 100}%, 0, 0)`;
-  }, [activeTab, tabCount]);
+  }, [activeTab, tabCount, booting]);
 
-  // При возврате восстанавливаем прокрутку (в pager-режиме у каждой вкладки свой независимый scrollTop!)
+  // У каждой вкладки сохраняется своё место прокрутки даже после выхода в не-вкладочные разделы (Настройки, Склад…)
   const firstRole = useRef(true);
   const prevShowPagerRef = useRef(showPager);
   useLayoutEffect(() => {
     setAccountMenuOpen(false);
-    if (showPager && !prevShowPagerRef.current && paneRefs.current[0]) {
-      paneRefs.current[0].scrollTop = homeScrollRef.current;
+    if (showPager) {
+      if (!prevShowPagerRef.current) {
+        tabItems.forEach((item, idx) => {
+          const el = paneRefs.current[idx];
+          const saved = paneScrollsRef.current[item.key];
+          if (el && typeof saved === 'number') el.scrollTop = saved;
+        });
+      } else {
+        const el = paneRefs.current[activeIdx];
+        const saved = paneScrollsRef.current[role];
+        if (el && typeof saved === 'number' && el.scrollTop !== saved) {
+          el.scrollTop = saved;
+        }
+      }
     }
     prevShowPagerRef.current = showPager;
     if (firstRole.current) {
@@ -953,57 +1009,71 @@ function MainApp() {
       return;
     }
     if (!showPager) {
-      window.scrollTo(0, role === 'home' ? iosHomeScroll() : 0);
+      appScroll().scrollTo(0, 0);
     }
-  }, [role, showPager]);
+  }, [role, showPager, activeIdx]);
 
   const tabPager = useTabPager({
     pagerRef,
     paneRefs,
-    pillRef,
-    navRef,
-    tabs: tabItems,
     activeIndex: asTab ? activeIdx : -1,
-    scanTab,
-    scanAt,
     mounted: pagerMounted,
-    enabled: swipeEnabled,
-    onCommitIndex: (nextIdx) => {
-      const target = tabItems[nextIdx];
-      if (target) setRole(target.key);
-    },
+    enabled: pullEnabled,
     onRefresh: async () => {
       await Promise.all([loadBootstrap(), syncOfflineOrders()]);
     }
   });
 
   const scrollCurrentToTop = () => {
-    if (showPager) paneRefs.current[activeIdx]?.scrollTo({ top: 0, behavior: 'smooth' });
-    else window.scrollTo({ top: 0, behavior: 'smooth' });
+    const behavior = prefersReducedMotion() ? 'auto' : 'smooth';
+    if (showPager) {
+      paneScrollsRef.current[role] = 0;
+      paneRefs.current[activeIdx]?.scrollTo({ top: 0, behavior });
+    } else {
+      appScroll().scrollTo({ top: 0, behavior });
+    }
   };
 
   const goSection = (key: typeof role) => {
-    if (key === 'home' && role !== 'home' && !asTab) {
+    if (key !== role) {
       haptic('tick');
-      iosBack(() => setRole('home'));
-    } else if (key !== role || inHomeFlow) {
+      setRole(key);
+      return;
+    }
+    // Повторное нажатие на активную вкладку: закрываем вложенные экраны/шторки, иначе прокручиваем наверх.
+    // Новый экран и запись в истории не создаются.
+    if (openOverlays('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]').length > 0) {
       haptic('tick');
-      const targetIdx = tabItems.findIndex((n) => n.key === key);
-      if (showPager && !openPage && targetIdx >= 0) {
-        tabPager.animateTo(targetIdx);
-      } else {
-        setRole(key);
-      }
+      closeTop();
+    } else if ((getActiveStackController()?.depth ?? 0) > 0) {
+      haptic('tick');
+      requestAppBack('ui');
     } else if (openPage) {
+      haptic('tick');
       openPage.onBack();
     } else {
       scrollCurrentToTop();
     }
   };
 
-  const handleOpenRole = useCallback((r: Role, start?: SectionStart) => setRole(r, start, { fromHome: true }), [setRole]);
+  const handleOpenRole = useCallback(
+    (r: Role, start?: SectionStart) => {
+      haptic('tick');
+      setRole(r, start ?? null);
+    },
+    [setRole]
+  );
   const handleOpenScan = useCallback(() => setScanOpen(true), []);
-  const handleOpenSearch = useCallback(() => setCommandOpen(true), []);
+  const changeSearch = useCallback((open: boolean) => {
+    if (!open) return setCommandOpen(false);
+    flushSync(() => setCommandOpen(true));
+    document.querySelector<HTMLInputElement>('[data-quick-search]')?.focus({ preventScroll: true });
+  }, []);
+  const handleOpenSearch = useCallback(() => changeSearch(true), [changeSearch]);
+  const toggleAccount = () => {
+    if (toggleKeyboardDebug()) setAccountMenuOpen(false);
+    else setAccountMenuOpen(v => !v);
+  };
   const handleOfflineQueued = useCallback(async () => {
     setOfflineCount(await getOfflineQueueCountIdb());
   }, []);
@@ -1016,6 +1086,19 @@ function MainApp() {
       setRole('labels');
     },
     [setRole]
+  );
+  const handleChangePassword = useCallback(() => setPasswordOpen(true), []);
+  const handleChatProfile = useMemo(
+    () => (acc.staff && acc.access === 'owner' ? () => setRole('chats', { view: 'chat-profile' }) : undefined),
+    [acc.staff, acc.access, setRole]
+  );
+  const handleOpenReport = useMemo(
+    () => (canOpen('owner') ? (period: ReportPeriod) => setRole('owner', { period }) : undefined),
+    [canOpen, setRole]
+  );
+  const handleOpenOrder = useMemo(
+    () => (canOpen('office') ? (o: Order) => setRole('office', { orderId: o.id }) : undefined),
+    [canOpen, setRole]
   );
   const homeBadges = useMemo(
     () => ({
@@ -1094,7 +1177,9 @@ function MainApp() {
     else if (acc.canPrice) setRole('products', { code: clean });
     else notify('info', 'Такого товара нет в каталоге', `Штрихкод ${clean}. Новый товар заводится через «Приёмку»`);
   };
-  useBarcodeWedge(lookUp, role === 'home');
+  useBarcodeWedge(lookUp, !booting && role === 'home');
+
+  if (booting) return <BootSplash />;
 
   // Кнопка «Скан» внизу: код получает открытый раздел (в «Продаже» — накладная), как от ручного сканера
   const onScanned = (code: string) => {
@@ -1110,14 +1195,11 @@ function MainApp() {
         setScanOpen(true);
       }}
       aria-label="Скан штрихкода или QR"
-      className="tab-press relative z-10 flex h-16 min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5"
+      className="tab-press relative z-10 flex h-16 min-w-0 cursor-pointer flex-col items-center justify-center gap-1"
     >
-      <span className="scan-tab-orb flex h-[32px] w-[44px] items-center justify-center rounded-[12px] bg-accent text-white">
-        <ScanBarcode className="h-[19px] w-[19px]" strokeWidth={2.1} />
-      </span>
-      <span className="truncate max-w-full px-0.5 text-[11px] font-semibold leading-tight text-accent">
-        Скан
-      </span>
+      <HStack as="span" vAlign="center" hAlign="center" className="scan-tab-orb size-12 rounded-full bg-accent text-white">
+        <ScanBarcode className="size-6" strokeWidth={2.1} />
+      </HStack>
     </button>
   );
 
@@ -1157,10 +1239,10 @@ function MainApp() {
           <>
             <div className="border-t border-line my-1" />
             <button type="button" onClick={() => setRole('cabinet')} className={menuRow}>
-              <IdCard className="h-[18px] w-[18px] text-accent" />
+              <SettingsIcon className="h-[18px] w-[18px] text-accent" />
               <span className="min-w-0">
-                <span className="block">Кабинет</span>
-                <span className="block text-[12px] font-normal text-muted">Сотрудники и настройки</span>
+                <span className="block">Настройки</span>
+                <span className="block text-[12px] font-normal text-muted">Профиль, сотрудники и магазин</span>
               </span>
             </button>
           </>
@@ -1211,13 +1293,12 @@ function MainApp() {
   const staffInitial = acc.staff ? acc.staff.name.trim().charAt(0).toUpperCase() : '';
 
   return (
-    <div id="app-shell" data-home-tab={isHomeTab || undefined} className="min-h-screen bg-fill lg:pl-[88px] xl:pl-64">
+    <div id="app-shell" className="h-full bg-fill lg:pl-[88px] xl:pl-64">
       <TopLoadBar active={loading} />
       <ConfirmHost />
 
-      {/* Боковое меню лежит на бетоне, без своей подложки: на виду только работа.
-          1024–1279 px — узкая колонка «значок над подписью», шире — полные названия */}
-      <aside className="hidden lg:flex fixed inset-y-0 left-0 z-20 w-[88px] xl:w-64 flex-col justify-between">
+      {/* На небольшом ноутбуке боковое меню сворачивается до значков с подписями. */}
+      <aside className="app-sidebar hidden lg:flex fixed inset-y-0 left-0 z-20 w-[88px] xl:w-64 flex-col justify-between">
         <div className="min-h-0 flex flex-col">
           <div className="h-16 flex items-center justify-center xl:justify-start xl:px-5 shrink-0">
             <span className="xl:hidden">
@@ -1227,7 +1308,7 @@ function MainApp() {
               <TarmaqLogo variant="light" height={28} />
             </span>
           </div>
-          <div className="hidden xl:block px-5 -mt-1 mb-4 text-[13px] text-muted truncate">{settings.company_name}</div>
+          <div className="hidden xl:block px-5 mb-5 text-sm text-muted truncate">{settings.company_name}</div>
 
           {/* На невысоком экране строки сжимаются (до 44 px — ещё удобно пальцу), чтобы все разделы были на виду */}
           <nav className="px-2 xl:px-3 flex flex-col gap-1 overflow-y-auto no-scrollbar" aria-label="Разделы">
@@ -1249,9 +1330,7 @@ function MainApp() {
                     {item.badge !== undefined && (
                       <span
                         key={item.badge}
-                        className={`xl:hidden badge-pop absolute -top-2 left-[calc(100%-5px)] min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-semibold tabular-nums flex items-center justify-center ${
-                          active ? 'bg-white text-navy' : 'bg-accent text-white'
-                        }`}
+                        className="xl:hidden badge-pop absolute -top-2 left-4 min-w-5 h-5 px-1 rounded-full text-xs font-semibold tabular-nums flex items-center justify-center bg-count text-white"
                       >
                         {item.badge > 99 ? '99+' : item.badge}
                       </span>
@@ -1263,9 +1342,7 @@ function MainApp() {
                   {item.badge !== undefined && (
                     <span
                       key={`x${item.badge}`}
-                      className={`hidden xl:flex badge-pop min-w-[22px] h-[22px] px-1.5 rounded-full text-[12px] font-semibold tabular-nums items-center justify-center ${
-                        active ? 'bg-white text-navy' : 'bg-accent text-white'
-                      }`}
+                      className="hidden xl:flex badge-pop min-w-6 h-6 px-1.5 rounded-full text-xs font-semibold tabular-nums items-center justify-center bg-count text-white"
                     >
                       {item.badge}
                     </span>
@@ -1276,7 +1353,7 @@ function MainApp() {
           </nav>
         </div>
 
-        <div className="p-2 xl:p-3 space-y-1 shrink-0">
+        <div className="p-2 xl:p-3 space-y-1 shrink-0 border-t border-line">
           {offlineCount > 0 && (
             <button
               type="button"
@@ -1316,17 +1393,17 @@ function MainApp() {
       <div
         ref={pageRef}
         data-ios-page={role}
-        data-home-flow={inHomeFlow ? '' : undefined}
+        data-is-tab={asTab ? '' : undefined}
         className={
           role === 'chats' || showPager
-            ? 'flex flex-col h-dvh min-w-0 overflow-hidden bg-fill kb-fit'
-            : 'flex flex-col min-h-screen min-w-0 bg-fill'
+            ? 'flex flex-col h-full min-w-0 overflow-hidden bg-fill'
+            : 'flex flex-col min-h-full min-w-0 bg-fill'
         }
       >
         <header
           ref={headerRef}
           onClick={(e) => {
-            const y = showPager ? paneRefs.current[activeIdx]?.scrollTop ?? 0 : window.scrollY;
+            const y = showPager ? paneRefs.current[activeIdx]?.scrollTop ?? 0 : appScroll().scrollTop;
             if (y <= 40) return;
             const target = e.target instanceof Element ? e.target : null;
             if (target?.closest('button, a, input, [role="menu"], [role="button"]')) return;
@@ -1390,7 +1467,7 @@ function MainApp() {
               {role !== 'home' && (
                 <button
                   type="button"
-                  onClick={() => setCommandOpen(true)}
+                  onClick={handleOpenSearch}
                   aria-label="Поиск"
                   className="bar-btn px-3 text-[14px] font-semibold"
                 >
@@ -1401,10 +1478,10 @@ function MainApp() {
               <div className="relative">
                 <button
                   type="button"
-                  onClick={() => setAccountMenuOpen((v) => !v)}
+                  onClick={toggleAccount}
                   aria-expanded={accountMenuOpen}
                   aria-label={acc.staff ? `Сотрудник: ${acc.staff.name}. Меню` : 'Меню'}
-                  className="bar-btn"
+                  className="bar-btn relative z-40"
                 >
                   {acc.staff ? (
                     <span className="h-8 w-8 rounded-full bg-navy text-white text-[14px] font-bold flex items-center justify-center">
@@ -1420,7 +1497,7 @@ function MainApp() {
           </div>
 
           {/* Компьютер: заголовок раздела, поиск-поле, сотрудник */}
-          <div className="hidden lg:flex h-16 px-8 max-w-[1600px] mx-auto items-center justify-between gap-4">
+          <HStack hAlign="between" vAlign="center" gap={4} className="shell-desktop hidden lg:flex h-20 px-8 mx-auto">
             <div className="min-w-0 flex items-center gap-3">
               {openPage && (
                 <button
@@ -1434,8 +1511,8 @@ function MainApp() {
                 </button>
               )}
               <h1
-                className={`min-w-0 font-bold tracking-[-0.02em] text-ink tabular-nums ${
-                  openPage && openPage.title.length > 24 ? 'line-clamp-2 text-[18px] leading-[22px]' : 'truncate text-[24px]'
+                className={`min-w-0 font-bold tracking-tight text-ink tabular-nums ${
+                  openPage && openPage.title.length > 24 ? 'line-clamp-2 text-lg leading-tight' : 'truncate text-2xl xl:text-3xl'
                 }`}
               >
                 {openPage ? openPage.title : activeNav.label}
@@ -1449,34 +1526,28 @@ function MainApp() {
                   Не отправлено: {offlineCount}
                 </button>
               )}
-              {role !== 'home' && (
-                <button
-                  type="button"
-                  onClick={() => setCommandOpen(true)}
-                  aria-label="Быстрый поиск"
-                  title={hasPhysicalKeyboard() ? 'Быстрый поиск и команды (Ctrl+K)' : 'Быстрый поиск'}
-                  className="h-10 w-[240px] xl:w-[300px] rounded-[12px] bg-surface px-3 flex items-center gap-2 text-[14px] text-faint cursor-pointer t-search-field"
-                >
-                  <Search className="h-4 w-4 text-muted" />
-                  <span className="flex-1 text-left truncate">Товар или накладная</span>
-                  <span className="kbd-chip-light desktop-hotkey">Ctrl+K</span>
+              <QuickSearch desktop showClients={canOpen('office')} onSearch={handleOpenSearch} />
+              {role === 'home' && canOpen('invoice') && (
+                <button type="button" onClick={() => goSection('invoice')} className="t-btn-primary">
+                  <Plus className="size-5" />
+                  Новая продажа
                 </button>
               )}
               {(acc.staff || inApp) && (
                 <div className="relative">
                   <button
                     type="button"
-                    onClick={() => setAccountMenuOpen((v) => !v)}
+                    onClick={toggleAccount}
                     aria-expanded={accountMenuOpen}
                     aria-label={acc.staff ? `Сотрудник: ${acc.staff.name}` : 'Меню'}
-                    className="bar-btn pl-1 pr-3 text-[14px] font-semibold"
+                    className="bar-btn relative z-40 px-1 xl:pr-3 text-sm font-semibold"
                   >
                     {acc.staff ? (
                       <>
                         <span className="h-8 w-8 rounded-full bg-navy text-white text-[13px] font-bold flex items-center justify-center">
                           {staffInitial}
                         </span>
-                        <span className="max-w-[9rem] truncate">{acc.staff.name}</span>
+                        <span className="hidden xl:block max-w-36 truncate">{acc.staff.name}</span>
                       </>
                     ) : (
                       <Ellipsis className="h-5 w-5 ml-2" />
@@ -1486,7 +1557,7 @@ function MainApp() {
                 </div>
               )}
             </div>
-          </div>
+          </HStack>
         </header>
 
         <main
@@ -1515,12 +1586,16 @@ function MainApp() {
                     ref={(el) => {
                       paneRefs.current[i] = el;
                     }}
+                    onScroll={(e) => {
+                      paneScrollsRef.current[item.key] = e.currentTarget.scrollTop;
+                    }}
                     data-pane-idx={i}
                     data-active={isPaneActive ? 'true' : 'false'}
+                    aria-hidden={!isPaneActive || undefined}
                     inert={!isPaneActive || undefined}
                     className="tab-pager-pane"
                   >
-                    <div className="screen-fill w-full max-w-[1600px] mx-auto px-3 sm:px-6 pt-1 pb-[calc(var(--tabbar-clear)+20px)]">
+                    <div className="screen-fill w-full mx-auto px-3 sm:px-6 pt-1 pb-7">
                       {!(isPaneActive && openPage) && (
                         <h1
                           data-pane-title=""
@@ -1557,6 +1632,13 @@ function MainApp() {
                         onOpenRole={handleOpenRole}
                         onScan={handleOpenScan}
                         onSearch={handleOpenSearch}
+                        networkUrls={networkUrls}
+                        androidApp={androidApp}
+                        staffKey={staffKey}
+                        onChangePassword={handleChangePassword}
+                        onChatProfile={handleChatProfile}
+                        onOpenReport={handleOpenReport}
+                        onOpenOrder={handleOpenOrder}
                         onNotify={notify}
                       />
                     </div>
@@ -1576,136 +1658,114 @@ function MainApp() {
                   {role === 'chats' && <ChatBeta className="ml-2 align-middle" />}
                 </h1>
               )}
-              {loading && products.length === 0 ? (
-                <StoreSectionSkeleton role={role} />
-              ) : (
-                <div
-                  key={`${role}-${place.visit}`}
-                  className={
-                    role === 'chats'
-                      ? 'ios-section min-h-0 flex-1'
-                      : inHomeFlow || (place.from === 'home' && !asTab)
-                      ? 'ios-section ios-section-push screen-fill'
-                      : 'ios-section screen-fill'
-                  }
-                >
-                  {role === 'chats' && (
-                    <Suspense fallback={<p className="p-4 text-muted">Загружаем чаты…</p>}>
-                      <ChatsView status={chat} settings={settings} profile={place.start?.view === 'chat-profile'} />
-                    </Suspense>
-                  )}
-                  {(role === 'home' || role === 'invoice' || role === 'products' || role === 'office' || role === 'warehouse' || role === 'receiving') && (
-                    <PagerPaneContent
-                      sectionRole={role}
-                      isActive
-                      start={place.start}
-                      allowedSections={allowedSections}
-                      homeBadges={homeBadges}
-                      orders={orders}
-                      ordersReady={ordersReady}
-                      products={products}
-                      clients={clients}
-                      clientPrices={clientPrices}
-                      settings={settings}
-                      receipts={receipts}
-                      suppliers={suppliers}
-                      online={online}
-                      homeOnline={online && !connectSlow}
-                      quickAddSignal={role === 'invoice' ? quickAddSignal : null}
-                      saleDraft={saleDraft}
-                      onClientsChanged={loadBootstrap}
-                      onProductsChanged={loadBootstrap}
-                      onOrdersChanged={refreshOrders}
-                      onOfflineQueued={handleOfflineQueued}
-                      onOrderSubmitting={handleOrderSubmitting}
-                      onPrintLabels={handlePrintLabels}
-                      onOpenRole={handleOpenRole}
-                      onScan={handleOpenScan}
-                      onSearch={handleOpenSearch}
-                      onNotify={notify}
-                    />
-                  )}
-                  {role === 'labels' && (
-                    <LabelPrintPanel
-                      products={products}
-                      settings={settings}
-                      preselect={labelPreselect}
-                      onNotify={notify}
-                    />
-                  )}
-                  {role === 'stocktake' && (
-                    <StocktakeView
-                      stocktakes={stocktakes}
-                      products={products}
-                      onRefresh={refreshStocktakes}
-                      onRefreshAll={loadBootstrap}
-                      onNotify={notify}
-                    />
-                  )}
-                  {role === 'owner' && (
-                    <ReportsPanel startPeriod={place.start?.period} products={products} orders={orders} settings={settings} onNotify={notify} />
-                  )}
-                  {role === 'cabinet' && (
-                    <CabinetView
-                      start={place.start}
-                      products={products}
-                      orders={orders}
-                      settings={settings}
-                      networkUrls={networkUrls}
-                      androidApp={androidApp}
-                      staffKey={staffKey}
-                      onChangePassword={() => setPasswordOpen(true)}
-                      onChatProfile={acc.staff && acc.access === 'owner' ? () => setRole('chats', {view:'chat-profile'}) : undefined}
-                      onOpenReport={canOpen('owner') ? (period) => setRole('owner', { period }) : undefined}
-                      onOpenOrder={canOpen('office') ? (o) => setRole('office', { orderId: o.id }) : undefined}
-                      onRefreshAll={loadBootstrap}
-                      onNotify={notify}
-                    />
-                  )}
-                </div>
-              )}
+              <div
+                key={`${role}-${place.visit}`}
+                className={
+                  role === 'chats'
+                    ? 'ios-section min-h-0 flex-1'
+                    : !asTab
+                    ? 'ios-section ios-section-push screen-fill'
+                    : 'ios-section screen-fill'
+                }
+              >
+                {role === 'chats' && (
+                  <Suspense fallback={<p className="p-4 text-muted">Загружаем чаты…</p>}>
+                    <ChatsView status={chat} settings={settings} profile={place.start?.view === 'chat-profile'} />
+                  </Suspense>
+                )}
+                {(!pagerMounted || !inTabs) &&
+                  (role === 'home' || role === 'invoice' || role === 'products' || role === 'office' || role === 'warehouse' || role === 'receiving' || role === 'cabinet') && (
+                  <PagerPaneContent
+                    sectionRole={role}
+                    isActive
+                    start={place.start}
+                    allowedSections={allowedSections}
+                    homeBadges={homeBadges}
+                    orders={orders}
+                    ordersReady={ordersReady}
+                    products={products}
+                    clients={clients}
+                    clientPrices={clientPrices}
+                    settings={settings}
+                    receipts={receipts}
+                    suppliers={suppliers}
+                    online={online}
+                    homeOnline={online && !connectSlow}
+                    quickAddSignal={role === 'invoice' ? quickAddSignal : null}
+                    saleDraft={saleDraft}
+                    onClientsChanged={loadBootstrap}
+                    onProductsChanged={loadBootstrap}
+                    onOrdersChanged={refreshOrders}
+                    onOfflineQueued={handleOfflineQueued}
+                    onOrderSubmitting={handleOrderSubmitting}
+                    onPrintLabels={handlePrintLabels}
+                    onOpenRole={handleOpenRole}
+                    onScan={handleOpenScan}
+                    onSearch={handleOpenSearch}
+                    networkUrls={networkUrls}
+                    androidApp={androidApp}
+                    staffKey={staffKey}
+                    onChangePassword={handleChangePassword}
+                    onChatProfile={handleChatProfile}
+                    onOpenReport={handleOpenReport}
+                    onOpenOrder={handleOpenOrder}
+                    onNotify={notify}
+                  />
+                )}
+                {role === 'labels' && (
+                  <LabelPrintPanel
+                    products={products}
+                    settings={settings}
+                    preselect={labelPreselect}
+                    onNotify={notify}
+                  />
+                )}
+                {role === 'stocktake' && (
+                  <StocktakeView
+                    stocktakes={stocktakes}
+                    products={products}
+                    onRefresh={refreshStocktakes}
+                    onRefreshAll={loadBootstrap}
+                    onNotify={notify}
+                  />
+                )}
+                {role === 'owner' && (
+                  <ReportsPanel startPeriod={place.start?.period} products={products} orders={orders} settings={settings} onNotify={notify} />
+                )}
+              </div>
             </>
           )}
         </main>
       </div>
 
-      {!chatOpen && <>
-      {/* Под капсулой список мягко растворяется в фоне, как в iOS: края строк и кнопок не торчат из-под меню */}
-      <div
-        aria-hidden="true"
-        data-ios-dock=""
-        className="lg:hidden fixed inset-x-0 bottom-0 z-[15] h-[calc(var(--tabbar-clear)+8px)] pointer-events-none bg-gradient-to-t from-fill from-80% to-transparent"
-      />
-      {/* Нижнее меню — плавающая стеклянная капсула как в Telegram. Мягкая акцентная подложка синхронна со свайпом */}
-      <nav
-        ref={navRef}
-        aria-label="Разделы"
-        data-ios-dock=""
-        className={`tabbar lg:hidden fixed z-30 left-3 right-3 sm:left-0 sm:right-0 sm:mx-auto sm:max-w-[520px] bottom-[calc(8px+env(safe-area-inset-bottom,0px))] h-16 rounded-[24px] grid ${TAB_COLS[tabCount] || 'grid-cols-5'}`}
-      >
-        <span ref={pillRef} aria-hidden="true" className={`tabbar-pill ${PILL_WIDTH[tabCount] || 'w-1/5'}`}>
-          {/* Концентрический отступ 6 px внутри капсулы 24 px -> радиус 18 px */}
-          <span className="tabbar-pill-inner absolute inset-y-0 inset-x-[6px] max-[340px]:inset-x-1 rounded-[18px]" />
-        </span>
-        {tabItems.map((item, i) => (
-          <Fragment key={item.key}>
-            {scanTab && i === scanAt && scanButton}
-            <TabButton
-              tabIdx={i}
-              section={item.key}
-              icon={item.icon}
-              label={item.shortLabel}
-              badge={item.key === 'home' ? (role === 'home' ? undefined : hiddenBadge || undefined) : item.badge}
-              active={i === activeIdx}
-              current={asTab ? role === item.key : item.key === 'home'}
-              onClick={() => goSection(item.key)}
-            />
-          </Fragment>
-        ))}
-        {scanTab && tabItems.length <= scanAt && scanButton}
-      </nav>
-
-      </>}
+      {!chatOpen && (
+        <nav
+          ref={navRef}
+          aria-label="Разделы"
+          data-ios-dock=""
+          className={`tabbar lg:hidden fixed z-30 inset-x-0 bottom-0 grid ${TAB_COLS[tabCount] || 'grid-cols-5'}`}
+        >
+          <span ref={pillRef} aria-hidden="true" className={`tabbar-pill ${PILL_WIDTH[tabCount] || 'w-1/5'}`}>
+            <HStack as="span" className="tabbar-pill-inner absolute inset-y-0 inset-x-1 rounded-full" />
+          </span>
+          {tabItems.map((item, i) => (
+            <Fragment key={item.key}>
+              {scanTab && i === scanAt && scanButton}
+              <TabButton
+                tabIdx={i}
+                section={item.key}
+                icon={item.icon}
+                label={item.shortLabel}
+                badge={item.key === 'home' ? hiddenBadge || undefined : item.badge}
+                active={i === activeIdx}
+                current={asTab ? role === item.key : item.key === 'home'}
+                onClick={() => goSection(item.key)}
+              />
+            </Fragment>
+          ))}
+          {scanTab && tabItems.length <= scanAt && scanButton}
+        </nav>
+      )}
       {/* 21st.dev Global Command Palette (Ctrl+K) */}
       {acc.staff && (
         <PasswordModal
@@ -1724,7 +1784,7 @@ function MainApp() {
 
       <CommandPalette
         open={commandOpen}
-        onOpenChange={setCommandOpen}
+        onOpenChange={changeSearch}
         products={products}
         orders={orders}
         clients={clients}
@@ -1801,53 +1861,55 @@ function MainApp() {
         </button>
       )}
 
-      {/* Уведомления-баннеры, как в iOS */}
-      <div
-        aria-live="polite"
-        // На телефоне при открытой приёмке или накладной — под шапкой: «Назад» должна оставаться под рукой
-        className={`fixed left-1/2 -translate-x-1/2 sm:left-auto sm:right-4 sm:translate-x-0 z-50 space-y-2 w-[min(92vw,380px)] lg:w-[420px] pointer-events-none sm:top-[calc(0.5rem+env(safe-area-inset-top,0px))] ${
-          openPage ? 'max-sm:top-[calc(56px+env(safe-area-inset-top,0px))]' : 'max-sm:top-[calc(0.5rem+env(safe-area-inset-top,0px))]'
-        }`}
-      >
-        {toasts.map((t) => {
-          return (
-            <div
-              key={t.id}
-              onClick={() => dismissToast(t.id)}
-              className={`${t.leaving ? 'toast-lift pointer-events-none' : 'toast-drop pointer-events-auto'} cursor-pointer toast-card rounded-[18px] px-4 py-3 flex items-start gap-3 shadow-[0_8px_30px_rgba(0,0,0,0.12)] ${
-                t.type === 'error' ? 'ring-1 ring-danger-line' : ''
-              }`}
-            >
-              <ToastIcon key={t.turn} type={t.type} undoMs={t.action && UNDO_MS} />
-              <div className="min-w-0 flex-1">
-                <div className="text-[15px] font-semibold text-ink">{t.title}</div>
-                {t.detail && <div className="text-[13px] text-muted mt-0.5 break-words">{t.detail}</div>}
-              </div>
-              {t.action && (
+      {/* Уведомления-баннеры через портал в body, чтобы быть поверх полноэкранного ScreenStack */}
+      {createPortal(
+        <div
+          aria-live="polite"
+          className={`fixed left-1/2 -translate-x-1/2 sm:left-auto sm:right-4 sm:translate-x-0 z-[70] space-y-2 w-[min(92vw,380px)] lg:w-[420px] pointer-events-none sm:top-[calc(0.5rem+env(safe-area-inset-top,0px))] ${
+            openPage ? 'max-sm:top-[calc(56px+env(safe-area-inset-top,0px))]' : 'max-sm:top-[calc(0.5rem+env(safe-area-inset-top,0px))]'
+          }`}
+        >
+          {toasts.map((t) => {
+            return (
+              <div
+                key={t.id}
+                onClick={() => dismissToast(t.id)}
+                className={`${t.leaving ? 'toast-lift pointer-events-none' : 'toast-drop pointer-events-auto'} cursor-pointer toast-card rounded-[18px] px-4 py-3 flex items-start gap-3 shadow-[0_8px_30px_rgba(0,0,0,0.12)] ${
+                  t.type === 'error' ? 'ring-1 ring-danger-line' : ''
+                }`}
+              >
+                <ToastIcon key={t.turn} type={t.type} undoMs={t.action && UNDO_MS} />
+                <div className="min-w-0 flex-1">
+                  <div className="text-[15px] font-semibold text-ink">{t.title}</div>
+                  {t.detail && <div className="text-[13px] text-muted mt-0.5 break-words">{t.detail}</div>}
+                </div>
+                {t.action && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      t.action?.run();
+                      dismissToast(t.id);
+                    }}
+                    className="-my-1.5 min-h-11 shrink-0 cursor-pointer rounded-full bg-accent-soft px-3.5 text-[14px] font-semibold text-accent active:bg-accent-soft-2"
+                  >
+                    {t.action.label}
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    t.action?.run();
-                    dismissToast(t.id);
-                  }}
-                  className="-my-1.5 min-h-11 shrink-0 cursor-pointer rounded-full bg-accent-soft px-3.5 text-[14px] font-semibold text-accent active:bg-accent-soft-2"
+                  aria-label="Скрыть уведомление"
+                  onClick={() => dismissToast(t.id)}
+                  className="h-11 w-11 -mr-2.5 -my-2 shrink-0 rounded-full text-muted hover:bg-black/5 flex items-center justify-center cursor-pointer"
                 >
-                  {t.action.label}
+                  <X className="h-4 w-4" />
                 </button>
-              )}
-              <button
-                type="button"
-                aria-label="Скрыть уведомление"
-                onClick={() => dismissToast(t.id)}
-                className="h-11 w-11 -mr-2.5 -my-2 shrink-0 rounded-full text-muted hover:bg-black/5 flex items-center justify-center cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          );
-        })}
-      </div>
+              </div>
+            );
+          })}
+        </div>,
+        document.body
+      )}
     </div>
   );
 }
@@ -1879,7 +1941,7 @@ function TabButton({
       data-tab-idx={tabIdx}
       aria-current={current ? 'page' : undefined}
       onClick={onClick}
-      className={`tab-press relative z-10 h-16 flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold cursor-pointer min-w-0 ${
+      className={`tab-press relative z-10 h-16 flex flex-col items-center justify-center gap-1 font-semibold cursor-pointer min-w-0 ${
         active ? 'text-accent' : 'text-muted'
       }`}
     >
@@ -1888,13 +1950,14 @@ function TabButton({
         {badge !== undefined && (
           <span
             key={badge}
-            className="badge-pop absolute -top-1.5 left-[calc(100%-6px)] min-w-[17px] h-[17px] px-1 rounded-full text-[10px] leading-none font-bold tabular-nums flex items-center justify-center bg-accent text-white ring-2 ring-white"
+            // «99+» шире: ближе к значку, иначе у крайней вкладки уходит за экран
+            className={`badge-pop tab-count absolute -top-1.5 ${badge > 99 ? 'left-2' : 'left-4'} min-w-4 h-4 px-1 rounded-full text-xs leading-none font-bold tabular-nums flex items-center justify-center bg-count text-white ring-2 ring-surface`}
           >
             {badge > 99 ? '99+' : badge}
           </span>
         )}
       </span>
-      <span className="truncate max-w-full px-1 leading-tight">{label}</span>
+      <span className="tab-caption truncate max-w-full px-1 leading-tight">{label}</span>
     </button>
   );
 }

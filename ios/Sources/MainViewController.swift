@@ -3,12 +3,12 @@ import UIKit
 import WebKit
 
 /// Программа Tarmaq с компьютера на весь экран
-final class MainViewController: UIViewController {
+final class MainViewController: UIViewController, UIScrollViewDelegate {
     private var webView: WKWebView!
+    private var keyboardHeight: CGFloat = 0
     private let status = StatusModel()
     private let haptics = Haptics()
     private var statusHost: UIHostingController<StatusView>!
-    private var progressObservation: NSKeyValueObservation?
     private var retryTimer: Timer?
     private var probing = false
     private var server: String?
@@ -52,22 +52,54 @@ final class MainViewController: UIViewController {
         webView.isOpaque = false
         webView.backgroundColor = .tarmaqFill
         webView.allowsLinkPreview = false
+        // Свайп «Назад» целиком ведёт React (ScreenStack): отключаем системный жест истории WKWebView,
+        // чтобы не срабатывали два жеста и две анимации одновременно
+        webView.allowsBackForwardNavigationGestures = false
         // Вырез и полоску «домой» учитывает сама страница (safe-area)
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.scrollView.bounces = false
+        webView.scrollView.isScrollEnabled = false
+        webView.scrollView.delegate = self
+        #if DEBUG
+        if #available(iOS 16.4, *) { webView.isInspectable = true }
+        #endif
         fill(webView)
-        progressObservation = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] view, _ in
-            let value = view.estimatedProgress
-            Task { @MainActor [weak self] in
-                self?.status.webProgress = value
+        for name in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillHideNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged(_:)), name: name, object: nil)
+        }
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === webView.scrollView, scrollView.contentOffset != .zero else { return }
+        scrollView.setContentOffset(.zero, animated: false)
+    }
+
+    @objc private func keyboardChanged(_ note: Notification) {
+        guard let window = webView.window else { return }
+        if let screen = note.object as? UIScreen, screen !== window.screen { return }
+        let info = note.userInfo
+        var height: CGFloat = 0
+        if note.name != UIResponder.keyboardWillHideNotification,
+           let frame = info?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {
+            // Конечная рамка клавиатуры вместе с системной панелью в координатах WebView.
+            let local = webView.convert(frame, from: window.screen.coordinateSpace)
+            if local.maxY >= webView.bounds.maxY {
+                height = webView.bounds.intersection(local).height
             }
         }
+        guard height != keyboardHeight else { return }
+        keyboardHeight = height
+        let seconds = info?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0
+        sendKeyboard(duration: seconds * 1000)
+    }
 
-        // Кнопки «Назад» у iPhone нет: её заменяет привычный жест от левого края
-        let edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(edgeSwipe(_:)))
-        edge.edges = .left
-        webView.addGestureRecognizer(edge)
-        webView.scrollView.panGestureRecognizer.require(toFail: edge)
+    private func sendKeyboard(duration: Double) {
+        // При initial-scale=1 единица UIKit соответствует одному CSS-пикселю.
+        webView.evaluateJavaScript("""
+            window.dispatchEvent(new CustomEvent('tarmaq:keyboard', {
+                detail: {height: \(keyboardHeight), duration: \(duration)}
+            })); void 0;
+            """, completionHandler: nil)
     }
 
     private func buildStatus() {
@@ -93,30 +125,6 @@ final class MainViewController: UIViewController {
         ])
     }
 
-    @objc private func edgeSwipe(_ gesture: UIScreenEdgePanGestureRecognizer) {
-        let distance = gesture.translation(in: view).x
-        let width = max(1, view.bounds.width)
-        let progress = min(1, max(0, distance / width))
-        let velocity = gesture.velocity(in: view).x / width
-        let phase: String
-        switch gesture.state {
-        case .began: phase = "start"
-        case .changed: phase = "move"
-        case .ended:
-            // Как при касании внутри страницы: полпути или уверенный взмах вправо.
-            let finish = velocity > -0.3 && (progress >= 0.5 || (progress >= 0.18 && velocity > 1.3))
-            phase = finish ? "finish" : "cancel"
-        case .cancelled, .failed: phase = "cancel"
-        default: return
-        }
-        // Старый сервер понимает только завершённый жест.
-        run("""
-            const app = window.__tarmaqNative;
-            if (app?.edgeBack) app.edgeBack(phase, progress, velocity);
-            else if (phase === 'finish') app?.back();
-            """, ["phase": phase, "progress": progress, "velocity": velocity])
-    }
-
     // MARK: Связь с программой
 
     private func open(_ address: String) {
@@ -130,7 +138,7 @@ final class MainViewController: UIViewController {
     private func reload() {
         guard let server, let url = URL(string: server + "/") else { return showConnect() }
         stopRetry()
-        status.beginConnecting()
+        status.phase = .connecting
         statusHost.view.isHidden = false
         webView.load(URLRequest(url: url, cachePolicy: .useProtocolCachePolicy, timeoutInterval: 10))
     }
@@ -354,6 +362,10 @@ extension MainViewController: WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        #if DEBUG
+        webView.evaluateJavaScript("document.documentElement.dataset.keyboardDebug='true'", completionHandler: nil)
+        #endif
+        sendKeyboard(duration: 0)
         stopRetry()
         statusHost.view.isHidden = true
     }

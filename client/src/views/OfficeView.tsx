@@ -1,8 +1,11 @@
+import { SectionSearch } from '../components/SectionSearch';
+import { SectionEmptyArt, SectionHero, SectionSummary } from '../components/SectionHero';
+import { flushSync } from 'react-dom';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { useFreshKeys } from '../hooks/useFreshKeys';
 import { OrderPayBadge, PayIcon, payIconModeOfMethod } from '../components/PayIcon';
-import { ChevronRight, Plus, Printer, Search } from 'lucide-react';
+import { ChevronRight, Plus, Printer } from 'lucide-react';
 import type { Client, ClientPrice, DebtTransaction, Order, OrderItem, Product, SectionStart, Settings } from '../types';
 import {
   apiFetch,
@@ -15,6 +18,7 @@ import {
   orderVersion,
   passUrl,
   paymentMethodLabel,
+  plural,
   productLabel,
   whenInline,
   showName
@@ -133,7 +137,7 @@ export function OfficeView({
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (isActive && hasPhysicalKeyboard()) searchRef.current?.focus();
+    if (isActive && hasPhysicalKeyboard()) searchRef.current?.focus({ preventScroll: true });
   }, [tab, isActive]);
 
   useHotkeys(
@@ -222,7 +226,8 @@ export function OfficeView({
 
   /** Нажали на показатель: накладные этого вида; ещё раз — снова все */
   const toggleOrders = (filter: StatusFilter) => {
-    setStatusFilter(tab === 'orders' && statusFilter === filter ? 'all' : filter);
+    setSearch('');
+    setStatusFilter(!search && tab === 'orders' && statusFilter === filter ? 'all' : filter);
     setTab('orders');
   };
 
@@ -309,14 +314,14 @@ export function OfficeView({
   };
 
   const pickChoice = (choice: PayChoice) => {
-    setPayChoice(choice);
-    if (choice === 'partial') setTimeout(() => partialRef.current?.focus(), 0);
+    flushSync(() => setPayChoice(choice));
+    if (choice === 'partial') partialRef.current?.focus({ preventScroll: true });
   };
 
   const confirmPayment = async () => {
     if (!order || !payChoice || savingPayment) return;
     if (payChoice === 'partial' && !partialValid) {
-      partialRef.current?.focus();
+      partialRef.current?.focus({ preventScroll: true });
       return;
     }
     const wasUnpaid = order.payment_status === 'unpaid';
@@ -468,46 +473,60 @@ export function OfficeView({
     return tokens.length ? products.filter((p) => matchesProduct(p, tokens)) : products;
   }, [products, priceSearch, pricesClient]);
 
+  const debtSelected = !search && tab === 'clients' && onlyDebtors;
   const orderClient = order?.client_id ? clients.find((c) => c.id === order.client_id) ?? null : null;
 
   return (
     <div className="space-y-3">
       {/* Число и есть фильтр: нажали — в списке ровно эти накладные или клиенты */}
-      <div className="kpi-strip grid-cols-2 lg:grid-cols-4">
-        <KpiCard
-          label="Ждут оплаты"
-          value={String(kpis.waiting)}
-          hint="Склад пока не выдаст"
-          tone={kpis.waiting > 0 ? 'warning' : 'default'}
-          selected={tab === 'orders' && statusFilter === 'new'}
-          onClick={() => toggleOrders('new')}
-        />
-        <KpiCard
-          label="К выдаче"
-          value={String(kpis.ready)}
-          hint="Оплачены, ждут склад"
-          selected={tab === 'orders' && statusFilter === 'ready'}
-          onClick={() => toggleOrders('ready')}
-        />
-        <KpiCard
-          label="Принято сегодня"
-          value={formatTenge(kpis.paidToday)}
-          hint="Наличные, Kaspi и карта"
-          selected={tab === 'orders' && statusFilter === 'today'}
-          onClick={() => toggleOrders('today')}
-        />
-        <KpiCard
-          label="Долг клиентов"
-          value={formatTenge(kpis.totalDebt)}
-          hint={kpis.debtors > 0 ? `Должников: ${kpis.debtors}` : 'Никто не должен'}
-          tone={kpis.totalDebt > 0 ? 'danger' : 'default'}
-          selected={tab === 'clients' && onlyDebtors}
-          onClick={() => {
-            setOnlyDebtors(!(tab === 'clients' && onlyDebtors));
-            setTab('clients');
+      <SectionSummary>
+        <SectionHero
+          main={{
+            label: 'Заказы',
+            value: orders.length,
+            hint: 'Показать все накладные',
+            onClick: () => toggleOrders('all')
           }}
+          caption={plural(orders.length, 'накладная', 'накладные', 'накладных')}
+          illustration={{ src: '/brand/orders.webp', width: 720, height: 480 }}
+          metrics={[
+            {
+              label: 'Ждут оплаты',
+              value: kpis.waiting,
+              hint: 'Склад пока не выдаст',
+              selected: !search && tab === 'orders' && statusFilter === 'new',
+              onClick: () => toggleOrders('new')
+            },
+            {
+              label: 'К выдаче',
+              value: kpis.ready,
+              hint: 'Оплачены, ждут склад',
+              selected: !search && tab === 'orders' && statusFilter === 'ready',
+              onClick: () => toggleOrders('ready')
+            }
+          ]}
         />
-      </div>
+        <section className="kpi-strip grid-cols-2 lg:grid-cols-1">
+          <KpiCard
+            label="Принято сегодня"
+            value={formatTenge(kpis.paidToday)}
+            hint="Наличные, Kaspi и карта"
+            selected={!search && tab === 'orders' && statusFilter === 'today'}
+            onClick={() => toggleOrders('today')}
+          />
+          <KpiCard
+            label="Долг клиентов"
+            value={formatTenge(kpis.totalDebt)}
+            hint={kpis.debtors > 0 ? `Должников: ${kpis.debtors}` : 'Никто не должен'}
+            selected={debtSelected}
+            onClick={() => {
+              setSearch('');
+              setOnlyDebtors(!debtSelected);
+              setTab('clients');
+            }}
+          />
+        </section>
+      </SectionSummary>
 
       <div className="t-toolbar @container">
         <div className="max-sm:w-full">
@@ -526,19 +545,16 @@ export function OfficeView({
           </SegmentedControl>
         </div>
 
-        <div className="relative flex-1 min-w-0 sm:min-w-52">
-          <Search className="@max-xs:hidden h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            ref={searchRef}
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            onKeyDown={handleSearchKeyDown}
-            aria-label={tab === 'orders' ? 'Поиск накладной' : 'Поиск клиента'}
-            placeholder={isPhone ? 'Поиск' : tab === 'orders' ? 'Номер или клиент' : 'Имя или телефон'}
-            className="t-input w-full @xs:!pl-9"
-          />
-        </div>
+        <SectionSearch
+          active={isActive}
+          inputRef={searchRef}
+          label={tab === 'orders' ? 'Поиск накладной' : 'Поиск клиента'}
+          placeholder={isPhone ? 'Поиск' : tab === 'orders' ? 'Номер или клиент' : 'Имя или телефон'}
+          hints={tab === 'orders' ? ['Номер', 'Клиент'] : ['Имя', 'Телефон']}
+          value={search}
+          onChange={setSearch}
+          onKeyDown={handleSearchKeyDown}
+        />
 
         {tab === 'orders' ? (
           <Select<StatusFilter>
@@ -546,8 +562,10 @@ export function OfficeView({
             title="Какие накладные показать"
             value={statusFilter}
             onChange={setStatusFilter}
-            className="w-44 sm:w-48"
-            options={[...STATUS_FILTERS]}
+            className="w-1/2 sm:w-48"
+            options={STATUS_FILTERS.map(option => isPhone && option.value === 'all'
+              ? { ...option, label: 'Все статусы' }
+              : option)}
           />
         ) : (
           <>
@@ -597,11 +615,12 @@ export function OfficeView({
                   <tr>
                     <td colSpan={8} className="!p-0">
                       <EmptyState
+                        art={!search.trim() && <SectionEmptyArt />}
                         title={
                           search.trim()
                             ? 'Накладные по запросу не найдены'
                             : orders.length === 0
-                            ? 'Накладных пока нет'
+                            ? 'Заказов пока нет'
                             : 'В этом статусе накладных нет'
                         }
                         hint={
@@ -1265,20 +1284,22 @@ export function OfficeView({
         subtitle={pricesClient ? `${pricesClient.name}, ${pricesClient.price_tier === 'bulk' ? 'крупный опт' : 'опт'}` : undefined}
         maxWidthClass="max-w-xl"
         onClose={() => setPricesClient(null)}
+        onEscape={() => {
+          if (!priceSearch) return false;
+          setPriceSearch('');
+          return true;
+        }}
       >
         {pricesClient && (
           <div className="form-stack">
-            <div className="relative">
-              <Search className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="search"
-                value={priceSearch}
-                onChange={(e) => setPriceSearch(e.target.value)}
-                placeholder="Название или код"
-                aria-label="Найти товар"
-                className="t-input w-full !pl-9 !bg-white"
-              />
-            </div>
+            <SectionSearch
+              label="Найти товар"
+              placeholder="Название или код"
+              value={priceSearch}
+              onChange={setPriceSearch}
+              className="flex-none"
+              inputClassName="bg-surface!"
+            />
             <FormGroup note="Впишите цену, и она сохранится сразу. Если поле пустое, берётся цена из прайса.">
               {visiblePriceProducts.map((p) => {
                 const base = pricesClient.price_tier === 'bulk' ? p.bulk_price : p.wholesale_price;

@@ -1,3 +1,4 @@
+import { SectionHero, SectionSummary } from '../components/SectionHero';
 import { useEffect, useState } from 'react';
 import { HStack } from '@astryxdesign/core/HStack';
 import { List, ListItem } from '@astryxdesign/core/List';
@@ -10,7 +11,7 @@ import { Problems, StocktakeCount } from '../components/StocktakeCount';
 import { signedTenge, StartSheet } from '../components/StocktakeSheets';
 import { InlineListSkeleton } from '../components/StoreSkeleton';
 import { EmptyState, useIsPhone } from '../components/ui';
-import { whenInline } from '../lib/api';
+import { plural, whenInline } from '../lib/api';
 import { useAccess } from '../lib/auth';
 import { useShellPage } from '../lib/back';
 import { feedbackError } from '../lib/feedback';
@@ -103,6 +104,7 @@ export function StocktakeView({
   }
 
   const active = stocktakes.find(isActive);
+  const inStock = active ? 0 : products.filter(p => p.stock > 0).length;
   const past = stocktakes.filter((s) => !isActive(s));
   const action = active
     ? { label: active.status === 'open' ? 'Продолжить' : acc.canPrice ? 'Сверить и провести' : 'Открыть', onClick: () => open(active) }
@@ -116,24 +118,42 @@ export function StocktakeView({
   return (
     <VStack className="screen-fill" gap={3}>
       <Problems />
-      <section className="t-panel p-4 sm:p-5">
-        <VStack gap={4}>
-          {active ? (
-            <ActiveSummary stocktake={active} />
-          ) : (
-            <VStack className="max-w-2xl" gap={1}>
-              <Text as="h2" className="text-xl font-bold tracking-tight text-ink">
-                Сверьте полки с программой
-              </Text>
-              <Text className="text-base text-muted">
-                Отсканируйте всё, что стоит на полках. Программа сравнит с остатками и покажет, чего не хватает и что лишнее. Продавать и
-                принимать товар в это время можно.
-              </Text>
-            </VStack>
-          )}
-          {!isPhone && <HStack>{button('')}</HStack>}
-        </VStack>
-      </section>
+      <SectionSummary>
+        <SectionHero
+          main={active
+            ? { label: 'Учтено', value: active.totals.counted, onClick: action.onClick }
+            : { label: 'Каталог', value: products.length }}
+          caption={active
+            ? `из ${num(active.totals.counted + active.uncounted)}`
+            : plural(products.length, 'товар', 'товара', 'товаров')}
+          illustration={{ src: '/brand/stocktake.webp', width: 720, height: 480 }}
+          metrics={active ? [
+            { label: 'Осталось', value: active.uncounted },
+            { label: 'Расхождения', value: active.totals.short_count + active.totals.over_count }
+          ] : [
+            { label: 'В наличии', value: inStock },
+            { label: 'Без остатка', value: products.length - inStock }
+          ]}
+        />
+        <section className="t-panel p-4 sm:p-5">
+          <VStack gap={4}>
+            {active ? (
+              <ActiveSummary stocktake={active} />
+            ) : (
+              <VStack className="max-w-2xl" gap={1}>
+                <Text as="h2" className="text-xl font-bold tracking-tight text-ink">
+                  Сверьте полки с программой
+                </Text>
+                <Text className="text-base text-muted">
+                  Отсканируйте всё, что стоит на полках. Программа сравнит с остатками и покажет, чего не хватает и что лишнее. Продавать и
+                  принимать товар в это время можно.
+                </Text>
+              </VStack>
+            )}
+            {!isPhone && <HStack>{button('')}</HStack>}
+          </VStack>
+        </section>
+      </SectionSummary>
 
       {past.length > 0 && (
         <VStack gap={2}>

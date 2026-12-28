@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Package } from 'lucide-react';
 import { showName } from '../lib/api';
 import { feedbackError } from '../lib/feedback';
@@ -153,14 +154,14 @@ function ChoiceHost() {
     }
   );
   useEffect(() => {
-    if (req) firstRef.current?.focus();
+    if (req) firstRef.current?.focus({ preventScroll: true });
   }, [req]);
 
   if (!req) return null;
 
-  return (
+  return createPortal(
     <div
-      className="kb-fit fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/35 sm:backdrop-blur-[2px] sm:p-6 ios-backdrop"
+      className="sheet-backdrop fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/35 sm:backdrop-blur-[2px] sm:p-6 ios-backdrop"
       onClick={() => finish(null)}
       role="presentation"
     >
@@ -207,7 +208,8 @@ function ChoiceHost() {
           Отмена
         </button>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
@@ -230,16 +232,16 @@ export function ConfirmHost() {
 
   useQuestionKeys(Boolean(pending), () => finish(false));
   useEffect(() => {
-    if (pending) cancelRef.current?.focus();
+    if (pending) cancelRef.current?.focus({ preventScroll: true });
   }, [pending]);
 
   if (!pending) return <><ChoiceHost /></>;
 
-  return (
+  return createPortal(
     <>
     <ChoiceHost />
     <div
-      className="kb-fit fixed inset-0 z-[80] flex items-center justify-center bg-black/35 backdrop-blur-[2px] p-6"
+      className="sheet-backdrop fixed inset-0 z-[80] flex items-center justify-center bg-black/35 backdrop-blur-[2px] p-6"
       onClick={() => finish(false)}
       role="presentation"
     >
@@ -275,6 +277,7 @@ export function ConfirmHost() {
         </div>
       </div>
     </div>
-    </>
+    </>,
+    document.body
   );
 }

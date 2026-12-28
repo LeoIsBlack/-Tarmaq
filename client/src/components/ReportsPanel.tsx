@@ -1,6 +1,9 @@
+import { SectionSearch } from './SectionSearch';
+import { SectionEmptyArt, SectionHero, SectionSummary } from './SectionHero';
+import { activeScroll } from '../lib/keyboard';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
-import { ChevronRight, Search } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import type { Order, Product, ReportPeriod, ReportSummary, Settings } from '../types';
 import { apiFetch, formatTenge, formatWhen, goodsCount, lowStockLimit, paymentMethodLabel, plural, whenInline, showName } from '../lib/api';
 import { formatPhone } from '../lib/auth';
@@ -164,7 +167,7 @@ export function ReportsPanel({
     if (isPhone && section === 'overview' && next !== 'overview') captureIosPage('owner');
     setStartFilter(filter);
     setSection(next);
-    if (!isPhone) window.scrollTo(0, 0);
+    if (!isPhone) activeScroll().scrollTo(0, 0);
   };
 
   const label = REPORTS.find((r) => r.key === section)!.label;
@@ -195,6 +198,11 @@ export function ReportsPanel({
 
   return (
     <div className="space-y-3">
+      {isPhone && !inside && shown && (
+        <section aria-busy={Boolean(stale)} inert={Boolean(stale)} className={stale ? 'opacity-55' : ''}>
+          <SalesHero sum={shown.sum} onOpen={open} />
+        </section>
+      )}
       <div className="t-toolbar">
         <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
           <div className="min-w-0 max-w-full max-sm:flex-1">
@@ -392,16 +400,13 @@ function useSheet(source: SourceRef, title: string, rows: () => SheetRow[], acti
 
 function SearchField({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) {
   return (
-    <label className="relative min-w-0 flex-1 sm:max-w-sm">
-      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-      <input
-        value={value}
-        onChange={(e) => onChange(e.target.value.slice(0, 80))}
-        placeholder={placeholder}
-        aria-label={placeholder}
-        className="t-input w-full !pl-9"
-      />
-    </label>
+    <SectionSearch
+      label={placeholder}
+      placeholder={placeholder}
+      value={value}
+      onChange={next => onChange(next.slice(0, 80))}
+      className="sm:max-w-sm"
+    />
   );
 }
 
@@ -433,6 +438,21 @@ const nothing = (query: string, otherwise: string, onReset?: () => void): ReactN
 
 /* ───── Сводка ───── */
 
+function SalesHero({ sum, onOpen }: { sum: ReportSummary; onOpen: (tab: ReportTab) => void }) {
+  return (
+    <SectionHero
+      main={{ label: 'Продажи', value: sum.ordersCount, onClick: () => onOpen('sales') }}
+      caption={plural(sum.ordersCount, 'накладная', 'накладные', 'накладных')}
+      illustration={{ src: '/brand/reports.webp', width: 720, height: 480 }}
+      stackMetrics
+      metrics={[
+        { label: 'Оборот', value: formatTenge(sum.totalRevenue), onClick: () => onOpen('sales') },
+        { label: 'Получено', value: formatTenge(sum.totalPaid), hint: 'Наличные, Kaspi, карта', onClick: () => onOpen('money') }
+      ]}
+    />
+  );
+}
+
 function Overview({
   data,
   clients,
@@ -462,43 +482,36 @@ function Overview({
 
   return (
     <>
-      <div className="kpi-strip grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
-        <KpiCard label="Оборот" value={formatTenge(sum.totalRevenue)} hint={`Накладных: ${sum.ordersCount}`} onClick={() => onOpen('sales')} />
-        <KpiCard
-          label="Получено"
-          value={formatTenge(sum.totalPaid)}
-          hint="Наличные, Kaspi, карта"
-          progress={sum.totalRevenue > 0 ? sum.totalPaid / sum.totalRevenue : 0}
-          tone="success"
-          onClick={() => onOpen('money')}
-        />
-        <KpiCard
-          label="Прибыль (оценка)"
-          value={sum.profitSalesCovered ? formatTenge(profit) : '—'}
-          hint={
-            sum.profitSalesCovered && sum.totalRevenue > 0
-              ? `Маржа ${qtyFmt(Math.round((profit / sum.profitSalesCovered) * 100))}%`
-              : 'Укажите закупочные цены'
-          }
-          tone={profit > 0 ? 'success' : profit < 0 ? 'danger' : 'default'}
-          onClick={() => onOpen('sales')}
-        />
-        <KpiCard label="Отпущено в долг" value={formatTenge(sum.totalOrderDebt)} hint="За выбранный период" onClick={() => onOpen('clients', 'credit')} />
-        <KpiCard
-          label="Должны клиенты"
-          value={formatTenge(sum.totalReceivables)}
-          hint="Сейчас, все клиенты"
-          tone={sum.totalReceivables > 0 ? 'danger' : 'default'}
-          onClick={() => onOpen('clients', 'debt')}
-        />
-        <KpiCard
-          label="Долг поставщикам"
-          value={formatTenge(sum.totalSupplierDebt || 0)}
-          hint={`Товара на складе на ${formatTenge(full.warehouseTotals.wholesaleValue)}`}
-          tone={(sum.totalSupplierDebt || 0) > 0 ? 'warning' : 'default'}
-          onClick={() => onOpen('suppliers', (sum.totalSupplierDebt || 0) > 0 ? 'debt' : '')}
-        />
-      </div>
+      <SectionSummary>
+        {!isPhone && <SalesHero sum={sum} onOpen={onOpen} />}
+        <section className="kpi-strip grid-cols-2">
+          <KpiCard
+            label="Прибыль (оценка)"
+            value={sum.profitSalesCovered ? formatTenge(profit) : '—'}
+            hint={
+              sum.profitSalesCovered && sum.totalRevenue > 0
+                ? `Маржа ${qtyFmt(Math.round((profit / sum.profitSalesCovered) * 100))}%`
+                : 'Укажите закупочные цены'
+            }
+            tone={profit > 0 ? 'success' : 'default'}
+            onClick={() => onOpen('sales')}
+          />
+          <KpiCard label="Отпущено в долг" value={formatTenge(sum.totalOrderDebt)} hint="За выбранный период" onClick={() => onOpen('clients', 'credit')} />
+          <KpiCard
+            label="Должны клиенты"
+            value={formatTenge(sum.totalReceivables)}
+            hint="Сейчас, все клиенты"
+            onClick={() => onOpen('clients', 'debt')}
+          />
+          <KpiCard
+            label="Долг поставщикам"
+            value={formatTenge(sum.totalSupplierDebt || 0)}
+            hint={`Товара на складе на ${formatTenge(full.warehouseTotals.wholesaleValue)}`}
+            tone={(sum.totalSupplierDebt || 0) > 0 ? 'warning' : 'default'}
+            onClick={() => onOpen('suppliers', (sum.totalSupplierDebt || 0) > 0 ? 'debt' : '')}
+          />
+        </section>
+      </SectionSummary>
 
       {isPhone && (
         <div>
@@ -549,7 +562,10 @@ function Overview({
             )}
           </div>
           {sum.topProducts.length === 0 ? (
-            <div className="px-5 pb-8 pt-4 text-center text-[15px] text-muted">За этот период продаж нет</div>
+            <div className="px-5 pb-8 pt-4 text-center text-[15px] text-muted">
+              <SectionEmptyArt />
+              За этот период продаж нет
+            </div>
           ) : (
             <table className="t-table">
               <tbody>

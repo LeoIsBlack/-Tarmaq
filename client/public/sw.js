@@ -1,9 +1,9 @@
-const CACHE_NAME = 'tarmaq-shell-v7';
+const CACHE_NAME = 'tarmaq-shell-v12';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(['/', '/manifest.webmanifest', '/icon.svg']).catch(() => {}))
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(['/', '/manifest.webmanifest', '/icon.svg', '/brand/tarmaq-symbol.svg']).catch(() => {}))
   );
 });
 

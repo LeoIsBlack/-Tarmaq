@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Switch } from '@astryxdesign/core/Switch';
@@ -34,7 +35,7 @@ const moveTitle = (m: StockMove) => {
   return [kind, m.ref_number].filter(Boolean).join(' ');
 };
 
-const REASONS = {
+export const STOCK_REASONS = {
   set: [
     { value: 'inventory', label: 'Инвентаризация' },
     { value: 'found', label: 'Излишек' },
@@ -112,6 +113,9 @@ function ProductCard({
   const [extraCode, setExtraCode] = useState('');
   const [extraQty, setExtraQty] = useState('1');
 
+  /** Есть что сохранять: и код, который ввели, но не нажали «Добавить» */
+  const unsaved = changed || Boolean(extraCode.trim());
+
   /** Карточка вместе с кодом, который ввели, но не нажали «Добавить»; null — с кодом что-то не так */
   const withExtraCode = (raw: string): ProductCardDraft | null => {
     const extra = normalizeBarcode(raw);
@@ -174,8 +178,8 @@ function ProductCard({
   const adjustRef = useRef<HTMLInputElement | null>(null);
   const adjustQty = Math.max(0, Math.floor(Number(adjust?.qty) || 0));
   const startAdjust = (mode: 'set' | 'writeoff') => {
-    setAdjust({ mode, qty: mode === 'set' ? String(Math.max(0, stock)) : '1', reason: REASONS[mode][0].value, comment: '' });
-    window.setTimeout(() => adjustRef.current?.focus(), 60);
+    flushSync(() => setAdjust({ mode, qty: mode === 'set' ? String(Math.max(0, stock)) : '1', reason: STOCK_REASONS[mode][0].value, comment: '' }));
+    adjustRef.current?.focus({ preventScroll: true });
   };
   const submitAdjust = async () => {
     if (!adjust || saving) return;
@@ -209,7 +213,7 @@ function ProductCard({
     if (problem) {
       setTab('about');
       onNotify('error', problem.message);
-      if (problem.field === 'name') nameRef.current?.focus();
+      if (problem.field === 'name') nameRef.current?.focus({ preventScroll: true });
       return;
     }
     setSaving(true);
@@ -280,7 +284,7 @@ function ProductCard({
       grouped
       title="Товар"
       maxWidthClass="max-w-xl"
-      dirty={changed || Boolean(adjust)}
+      dirty={unsaved || Boolean(adjust)}
       footer={
         adjust ? (
           <>
@@ -301,10 +305,11 @@ function ProductCard({
         ) : (
           <>
             {!canEdit && <span className="mr-auto text-[13px] text-muted">Только просмотр: нет доступа «Товары и остатки»</span>}
-            <button type="button" onClick={onClose} className={`t-btn-secondary !bg-fill-2 ${canEdit ? 'max-sm:hidden' : ''}`}>
-              {canEdit ? 'Отмена' : 'Закрыть'}
+            {/* Закрыть можно внизу, под большим пальцем: до крестика наверху на телефоне не дотянуться */}
+            <button type="button" onClick={onClose} className="t-btn-secondary !bg-fill-2">
+              {canEdit && unsaved ? 'Отмена' : 'Закрыть'}
             </button>
-            {canEdit && (
+            {canEdit && unsaved && (
               <button type="submit" form="product-card-form" disabled={saving || !draft.name.trim()} className="t-btn-primary">
                 {saving ? 'Сохраняем…' : 'Сохранить'}
               </button>
@@ -543,7 +548,6 @@ function ProductCard({
                       <input
                         id="pc-extra"
                         data-scan
-                        autoFocus
                         inputMode="numeric"
                         value={extraCode}
                         onChange={(e) => setExtraCode(cleanBarcodeInput(e.target.value))}
@@ -708,7 +712,7 @@ function ProductCard({
                       className="w-full"
                       value={adjust.reason}
                       onChange={(v) => setAdjust({ ...adjust, reason: v })}
-                      options={REASONS[adjust.mode]}
+                      options={STOCK_REASONS[adjust.mode]}
                     />
                   </FormRow>
                   <FormRow label="Комментарий" htmlFor="pc-comment">

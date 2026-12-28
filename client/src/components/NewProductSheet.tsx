@@ -91,17 +91,17 @@ function Sheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unitHint, unitTouched]);
 
-  // Курсор — в первом поле, которое ещё нужно заполнить. На телефоне — только в названии, если его не нашли
+  // Пришедший ответ не должен открывать клавиатуру телефона.
   useEffect(() => {
     if (!open) return;
     if (status === 'found') {
-      if (hasPhysicalKeyboard()) priceRef.current?.focus();
+      if (hasPhysicalKeyboard()) priceRef.current?.focus({ preventScroll: true });
     } else if (status === 'unknown' || status === 'offline' || status === 'internal') {
-      if (!nameRef.current?.value) nameRef.current?.focus();
+      if (hasPhysicalKeyboard() && !nameRef.current?.value) nameRef.current?.focus({ preventScroll: true });
     }
   }, [open, status]);
   useEffect(() => {
-    if (open && !code && hasPhysicalKeyboard()) codeRef.current?.focus();
+    if (open && !code && hasPhysicalKeyboard()) codeRef.current?.focus({ preventScroll: true });
     // только при открытии
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -127,8 +127,8 @@ function Sheet({
     const problem = draftProblem(draft);
     if (problem) {
       onNotify('error', problem.message);
-      if (problem.field === 'name') nameRef.current?.focus();
-      if (problem.field === 'price') priceRef.current?.focus();
+      if (problem.field === 'name') nameRef.current?.focus({ preventScroll: true });
+      if (problem.field === 'price') priceRef.current?.focus({ preventScroll: true });
       if (problem.field === 'codes') setRevealMore((x) => x + 1);
       return null;
     }
@@ -184,7 +184,7 @@ function Sheet({
       patch({ box_barcode: scanned });
       onNotify('info', 'Это код коробки', 'Укажите, сколько штук внутри');
       setRevealMore((x) => x + 1);
-      window.setTimeout(() => packRef.current?.focus(), 60);
+      if (hasPhysicalKeyboard()) window.setTimeout(() => packRef.current?.focus({ preventScroll: true }), 60);
     } else if (!onNextScan) {
       onNotify('warning', 'Сначала сохраните этот товар', 'Потом сканируйте следующий');
     } else if ((['wholesale_price', 'purchase_price', 'stock'] as const).every((k) => draft[k] === start[k])) {

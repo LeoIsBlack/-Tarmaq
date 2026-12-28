@@ -1,3 +1,5 @@
+import { SectionSearch } from '../components/SectionSearch';
+import { SectionHero, SectionEmptyArt } from '../components/SectionHero';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Layout, LayoutContent, LayoutPanel } from '@astryxdesign/core/Layout';
 import { Button } from '@astryxdesign/core/Button';
@@ -53,10 +55,24 @@ function Profile({ status, settings, close }: Omit<Props, 'profile'> & { close: 
       setBusy(false);
     }
   }
+  if (!status.info?.configured) {
+    return (
+      <section className="h-full overflow-y-auto px-3 pb-4">
+        <article className="mx-auto max-w-xl">
+          <SectionHero
+            title="Чаты не настроены"
+            subtitle="Tarmaq Chat"
+            illustration={{ src: '/brand/messages.webp', width: 720, height: 480 }}
+            footer={<p className="py-1 text-sm">Укажите адрес сервера Tarmaq Chat на компьютере магазина.</p>}
+          />
+        </article>
+      </section>
+    );
+  }
   return (
     <section className="h-full overflow-y-auto px-3 pb-4">
       <form
-        className="mx-auto flex max-w-md flex-col gap-4 rounded-2xl bg-surface p-5"
+        className="mx-auto flex max-w-md flex-col gap-4 rounded-hero bg-surface p-5"
         onSubmit={(e) => {
           e.preventDefault();
           if (!busy) void submit();
@@ -64,11 +80,7 @@ function Profile({ status, settings, close }: Omit<Props, 'profile'> & { close: 
       >
         <MessagesSquare className="size-9 text-accent" />
         <h2 className="text-xl font-bold text-ink">Профиль компании</h2>
-        {!status.info?.configured ? (
-          <p className="text-muted">
-            Чаты ещё не подключены. Укажите адрес сервера Tarmaq Chat на компьютере магазина.
-          </p>
-        ) : state === 'verified' ? (
+        {state === 'verified' ? (
           <>
             <strong className="flex items-center gap-2">
               {c?.name}
@@ -369,13 +381,13 @@ function Inbox({ company, staffId }: { company: Company; staffId: string }) {
       <header className="space-y-3 px-4 pt-4 pb-2">
         {tab !== 'Партнёры' && (
           <section className="flex items-center gap-2">
-            <TextInput
+            <SectionSearch
               label="Поиск чатов"
-              isLabelHidden
               placeholder="Поиск чатов"
               value={query}
               onChange={setQuery}
-              containerClassName="min-w-0 flex-1"
+              className=""
+              inputClassName="bg-fill!"
             />
             {manager && (
               <Button
@@ -451,6 +463,7 @@ function Inbox({ company, staffId }: { company: Company; staffId: string }) {
         )}
         {tab !== 'Партнёры' && !filtered.length && !error && (
           <section className="space-y-3 p-5 text-center text-muted">
+            {!wide && !loading && !query && <SectionEmptyArt messages />}
             <p>
               {loading
                 ? 'Загружаем переписку…'
@@ -469,7 +482,7 @@ function Inbox({ company, staffId }: { company: Company; staffId: string }) {
     </section>
   );
   return (
-    <section className="h-full overflow-hidden rounded-2xl bg-surface text-ink lg:t-ring">
+    <section className="h-full overflow-hidden rounded-hero bg-surface text-ink lg:t-ring">
       <Layout
         height="fill"
         start={
@@ -491,7 +504,7 @@ function Inbox({ company, staffId }: { company: Company; staffId: string }) {
               />
             ) : wide ? (
               <section className="flex h-full flex-col items-center justify-center gap-3 bg-fill text-muted">
-                <MessagesSquare className="size-12 text-accent" />
+                <SectionEmptyArt messages />
                 <h2 className="text-lg font-semibold text-ink">{company.name}</h2>
                 <p>{rooms.length ? 'Выберите чат слева' : 'Добавьте партнёра, чтобы начать переписку'}</p>
                 {manager && !rooms.length && (

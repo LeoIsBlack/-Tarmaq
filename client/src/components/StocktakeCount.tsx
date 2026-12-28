@@ -1,10 +1,12 @@
+import { SectionSearch } from './SectionSearch';
+import { activeScroll } from '../lib/keyboard';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { HStack } from '@astryxdesign/core/HStack';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
-import { Camera, CheckCircle2, ListChecks, Minus, PackagePlus, Plus, RotateCcw, ScanLine, Search, Trash2, XCircle } from 'lucide-react';
+import { Camera, CheckCircle2, ListChecks, Minus, PackagePlus, Plus, RotateCcw, ScanLine, Trash2, XCircle } from 'lucide-react';
 import type { Product, Stocktake, StocktakeDetails } from '../types';
 import { useBarcodeWedge } from '../hooks/useBarcodeWedge';
 import {
@@ -102,7 +104,7 @@ export function StocktakeCount({ id, ...rest }: CountProps & { id: number }) {
   const status = details?.stocktake.id === id ? details.stocktake.status : null;
   const shownStatus = useRef(status);
   useEffect(() => {
-    if (status && shownStatus.current && status !== shownStatus.current) window.scrollTo(0, 0);
+    if (status && shownStatus.current && status !== shownStatus.current) activeScroll().scrollTo(0, 0);
     if (status) shownStatus.current = status;
   }, [status]);
 
@@ -481,18 +483,15 @@ function Count({ details, products, onRefresh, onRefreshAll, onNotify }: CountPr
 
         <VStack className="pick-list" gap={3}>
           <section className="t-toolbar">
-            <label className="relative min-w-0 flex-1 basis-60">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
-              <input
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                onKeyDown={onSearchKey}
-                aria-label="Найти товар в ревизии"
-                placeholder="Название, полка или код"
-                className="t-input w-full !pl-9"
-              />
-            </label>
+            <SectionSearch
+              label="Найти товар в ревизии"
+              placeholder="Название, полка или код"
+              hints={['Название товара', 'Полка', 'Штрихкод']}
+              value={search}
+              onChange={setSearch}
+              onKeyDown={onSearchKey}
+              className="basis-60"
+            />
             <ScrollTabs className="max-sm:w-full">
               <SegmentedControl
                 label="Какие товары показать"

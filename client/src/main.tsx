@@ -7,18 +7,18 @@ import { InternationalizationProvider } from '@astryxdesign/core/i18n';
 import ruRU from '@astryxdesign/core/locales/ru-RU.generated.js';
 import { tarmaqTheme } from '../themes/tarmaq.js';
 import App from './App';
-import { installBrowserBack } from './lib/back';
-import { installIosSwipe, iosBack } from './lib/iosNavigation';
+import { installIosSwipe } from './lib/iosNavigation';
 import { installKeyboardFit } from './lib/keyboard';
 import { installNativeHooks, isNativeApp } from './lib/native';
 import { installNumericInputBehavior } from './lib/numericInputs';
+import { installRouter } from './lib/router';
 
 // В приложении Tarmaq для Android и ТСД: сканер, печать, файлы и кнопка «Назад» идут через приложение.
 // Офлайн там держит само приложение, сервис-воркер ему не нужен.
 installNativeHooks();
 installKeyboardFit();
 installNumericInputBehavior();
-if (!isNativeApp()) installBrowserBack(() => iosBack());
+installRouter();
 installIosSwipe();
 
 if ('serviceWorker' in navigator && !isNativeApp()) {

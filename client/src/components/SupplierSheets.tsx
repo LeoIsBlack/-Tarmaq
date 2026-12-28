@@ -144,7 +144,6 @@ export function SupplierFormSheet({
           <FormRow label="Название" htmlFor="sf-name">
             <input
               id="sf-name"
-              autoFocus={!supplier}
               value={draft.name}
               maxLength={120}
               onChange={(e) => patch({ name: e.target.value })}
@@ -450,7 +449,6 @@ export function SupplierPaySheet({
               type="number"
               inputMode="numeric"
               min={1}
-              autoFocus
               value={amount}
               onFocus={(e) => e.target.select()}
               onChange={(e) => setAmount(e.target.value)}

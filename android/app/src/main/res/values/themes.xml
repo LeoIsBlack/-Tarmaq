@@ -13,6 +13,11 @@
         <item name="android:windowAnimationStyle">@style/Tarmaq.WindowAnim</item>
     </style>
 
+    <style name="Theme.Tarmaq.Main" parent="Theme.Tarmaq">
+        <item name="android:windowBackground">@color/white</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/launch_symbol</item>
+    </style>
+
     <!-- Переходы между экранами как в iOS: новый выезжает справа, прежний уходит влево и темнеет -->
     <style name="Tarmaq.WindowAnim" parent="@android:style/Animation.Activity">
         <item name="android:activityOpenEnterAnimation">@anim/ios_push_in</item>

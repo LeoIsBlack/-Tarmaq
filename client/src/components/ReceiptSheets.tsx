@@ -289,7 +289,6 @@ export function ReceiptPostSheet({
                 type="number"
                 inputMode="numeric"
                 min={0}
-                autoFocus
                 value={paidNow}
                 onChange={(e) => setPaidNow(e.target.value)}
                 placeholder="0"

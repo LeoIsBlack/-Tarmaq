@@ -1,5 +1,6 @@
+import { SectionSearch } from './SectionSearch';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Package, PackagePlus, Plus, Search } from 'lucide-react';
+import { Package, PackagePlus, Plus } from 'lucide-react';
 import type { Product } from '../types';
 import { formatTenge, goodsCount, hasPhysicalKeyboard, productLabel, showName } from '../lib/api';
 import { feedbackError, feedbackOk } from '../lib/feedback';
@@ -47,7 +48,7 @@ export function CatalogPickerModal({ open, products, inReceipt, onClose, onAdd, 
     setPicked({});
     setNotice(null);
     setScanned(null);
-    if (hasPhysicalKeyboard()) window.setTimeout(() => searchRef.current?.focus(), 50);
+    if (hasPhysicalKeyboard()) searchRef.current?.focus({ preventScroll: true });
   }, [open]);
 
   const categories = useMemo(() => {
@@ -189,32 +190,27 @@ export function CatalogPickerModal({ open, products, inReceipt, onClose, onAdd, 
       <div className="min-h-[52vh]">
         <div className="sticky top-0 z-10 -mx-5 px-5 pb-2 bg-white space-y-2">
           <div className="flex flex-wrap gap-2">
-            <div className="relative min-w-[220px] flex-1">
-              <Search className="h-4 w-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                ref={searchRef}
-                type="search"
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setNotice(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key !== 'Enter') return;
-                  e.preventDefault();
-                  // Штрихкод набрали руками: отмечаем товар и очищаем поле
-                  if (queryIsCode && matchCode(products, normalizeBarcode(trimmedQuery)).length === 1) {
-                    handleCode(trimmedQuery);
-                    setQuery('');
-                  } else if (filtered.length === 1) {
-                    add(filtered[0], 1);
-                  }
-                }}
-                placeholder="Название, бренд или штрихкод"
-                aria-label="Поиск по каталогу"
-                className="t-input w-full !pl-9"
-              />
-            </div>
+            <SectionSearch
+              inputRef={searchRef}
+              label="Поиск по каталогу"
+              placeholder="Название, бренд или штрихкод"
+              value={query}
+              onChange={value => {
+                setQuery(value);
+                setNotice(null);
+              }}
+              onKeyDown={e => {
+                if (e.key !== 'Enter') return;
+                e.preventDefault();
+                if (queryIsCode && matchCode(products, normalizeBarcode(trimmedQuery)).length === 1) {
+                  handleCode(trimmedQuery);
+                  setQuery('');
+                } else if (filtered.length === 1) {
+                  add(filtered[0], 1);
+                }
+              }}
+              className="basis-56"
+            />
             <Select
               ariaLabel="Категория"
               title="Категория"

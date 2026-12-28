@@ -126,7 +126,7 @@ export function sectionsFor(can: (p: Perm) => boolean, signedIn = false): Role[]
   if (can('catalog')) out.push('stocktake');
   if (signedIn && can('chat')) out.push('chats');
   if (can('reports')) out.push('owner');
-  if (can('settings') || can('staff')) out.push('cabinet');
+  out.push('cabinet');
   return out;
 }
 

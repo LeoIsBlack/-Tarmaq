@@ -31,7 +31,7 @@ export function UnknownCodeSheet({
     onFill: (p) => setFound((f) => ({ ...f, ...p }))
   });
   useEffect(() => {
-    if (code) okRef.current?.focus();
+    if (code) okRef.current?.focus({ preventScroll: true });
   }, [code]);
   useFormScan((next) => {
     if (!isSameCode(next, code)) onNextScan(next);

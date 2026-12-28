@@ -1,3 +1,4 @@
+import { activeScroll } from './keyboard';
 /*
   «Назад»: кнопка в шапке, кнопка телефона или ТСД, жест от края экрана, кнопка браузера.
   Сначала закрывается верхнее окно, потом открытая страница раздела (приёмка, накладная на складе),
@@ -33,18 +34,22 @@ const subscribe = (l: () => void) => {
 export const useOpenPage = () => useSyncExternalStore(subscribe, topPage);
 
 // Где остановились в списке: вернулись со страницы — список на том же месте
-let lastScroll = 0;
-if (typeof window !== 'undefined') {
-  window.addEventListener(
-    'scroll',
-    () => {
-      lastScroll = window.scrollY;
-    },
-    { passive: true }
-  );
-}
+const scrollPositions = new WeakMap<Element, number>();
+document.addEventListener(
+  'scroll',
+  (event) => {
+    const el = event.target;
+    if (el instanceof HTMLElement && (el.id === 'root' || el.hasAttribute('data-pane-idx'))) {
+      scrollPositions.set(el, el.scrollTop);
+    }
+  },
+  { capture: true, passive: true }
+);
 
-/** Раздел открыл страницу: title — в шапке, onBack — вернуться к списку. null — открыт список */
+/**
+ * Раздел открыл внутреннюю страницу: title — в шапке, onBack — вернуться к списку. null — открыт список.
+ * При переключении между вкладками привязывается строго к контейнеру своей вкладки и не портит прокрутку соседней.
+ */
 export function useShellPage(title: string | null, onBack: () => void) {
   const backRef = useRef(onBack);
   backRef.current = onBack;
@@ -57,16 +62,41 @@ export function useShellPage(title: string | null, onBack: () => void) {
     return () => setPages(pages.filter((p) => p !== own));
   }, [title]);
 
+  const ownBoxRef = useRef<HTMLElement | null>(null);
   const returnTo = useRef<number | null>(null);
+  const pausedSubScroll = useRef<number | null>(null);
+
   useLayoutEffect(() => {
     if (open) {
-      returnTo.current = lastScroll;
-      lastScroll = 0;
-      window.scrollTo(0, 0);
+      const box = activeScroll();
+      // Возврат на вкладку, где внутренняя страница уже была открыта: восстанавливаем её прокрутку
+      if (returnTo.current !== null && ownBoxRef.current === box) {
+        if (pausedSubScroll.current !== null) {
+          box.scrollTop = pausedSubScroll.current;
+          scrollPositions.set(box, box.scrollTop);
+          pausedSubScroll.current = null;
+        }
+        return;
+      }
+      ownBoxRef.current = box;
+      returnTo.current = scrollPositions.get(box) ?? box.scrollTop;
+      pausedSubScroll.current = null;
+      scrollPositions.set(box, 0);
+      box.scrollTop = 0;
     } else if (returnTo.current !== null) {
-      lastScroll = returnTo.current;
-      window.scrollTo(0, returnTo.current);
+      const ownBox = ownBoxRef.current;
+      const currentActiveBox = activeScroll();
+      // Если контейнер сменился — пользователь просто переключил вкладку; сохраняем обе прокрутки нетронутыми
+      if (ownBox && ownBox !== currentActiveBox) {
+        pausedSubScroll.current = scrollPositions.get(ownBox) ?? ownBox.scrollTop;
+        return;
+      }
+      const targetBox = ownBox || currentActiveBox;
+      targetBox.scrollTop = returnTo.current;
+      scrollPositions.set(targetBox, targetBox.scrollTop);
       returnTo.current = null;
+      pausedSubScroll.current = null;
+      ownBoxRef.current = null;
     }
   }, [open]);
 }
@@ -114,7 +144,10 @@ export function closeTop(): boolean {
     return false;
   }
   const active = document.activeElement;
-  const target = active && active !== document.body && (top.contains(active) || top.getAttribute('role') === 'listbox') ? active : top;
+  const target =
+    active && active !== document.body && (top.contains(active) || top.getAttribute('role') === 'listbox')
+      ? active
+      : top;
   const ignored = target.dispatchEvent(
     new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true })
   );

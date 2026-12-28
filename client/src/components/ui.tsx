@@ -1,4 +1,5 @@
 import { HoldButton, stepTo, useNumberPop } from './HoldButton';
+import { createPortal } from 'react-dom';
 import {
   useEffect,
   useLayoutEffect,
@@ -80,10 +81,10 @@ export function ScrollTabs({ children, className = '' }: { children: ReactNode; 
 }
 
 /** Фото товара; файла нет или он не открылся — обычный значок вместо «сломанной картинки» */
-export function ProductImage({ src, empty }: { src?: string | null; empty: ReactNode }) {
+export function ProductImage({ src, empty, isLazy }: { src?: string | null; empty: ReactNode; isLazy?: boolean }) {
   const [broken, setBroken] = useState('');
   if (!src || broken === src) return <>{empty}</>;
-  return <img src={src} alt="" onError={() => setBroken(src)} className="h-full w-full object-cover" />;
+  return <img src={src} alt="" loading={isLazy ? 'lazy' : undefined} onError={() => setBroken(src)} className="h-full w-full object-cover" />;
 }
 
 /**
@@ -386,11 +387,14 @@ const PHONE_SHEET = '(max-width: 639.98px)';
 
 /**
  * Шторку на телефоне можно смахнуть вниз пальцем, как в iOS: она едет за пальцем, фон светлеет.
- * Отпустили ниже трети высоты или резко махнули вниз — onDismiss(); вернул false — шторка встаёт на место.
+ * Протянули примерно на палец или махнули вниз — onDismiss(); вернул false — шторка встаёт на место.
  */
 function useSheetDrag(
   sheetRef: RefObject<HTMLDivElement | null>,
   backdropRef: RefObject<HTMLDivElement | null>,
+  bodyRef: RefObject<HTMLDivElement | null>,
+  /** Окно открыто */
+  active: boolean,
   onDismiss: () => boolean
 ) {
   const gesture = useRef<{ id: number; startY: number; lastY: number; lastT: number; speed: number; dragging: boolean } | null>(
@@ -415,12 +419,14 @@ function useSheetDrag(
     const g = gesture.current;
     if (!g || g.id !== e.pointerId) return;
     gesture.current = null;
-    if (!g.dragging) return;
+    if (g.dragging) release(Math.max(0, e.clientY - g.startY), g.speed, cancelled);
+  };
+
+  const release = (dy: number, speed: number, cancelled: boolean) => {
     const sheet = sheetRef.current;
     const backdrop = backdropRef.current;
-    const dy = Math.max(0, e.clientY - g.startY);
-    const far = dy > Math.min(140, (sheet?.offsetHeight || 400) * 0.3);
-    const fling = g.speed > 0.6 && dy > 24;
+    const far = dy > Math.min(64, (sheet?.offsetHeight || 400) * 0.25);
+    const fling = speed > 0.35 && dy > 24;
     if (!cancelled && (far || fling) && onDismissRef.current()) {
       // Уезжает вниз с того места, где отпустили, а не с начала
       sheet?.style.setProperty('--sheet-drag', `${dy}px`);
@@ -433,6 +439,69 @@ function useSheetDrag(
     }
     setOffset(0, true);
   };
+
+  // Содержимое прокручено до самого верха — шторку можно стянуть вниз и за него, а не только за заголовок.
+  // Нужны touch-события: прокрутку браузер забирает у pointer-событий себе
+  const actionsRef = useRef({ setOffset, release });
+  actionsRef.current = { setOffset, release };
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (!active || !body) return;
+    let g: { x: number; startY: number; lastY: number; lastT: number; speed: number; dragging: boolean } | null = null;
+    const onStart = (e: TouchEvent) => {
+      // Второй палец — уже не этот жест
+      if (g?.dragging) actionsRef.current.setOffset(0, true);
+      g = null;
+      if (e.touches.length !== 1 || !window.matchMedia(PHONE_SHEET).matches || !(e.target instanceof Element)) return;
+      // Поле, в котором печатают, и кнопки «− +» (их держат) не трогаем; с остального шторку можно тянуть
+      if (e.target.closest('[role="slider"], input[type="range"], .hold-btn')) return;
+      const field = e.target.closest('input, textarea, select, [contenteditable]');
+      if (field && field === document.activeElement) return;
+      for (let el: Element | null = e.target; el; el = el === body ? null : el.parentElement) {
+        if (el.scrollTop > 0 || getComputedStyle(el).touchAction === 'none') return;
+      }
+      const t = e.touches[0];
+      g = { x: t.clientX, startY: t.clientY, lastY: t.clientY, lastT: e.timeStamp, speed: 0, dragging: false };
+    };
+    const onMove = (e: TouchEvent) => {
+      if (!g) return;
+      const t = e.touches[0];
+      if (!g.dragging) {
+        const dy = t.clientY - g.startY;
+        const dx = Math.abs(t.clientX - g.x);
+        if (Math.max(Math.abs(dy), dx) < 6) return;
+        // Вверх или вбок — обычная прокрутка
+        if (dy <= dx || !e.cancelable) {
+          g = null;
+          return;
+        }
+        g.dragging = true;
+        g.startY = t.clientY;
+      }
+      if (e.cancelable) e.preventDefault();
+      g.speed = 0.4 * g.speed + (0.6 * (t.clientY - g.lastY)) / Math.max(1, e.timeStamp - g.lastT);
+      g.lastY = t.clientY;
+      g.lastT = e.timeStamp;
+      actionsRef.current.setOffset(Math.max(0, t.clientY - g.startY), false);
+    };
+    const end = (cancelled: boolean) => {
+      const was = g;
+      g = null;
+      if (was?.dragging) actionsRef.current.release(Math.max(0, was.lastY - was.startY), was.speed, cancelled);
+    };
+    const onEnd = () => end(false);
+    const onCancel = () => end(true);
+    body.addEventListener('touchstart', onStart, { passive: true });
+    body.addEventListener('touchmove', onMove, { passive: false });
+    body.addEventListener('touchend', onEnd);
+    body.addEventListener('touchcancel', onCancel);
+    return () => {
+      body.removeEventListener('touchstart', onStart);
+      body.removeEventListener('touchmove', onMove);
+      body.removeEventListener('touchend', onEnd);
+      body.removeEventListener('touchcancel', onCancel);
+    };
+  }, [active, bodyRef]);
 
   return {
     onPointerDown(e: ReactPointerEvent<HTMLElement>) {
@@ -450,7 +519,7 @@ function useSheetDrag(
         g.dragging = true;
         e.currentTarget.setPointerCapture?.(e.pointerId);
       }
-      g.speed = (e.clientY - g.lastY) / Math.max(1, e.timeStamp - g.lastT);
+      g.speed = 0.4 * g.speed + (0.6 * (e.clientY - g.lastY)) / Math.max(1, e.timeStamp - g.lastT);
       g.lastY = e.clientY;
       g.lastT = e.timeStamp;
       setOffset(Math.max(0, dy), false);
@@ -537,6 +606,7 @@ export function TarmaqModal({
   const view = open ? { title, subtitle, icon, footer, children } : last.current;
   const sheetRef = useRef<HTMLDivElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (open) {
       setShown(true);
@@ -554,7 +624,7 @@ export function TarmaqModal({
     return () => window.clearTimeout(t);
   }, [open, shown]);
 
-  const drag = useSheetDrag(sheetRef, backdropRef, () => {
+  const drag = useSheetDrag(sheetRef, backdropRef, bodyRef, open, () => {
     if (dirtyRef.current || dirty) {
       // Введённое не теряем: шторка возвращается на место и покачивается
       window.setTimeout(() => setNudge((n) => n + 1), 300);
@@ -567,10 +637,10 @@ export function TarmaqModal({
   // Содержимое появляется сразу вместе с open: окно камеры ищет в нём своё место в тот же миг
   if (!open && !shown) return null;
 
-  return (
+  return createPortal(
     <div
       ref={backdropRef}
-      className={`kb-fit fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/35 sm:backdrop-blur-[2px] sm:p-4 ${
+      className={`sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/35 sm:backdrop-blur-[2px] sm:p-4 ${
         closing ? 'ios-backdrop-out pointer-events-none' : 'ios-backdrop'
       }`}
       data-closing={closing ? '' : undefined}
@@ -594,7 +664,7 @@ export function TarmaqModal({
         aria-label={view.title}
         className={`${
           closing ? 'ios-sheet-out' : nudge === 0 ? 'ios-sheet' : nudge % 2 ? 'modal-nudge-a' : 'modal-nudge-b'
-        } kb-sheet w-full ${maxWidthClass} max-h-[92vh] flex flex-col rounded-t-[22px] sm:rounded-[22px] ${
+        } kb-sheet w-full ${maxWidthClass} flex flex-col rounded-t-[22px] sm:rounded-[22px] ${
           grouped ? 'bg-fill' : 'bg-white'
         } overflow-hidden shadow-[0_20px_60px_rgba(0,0,0,0.18)] safe-bottom`}
         onClick={(e) => e.stopPropagation()}
@@ -626,7 +696,7 @@ export function TarmaqModal({
           </button>
         </div>
 
-        <div className={`flex-1 overflow-y-auto overscroll-contain pb-5 pt-2 ${grouped ? 'px-4' : 'px-5'}`}>{view.children}</div>
+        <div ref={bodyRef} className={`sheet-body flex-1 overflow-y-auto overscroll-contain pb-5 pt-2 ${grouped ? 'px-4' : 'px-5'}`}>{view.children}</div>
 
         {view.footer && (
           <div
@@ -638,7 +708,8 @@ export function TarmaqModal({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
@@ -708,16 +779,19 @@ export function MoreRow({ rest, onMore, colSpan, step = 100 }: { rest: number; o
  * Пустое состояние списка или поиска: всегда объясняет, почему пусто и что сделать дальше.
  */
 export function EmptyState({
+  art,
   title,
   hint,
   actions
 }: {
+  art?: ReactNode;
   title: ReactNode;
   hint?: ReactNode;
   actions?: ReactNode;
 }) {
   return (
     <div className="mx-auto max-w-md px-4 py-8 text-center space-y-2">
+      {art}
       <div className="text-[15px] font-semibold text-ink leading-snug">{title}</div>
       {hint && <div className="text-[13px] text-muted leading-snug">{hint}</div>}
       {actions && <div className="pt-1.5 flex flex-wrap items-center justify-center gap-2">{actions}</div>}
@@ -728,7 +802,7 @@ export function EmptyState({
 export function KpiCard({ label, value, hint, tone = 'default', progress, className = '', onClick, selected }: KpiCardProps) {
   const valueColor =
     selected
-      ? 'text-white'
+      ? 'text-accent-hover'
       : tone === 'accent'
       ? 'text-accent'
       : tone === 'success'
@@ -763,7 +837,7 @@ export function KpiCard({ label, value, hint, tone = 'default', progress, classN
       <div className="flex flex-1 items-start justify-between gap-2 min-h-5">
         {/* В узкой плитке подпись чуть мельче, но слово видно целиком: «Заканчиваются» не упирается в край,
             «Выдано сегодня» не переносится */}
-        <div className={`${label.length > 13 ? 'text-[clamp(11px,11.4cqw,13px)]' : 'text-[clamp(11px,13.2cqw,13px)]'} font-medium leading-5 ${selected ? 'text-white/75' : 'text-muted'}`}>{label}</div>
+        <div className={`${label.length > 13 ? 'text-[clamp(11px,11.4cqw,13px)]' : 'text-[clamp(11px,13.2cqw,13px)]'} font-medium leading-5 ${selected ? 'text-accent-hover' : 'text-muted'}`}>{label}</div>
         {!selected && progress !== undefined && progress > 0 && (
           <CircleProgress
             progress={progress}
@@ -782,7 +856,7 @@ export function KpiCard({ label, value, hint, tone = 'default', progress, classN
         {value}
       </div>
       <div
-        className={`text-[12px] leading-snug mt-1 max-sm:hidden truncate w-full ${selected ? 'text-white/75' : 'text-muted'}`}
+        className={`text-[12px] leading-snug mt-1 max-sm:hidden truncate w-full ${selected ? 'text-accent-hover' : 'text-muted'}`}
         title={hint}
       >
         {hint || '\u00A0'}

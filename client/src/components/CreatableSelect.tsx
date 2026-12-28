@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { flushSync } from 'react-dom';
+import { useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { Select } from './Select';
 
@@ -33,6 +34,7 @@ export function CreatableSelect({
   placeholder?: string;
   maxLength?: number;
 }) {
+  const input = useRef<HTMLInputElement>(null);
   const known = options.some((o) => o.value === value) || (value === '' && emptyLabel !== undefined);
   const [creating, setCreating] = useState(!known && value !== '');
 
@@ -41,7 +43,7 @@ export function CreatableSelect({
       <div className="flex gap-1.5">
         <input
           id={id}
-          autoFocus={creating}
+          ref={input}
           value={value}
           maxLength={maxLength}
           onChange={(e) => onChange(e.target.value)}
@@ -74,8 +76,11 @@ export function CreatableSelect({
       value={value}
       onChange={(v) => {
         if (v === NEW_VALUE) {
-          setCreating(true);
-          onChange('');
+          flushSync(() => {
+            setCreating(true);
+            onChange('');
+          });
+          input.current?.focus({ preventScroll: true });
         } else {
           onChange(v);
         }

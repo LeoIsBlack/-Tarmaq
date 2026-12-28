@@ -14,7 +14,7 @@ import androidx.core.view.WindowInsetsCompat
  */
 object SystemBars {
     @Suppress("DEPRECATION")
-    fun setup(activity: Activity, root: View, light: Boolean) {
+    fun setup(activity: Activity, root: View, light: Boolean, onKeyboard: ((Int) -> Unit)? = null) {
         val window = activity.window
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = Color.TRANSPARENT
@@ -27,8 +27,11 @@ object SystemBars {
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
-            WindowInsetsCompat.CONSUMED
+            // В WebView отступы системных панелей уже исключены из области страницы.
+            val bottom = if (onKeyboard == null) maxOf(bars.bottom, ime.bottom) else bars.bottom
+            v.setPadding(bars.left, bars.top, bars.right, bottom)
+            onKeyboard?.invoke((ime.bottom - bars.bottom).coerceAtLeast(0))
+            insets
         }
         ViewCompat.requestApplyInsets(root)
     }

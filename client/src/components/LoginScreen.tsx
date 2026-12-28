@@ -1,38 +1,65 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft } from 'lucide-react';
-import { apiFetch } from '../lib/api';
+import { ArrowRight, ChevronLeft, KeyRound, LoaderCircle, WifiOff } from 'lucide-react';
+import { apiFetch, hasPhysicalKeyboard } from '../lib/api';
 import { ACCESS_LABELS, type StaffMember } from '../lib/auth';
-import { Skeleton } from '@astryxdesign/core/Skeleton';
 import { TarmaqLogo } from './TarmaqLogo';
-import { SmartLoadBar, TopLoadBar } from './StoreSkeleton';
+import { BootSplash, TopLoadBar } from './StoreSkeleton';
 import { PasswordInput, PhoneInput, phoneProblem } from './CredentialsForm';
-import { FormGroup, FormRow } from './ui';
+import { Heading } from '@astryxdesign/core/Heading';
+import { HStack } from '@astryxdesign/core/HStack';
+import { Switch } from '@astryxdesign/core/Switch';
+import { Button } from '@astryxdesign/core/Button';
+import { Text } from '@astryxdesign/core/Text';
+import { VStack } from '@astryxdesign/core/VStack';
+import { FormGroup, TarmaqModal } from './ui';
+import { WarehouseArt } from './WarehouseArt';
 
 interface LoginScreenProps {
   onLoggedIn: (token: string, staff: StaffMember) => void;
-  /** Сервер ещё не ответил — возможно, нет сети */
-  offlineHint?: boolean;
+  retryConnection?: () => void;
 }
 
 const PHONE_KEY = 'tarmaq.lastPhone';
+const REMEMBER_KEY = 'tarmaq.rememberPhone';
 
-const readLastPhone = () => {
+function rememberPhone() {
   try {
-    return localStorage.getItem(PHONE_KEY) || '';
+    return localStorage.getItem(REMEMBER_KEY) !== 'off';
+  } catch {
+    return false;
+  }
+}
+
+function readLastPhone() {
+  try {
+    const saved = rememberPhone() && localStorage.getItem(PHONE_KEY);
+    return saved && /^\d{10}$/.test(saved) ? saved : '';
   } catch {
     return '';
   }
-};
+}
 
 /**
  * Вход сотрудника: номер телефона и пароль. Номер запоминается на устройстве — на своём ТСД остаётся только пароль.
  * Пока кому-то не задали пароль, внизу есть старый вход по PIN — сразу после него сотрудник задаст номер и пароль.
  */
-export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
+export function LoginScreen({ onLoggedIn, retryConnection }: LoginScreenProps) {
   const [companyName, setCompanyName] = useState('');
   const [legacy, setLegacy] = useState<StaffMember[]>([]);
   const [loaded, setLoaded] = useState(false);
-  const [loadError, setLoadError] = useState(false);
+  const [loadError, setLoadError] = useState(Boolean(retryConnection));
+  const [artFailed, setArtFailed] = useState(false);
+  const [help, setHelp] = useState(false);
+  const [remember, setRemember] = useState(rememberPhone);
+  const changeRemember = (next: boolean) => {
+    setRemember(next);
+    try {
+      localStorage.setItem(REMEMBER_KEY, next ? 'on' : 'off');
+      if (!next) localStorage.removeItem(PHONE_KEY);
+    } catch {
+      // Хранилище недоступно в приватном режиме.
+    }
+  };
   const [phone, setPhone] = useState(readLastPhone);
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -45,7 +72,7 @@ export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
 
   const load = useCallback(() => {
     setLoadError(false);
-    apiFetch<{ legacy: StaffMember[]; company_name?: string }>('/api/auth/staff')
+    apiFetch<{ legacy: StaffMember[]; company_name?: string }>('/api/auth/staff', { signal: AbortSignal.timeout?.(10000) })
       .then((r) => {
         setLegacy(r.legacy || []);
         setCompanyName(r.company_name || '');
@@ -55,11 +82,18 @@ export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
   }, []);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    if (!retryConnection) load();
+  }, [load, retryConnection]);
 
   useEffect(() => {
-    if (loaded && phone.length === 10) passwordRef.current?.focus();
+    if (!loadError) return;
+    const retry = retryConnection ?? load;
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  }, [loadError, retryConnection, load]);
+
+  useEffect(() => {
+    if (loaded && phone.length === 10 && hasPhysicalKeyboard()) passwordRef.current?.focus({ preventScroll: true });
     // Только при первой загрузке: номер запомнен — сразу к паролю
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded]);
@@ -72,27 +106,31 @@ export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
   const submit = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (busy) return;
-    if (phone.length !== 10) return setError('В номере нужно 10 цифр после +7');
+    if (phone.length !== 10) {
+      document.getElementById('login-phone')?.focus({ preventScroll: true });
+      return setError('В номере нужно 10 цифр после +7');
+    }
     if (!password) {
-      passwordRef.current?.focus();
+      passwordRef.current?.focus({ preventScroll: true });
       return setError('Введите пароль');
     }
     setBusy(true);
     setError('');
     try {
       const res = await apiFetch<{ token: string; staff: StaffMember }>('/api/auth/login', {
+        signal: AbortSignal.timeout?.(15000),
         method: 'POST',
         body: JSON.stringify({ phone: `7${phone}`, password })
       });
       try {
-        localStorage.setItem(PHONE_KEY, phone);
+        if (remember && rememberPhone()) localStorage.setItem(PHONE_KEY, phone);
       } catch {
         /* ignore */
       }
       onLoggedIn(res.token, res.staff);
     } catch (err) {
       setPassword('');
-      passwordRef.current?.focus();
+      passwordRef.current?.focus({ preventScroll: true });
       fail(err);
     } finally {
       setBusy(false);
@@ -107,6 +145,7 @@ export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
     setError('');
     try {
       const res = await apiFetch<{ token: string; staff: StaffMember }>('/api/auth/login-pin', {
+        signal: AbortSignal.timeout?.(15000),
         method: 'POST',
         body: JSON.stringify({ staff_id: pinStaff.id, pin })
       });
@@ -139,170 +178,186 @@ export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
     if (e.key.length === 1) burst.current = fast ? burst.current + 1 : 0;
   };
 
+  if (!loaded && !loadError) return <BootSplash />;
+
+  const phoneError = phoneProblem(phone);
   const errorLine = (
-    <div key={shake} className={`min-h-5 px-4 text-center text-[14px] font-medium text-danger ${shake ? 'pin-shake' : ''}`} role="alert">
+    <p key={shake} className={`text-sm font-medium text-danger min-h-5 ${shake ? 'pin-shake' : ''}`} role="alert">
       {error}
-    </div>
+    </p>
   );
 
   return (
-    <div className="min-h-screen bg-fill flex flex-col items-center justify-center px-4 py-8 safe-top safe-bottom">
-      <TopLoadBar active={!loaded && !loadError} />
-      <div className="w-full max-w-sm">
-        <div className="mb-7 flex flex-col items-center gap-2 text-center">
-          <TarmaqLogo variant="light" height={44} />
-          {companyName && <div className="text-[15px] text-muted">{companyName}</div>}
-          <h1 className="sr-only">Вход в Tarmaq</h1>
-        </div>
-
-        {!loaded && !loadError && (
-          <div className="t-panel p-4 space-y-3.5" aria-busy="true">
-            <SmartLoadBar label="Подключаемся к магазину…" />
-            <div className="space-y-2.5 pt-1">
-              <Skeleton width="100%" height={46} radius={2} />
-              <Skeleton width="100%" height={46} radius={2} />
-              <Skeleton width="100%" height={46} radius={3} />
-            </div>
-          </div>
+    <main className="login-screen">
+      <TopLoadBar />
+      <aside className="login-scene" aria-hidden="true">
+        {artFailed ? <WarehouseArt /> : (
+          <img src="/brand/warehouse.webp" alt="" fetchPriority="high" onError={() => setArtFailed(true)} />
         )}
+      </aside>
+      <section className="login-sheet" inert={help}>
+        <VStack gap={8} className="login-content w-full">
+          <HStack className="login-brand"><TarmaqLogo variant="light" height={36} /></HStack>
+          {loaded && mode === 'phone' && (
+            <VStack gap={2}>
+              <Heading level={1} weight="bold" className="login-title tracking-tight">Вход в систему</Heading>
+              {companyName && <Text color="secondary" size="base" className="break-words">{companyName}</Text>}
+            </VStack>
+          )}
 
-        {loadError && (
-          <div className="flex flex-col items-center gap-3 py-6 text-center">
-            <div className="text-[17px] font-semibold text-ink">Нет связи с Tarmaq</div>
-            <div className="text-[15px] text-muted">Включите Wi-Fi: устройство должно быть в одной сети со складским компьютером.</div>
-            <button type="button" onClick={load} className="t-btn-primary">
-              Повторить
-            </button>
-          </div>
-        )}
+          {loadError && (
+            <VStack gap={4} role="alert">
+              <WifiOff aria-hidden className="size-8 text-muted" />
+              <Heading level={1} weight="bold">Нет связи с Tarmaq</Heading>
+              <Text color="secondary">Проверьте, что устройство и складской компьютер подключены к одной сети Wi-Fi.</Text>
+              <Button variant="primary" size="lg" onClick={retryConnection ?? load} label="Повторить" />
+            </VStack>
+          )}
 
-        {loaded && mode === 'phone' && (
-          <form onSubmit={submit} noValidate>
-            <FormGroup>
-              <FormRow label="Телефон" htmlFor="login-phone" note={phoneProblem(phone)} noteTone="danger">
-                <PhoneInput
-                  id="login-phone"
-                  value={phone}
-                  onChange={(v) => {
-                    setPhone(v);
-                    setError('');
-                  }}
-                  autoFocus={phone.length !== 10}
-                  onEnter={() => passwordRef.current?.focus()}
-                />
-              </FormRow>
-              <FormRow label="Пароль" htmlFor="login-password">
-                <PasswordInput
-                  id="login-password"
-                  inputRef={passwordRef}
-                  value={password}
-                  onChange={(v) => {
-                    setPassword(v);
-                    setError('');
-                  }}
-                  onKeyDown={onPasswordKey}
-                  placeholder="Ваш пароль"
-                />
-              </FormRow>
-            </FormGroup>
-            <div className="py-2">{errorLine}</div>
-            <button type="submit" disabled={busy} className="t-btn-primary !h-12 w-full !text-[17px]">
-              {busy ? 'Входим…' : 'Войти'}
-            </button>
-            {legacy.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('pin');
-                  setError('');
-                  setPinStaff(legacy.length === 1 ? legacy[0] : null);
-                }}
-                className="mt-2 min-h-11 w-full cursor-pointer text-center text-[15px] font-medium text-accent"
-              >
-                Войти по старому PIN
-              </button>
-            )}
-            <div className="mt-4 px-4 text-center text-[13px] text-muted text-balance">
-              Забыли пароль? Новый задаст владелец или администратор.
-            </div>
-          </form>
-        )}
-
-        {loaded && mode === 'pin' && (
-          <div className="form-stack">
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  if (pinStaff && legacy.length > 1) setPinStaff(null);
-                  else setMode('phone');
-                  setPin('');
-                  setError('');
-                }}
-                className="bar-btn shrink-0"
-                aria-label="Назад"
-              >
-                <ChevronLeft className="h-6 w-6 -translate-x-px" />
-              </button>
-              <div className="min-w-0">
-                <div className="truncate text-[20px] font-bold leading-tight text-ink">{pinStaff ? pinStaff.name : 'Вход по PIN'}</div>
-                <div className="text-[14px] text-muted">{pinStaff ? ACCESS_LABELS[pinStaff.access] : 'Последний раз: потом зададите пароль'}</div>
-              </div>
-            </div>
-
-            {!pinStaff && (
-              <FormGroup>
-                {legacy.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => {
-                      setPinStaff(s);
-                      setPin('');
+          {loaded && mode === 'phone' && (
+            <form onSubmit={submit} noValidate className="login-form">
+              <VStack gap={5}>
+                <VStack gap={2}>
+                  <label htmlFor="login-phone" className="text-sm font-semibold">Номер телефона</label>
+                  <PhoneInput
+                    id="login-phone"
+                    value={phone}
+                    onChange={(v) => {
+                      setPhone(v);
                       setError('');
                     }}
-                    className="form-choice"
-                  >
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-[15px] font-bold text-accent">
-                      {s.name.trim().charAt(0).toUpperCase()}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[16px] text-ink">{s.name}</span>
-                      <span className="block text-[13px] text-muted">{ACCESS_LABELS[s.access] || s.access_label}</span>
-                    </span>
-                  </button>
-                ))}
-              </FormGroup>
-            )}
+                    withIcon
+                    invalid={Boolean(error && phone.length !== 10)}
+                    onEnter={() => passwordRef.current?.focus({ preventScroll: true })}
+                  />
+                  {phoneError && <Text size="sm" className="text-danger">{phoneError}</Text>}
+                </VStack>
+                <VStack gap={2}>
+                  <label htmlFor="login-password" className="text-sm font-semibold">Пароль</label>
+                  <PasswordInput
+                    id="login-password"
+                    withIcon
+                    inputRef={passwordRef}
+                    value={password}
+                    onChange={(v) => {
+                      setPassword(v);
+                      setError('');
+                    }}
+                    onKeyDown={onPasswordKey}
+                    placeholder="Введите пароль"
+                  />
+                </VStack>
+                <HStack gap={2} vAlign="center" hAlign="between" className="login-options flex-wrap">
+                  <Switch label="Запомнить номер" value={remember} onChange={changeRemember} size="sm" isDisabled={busy} />
+                  <button type="button" onClick={() => setHelp(true)} className="login-link">Забыли пароль?</button>
+                </HStack>
+                {errorLine}
+                <button type="submit" disabled={busy} className="t-btn-primary login-submit">
+                  {busy ? 'Входим…' : 'Войти'}
+                  {busy ? <LoaderCircle aria-hidden className="size-5 motion-safe:animate-spin" /> : <ArrowRight aria-hidden className="size-5" />}
+                </button>
+              </VStack>
+              {legacy.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('pin');
+                    setError('');
+                    setPinStaff(legacy.length === 1 ? legacy[0] : null);
+                  }}
+                  disabled={busy}
+                  className="login-link mt-2 w-full text-center"
+                >
+                  Войти по старому PIN
+                </button>
+              )}
+            </form>
+          )}
 
-            {pinStaff && (
-              <form onSubmit={submitPin}>
-                <label htmlFor="login-pin" className="t-label text-center">
-                  Персональный PIN-код сотрудника
-                </label>
-                <input
-                  id="login-pin"
-                  autoFocus
-                  value={pin}
-                  onChange={(e) => {
-                    setPin(e.target.value.replace(/\D/g, '').slice(0, 8));
+          {loaded && mode === 'pin' && (
+            <VStack gap={5}>
+              <HStack vAlign="center" gap={3}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (pinStaff && legacy.length > 1) setPinStaff(null);
+                    else setMode('phone');
+                    setPin('');
                     setError('');
                   }}
-                  inputMode="numeric"
-                  type="password"
-                  autoComplete="off"
-                  placeholder="••••"
-                  className="t-input !h-14 w-full !bg-surface text-center !text-[24px] tabular-nums tracking-[0.4em]"
-                />
-                <div className="py-2">{errorLine}</div>
-                <button type="submit" disabled={busy || pin.length < 4} className="t-btn-primary !h-12 w-full !text-[17px]">
-                  {busy ? 'Входим…' : 'Войти'}
+                  className="bar-btn shrink-0"
+                  disabled={busy}
+                  aria-label="Назад"
+                >
+                  <ChevronLeft className="size-6" />
                 </button>
-              </form>
-            )}
-          </div>
-        )}
-      </div>
-    </div>
+                <VStack className="min-w-0">
+                  <Heading level={1} className="truncate text-xl">{pinStaff ? pinStaff.name : 'Вход по PIN'}</Heading>
+                  <Text size="sm" color="secondary">{pinStaff ? ACCESS_LABELS[pinStaff.access] : 'После входа задайте новый пароль'}</Text>
+                </VStack>
+              </HStack>
+
+              {!pinStaff && (
+                <FormGroup>
+                  {legacy.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => {
+                        setPinStaff(s);
+                        setPin('');
+                        setError('');
+                      }}
+                      className="form-choice"
+                    >
+                      <Text weight="bold" color="accent" className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent-soft">
+                        {s.name.trim().charAt(0).toUpperCase()}
+                      </Text>
+                      <VStack as="span" className="min-w-0 flex-1">
+                        <Text size="base" maxLines={1}>{s.name}</Text>
+                        <Text size="sm" color="secondary">{ACCESS_LABELS[s.access] || s.access_label}</Text>
+                      </VStack>
+                    </button>
+                  ))}
+                </FormGroup>
+              )}
+
+              {pinStaff && (
+                <form onSubmit={submitPin}>
+                  <label htmlFor="login-pin" className="t-label text-center">
+                    Персональный PIN-код сотрудника
+                  </label>
+                  <input
+                    id="login-pin"
+                    value={pin}
+                    onChange={(e) => {
+                      setPin(e.target.value.replace(/\D/g, '').slice(0, 8));
+                      setError('');
+                    }}
+                    inputMode="numeric"
+                    type="password"
+                    autoComplete="off"
+                    placeholder="••••"
+                    className="t-input h-14 w-full text-center text-2xl tabular-nums tracking-widest"
+                  />
+                  <VStack className="py-2">{errorLine}</VStack>
+                  <button type="submit" disabled={busy || pin.length < 4} className="t-btn-primary login-submit">
+                    {busy ? 'Входим…' : 'Войти'}
+                  </button>
+                </form>
+              )}
+            </VStack>
+          )}
+        </VStack>
+      </section>
+      <TarmaqModal open={help} title="Как восстановить доступ" icon={<KeyRound aria-hidden className="size-5" />}
+        onClose={() => setHelp(false)} maxWidthClass="max-w-md">
+        <VStack gap={4}>
+          <Text size="base">Попросите владельца или администратора магазина задать вам новый пароль в разделе «Сотрудники».</Text>
+          <Text color="secondary">После входа откройте меню профиля и выберите «Сменить пароль».</Text>
+          <Button label="Вернуться ко входу" variant="primary" size="lg" onClick={() => setHelp(false)} />
+        </VStack>
+      </TarmaqModal>
+    </main>
   );
 }

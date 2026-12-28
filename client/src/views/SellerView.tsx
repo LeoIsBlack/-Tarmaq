@@ -1,8 +1,11 @@
+import { HStack } from '@astryxdesign/core/HStack';
+import { VStack } from '@astryxdesign/core/VStack';
+import { SectionSearch } from '../components/SectionSearch';
+import { flushSync } from 'react-dom';
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { iosBack } from '../lib/iosNavigation';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
 import {
-  Barcode,
   Camera,
   Check,
   ChevronLeft,
@@ -195,7 +198,7 @@ export function SellerView({
 
   // На телефоне фокус в поле открыл бы экранную клавиатуру; сканер ТСД работает и без фокуса
   const focusScan = useCallback(() => {
-    if (hasPhysicalKeyboard()) scanInputRef.current?.focus();
+    if (hasPhysicalKeyboard()) scanInputRef.current?.focus({ preventScroll: true });
   }, []);
 
   useEffect(() => {
@@ -287,7 +290,7 @@ export function SellerView({
     if (!rowActive) return;
     const active = filteredProducts[activeRowIdx];
     if (active && rowRefs.current[active.id]) {
-      rowRefs.current[active.id]?.scrollIntoView({ block: 'nearest' });
+      if (!document.documentElement.classList.contains('kb-open')) rowRefs.current[active.id]?.scrollIntoView({ block: 'nearest' });
     }
   }, [rowActive, activeRowIdx, filteredProducts]);
 
@@ -591,7 +594,7 @@ export function SellerView({
 
   const goToPayment = useCallback(() => {
     payRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    payRef.current?.querySelector<HTMLButtonElement>('[role=radio]:not(:disabled)')?.focus();
+    payRef.current?.querySelector<HTMLButtonElement>('[role=radio]:not(:disabled)')?.focus({ preventScroll: true });
   }, []);
 
   const submitOrder = useCallback(
@@ -613,7 +616,7 @@ export function SellerView({
       const partialSum = Number(partialPaid) || 0;
       if (fastPayMode === 'partial' && (partialSum <= 0 || partialSum >= totalAmount)) {
         onNotify('error', 'Проверьте сумму', 'Оплачено сейчас должно быть больше нуля и меньше итога');
-        partialInputRef.current?.focus();
+        partialInputRef.current?.focus({ preventScroll: true });
         return;
       }
       setSubmitting(true);
@@ -803,15 +806,6 @@ export function SellerView({
     if (cartLines.length === 0) setSheetOpen(false);
   }, [cartLines.length]);
 
-  // Пока окно открыто, страница под ним не прокручивается
-  useEffect(() => {
-    if (!sheetOpen) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prev;
-    };
-  }, [sheetOpen]);
 
   const renderClient = (sfx: string) => (
     <section className="t-panel p-4 sm:p-5 space-y-3" aria-labelledby={`step-client${sfx}`}>
@@ -921,50 +915,44 @@ export function SellerView({
 
         {/* Шаг 2. Товары */}
         <section
-          // Телефон: поиск и категории лежат на фоне, как в остальных разделах, белая панель — только список
-          className={`t-panel overflow-hidden max-sm:overflow-visible max-sm:rounded-none max-sm:bg-transparent ${
-            stepState.goods === 'current' ? 'step-current-lg' : ''
-          }`}
+          className={`min-w-0 rounded-hero ${stepState.goods === 'current' ? 'step-current-lg' : ''}`}
           aria-labelledby="step-goods"
         >
-          <div className="on-ground max-sm:pb-3 sm:p-5 space-y-3">
-            <h2 id="step-goods" className="section-title flex items-center gap-2.5 max-lg:sr-only">
+          <VStack className="overflow-hidden rounded-hero bg-hero text-hero-ink">
+            <h2 id="step-goods" className="section-title flex items-center gap-2.5 px-5 pt-4 max-lg:sr-only">
               <StepNum n={2} state={stepState.goods} />
               Товары
             </h2>
-            <div className="flex gap-2">
-              <div className="relative flex-1 min-w-0">
-                <Barcode className="h-5 w-5 text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  key={scanError}
-                  id="seller-scan"
-                  aria-label="Штрихкод или название товара"
-                  ref={scanInputRef}
-                  type="text"
-                  inputMode="search"
-                  autoComplete="off"
-                  value={scanQuery}
-                  onChange={(e) => {
-                    setScanQuery(e.target.value);
-                    setActiveRowIdx(0);
-                    setRowPicked(false);
-                  }}
-                  onKeyDown={handleScanInputKeyDown}
-                  placeholder="Код или товар"
-                  className={`t-input w-full !h-12 !pl-10 !text-[16px] ${scanError ? 'scan-error' : ''}`}
-                />
-              </div>
+            <HStack gap={2} className="p-3 sm:px-5">
+              <SectionSearch
+                active={isActive}
+                key={scanError}
+                id="seller-scan"
+                inputRef={scanInputRef}
+                label="Штрихкод или название товара"
+                placeholder="Код или товар"
+                hints={['Название товара', 'Штрихкод', 'Артикул']}
+                value={scanQuery}
+                onChange={value => {
+                  setScanQuery(value);
+                  setActiveRowIdx(0);
+                  setRowPicked(false);
+                }}
+                onKeyDown={handleScanInputKeyDown}
+                className=""
+                inputClassName={`h-12! bg-surface! text-base! ${scanError ? 'scan-error' : ''}`}
+              />
               <button
                 type="button"
                 onClick={() => setScannerOpen(true)}
                 aria-label="Сканировать камерой"
-                className="t-btn-secondary !h-12 shrink-0 !px-3.5"
+                className="t-btn-primary h-12! shrink-0 px-3.5!"
               >
                 <Camera className="h-5 w-5" />
                 <span className="max-sm:hidden">Камера</span>
               </button>
-            </div>
-            <div className="t-chips max-lg:!flex-nowrap max-lg:overflow-x-auto max-lg:-mx-3 max-lg:px-3 max-lg:sm:-mx-5 max-lg:sm:px-5 max-lg:-my-1.5 max-lg:py-1.5 no-scrollbar">
+            </HStack>
+            <HStack gap={2} vAlign="center" className="t-chips no-scrollbar min-h-13 bg-hero-footer px-3 py-2 sm:px-5 max-lg:flex-nowrap! max-lg:overflow-x-auto">
               {categories.map((cat) => (
                 <button
                   key={cat}
@@ -974,16 +962,17 @@ export function SellerView({
                     setActiveRowIdx(0);
                     setRowPicked(false);
                   }}
-                  className={`t-chip shrink-0 ${category === cat ? 't-chip-active' : ''}`}
+                  aria-pressed={category === cat}
+                  className="t-chip shrink-0 rounded-xl! bg-surface! text-hero-ink hover:text-accent-hover aria-pressed:bg-accent! aria-pressed:text-surface! transition-none!"
                 >
                   {cat}
                 </button>
               ))}
-            </div>
-          </div>
+            </HStack>
+          </VStack>
 
           <div
-            className="border-t border-line max-sm:border-t-0 max-sm:rounded-[14px] max-sm:bg-surface max-sm:overflow-hidden lg:max-h-[calc(100vh-430px)] lg:min-h-[280px] lg:overflow-auto"
+            className="t-panel mt-3 overflow-hidden lg:max-h-[calc(100vh-430px)] lg:min-h-[280px] lg:overflow-auto"
           >
             <table className="t-table">
               <thead className="max-sm:hidden">
@@ -1013,7 +1002,7 @@ export function SellerView({
                               onClick={() => {
                                 setScanQuery('');
                                 setCategory('Все');
-                                scanInputRef.current?.focus();
+                                scanInputRef.current?.focus({ preventScroll: true });
                               }}
                               className="t-btn-secondary"
                             >
@@ -1124,7 +1113,9 @@ export function SellerView({
                                   ? limitMessage(p, qtyLimitRef.current(p).limit, qtyLimitRef.current(p).byMoney)
                                   : undefined
                               }
-                              className="max-lg:order-2 h-11 w-11 lg:h-9 lg:w-9 rounded-full bg-accent text-white inline-flex items-center justify-center hover:bg-accent-hover cursor-pointer shrink-0 disabled:bg-fill-2 disabled:text-faint disabled:cursor-not-allowed"
+                              className={`max-lg:order-2 size-11 lg:size-9 rounded-full inline-flex items-center justify-center hover:bg-accent-hover hover:text-white cursor-pointer shrink-0 disabled:bg-fill-2 disabled:text-faint disabled:cursor-not-allowed ${
+                                inCart > 0 ? 'bg-accent text-white' : 'bg-accent-soft text-accent-hover'
+                              }`}
                             >
                               <Plus className="h-5 w-5" strokeWidth={2.5} />
                             </HoldButton>
@@ -1157,7 +1148,7 @@ export function SellerView({
             <button
               type="button"
               onClick={() => setSheetOpen(true)}
-              className="w-full h-14 rounded-[16px] bg-accent text-white pl-3 pr-3 flex items-center gap-3 shadow-[0_8px_24px_rgba(15,30,54,0.18)] cursor-pointer active:scale-[0.99] transition-transform"
+              className="w-full h-14 rounded-[16px] bg-accent text-white pl-3 pr-3 flex items-center gap-3 shadow-[0_8px_24px_rgba(15,30,54,0.18)] cursor-pointer active:opacity-90 transition-transform"
             >
               <span className="h-8 min-w-8 px-2 rounded-full bg-white/20 text-[15px] font-bold tabular-nums inline-flex items-center justify-center">
                 {cartLines.length}
@@ -1175,7 +1166,7 @@ export function SellerView({
       {/* ПРАВАЯ КОЛОНКА: накладная и шаг 3. На телефоне — окно на весь экран */}
       {(isWide || sheetOpen) && <div
         className={`lg:col-span-5 lg:sticky lg:top-[73px] lg:space-y-4 min-w-0 lg:block ${
-          sheetOpen ? 'kb-fit max-lg:fixed max-lg:inset-0 max-lg:z-40 max-lg:flex max-lg:flex-col max-lg:bg-[var(--bg-main)] ios-sheet' : 'max-lg:hidden'
+          sheetOpen ? 'cart-sheet max-lg:fixed max-lg:inset-0 max-lg:z-40 max-lg:flex max-lg:flex-col max-lg:bg-[var(--bg-main)] ios-sheet' : 'max-lg:hidden'
         }`}
         role={sheetOpen ? 'dialog' : undefined}
         data-fullscreen-page={sheetOpen ? '' : undefined}
@@ -1331,8 +1322,8 @@ export function SellerView({
                   disabled={needsClient}
                   title={needsClient ? 'Сначала выберите покупателя' : undefined}
                   onClick={() => {
-                    setFastPayMode(m.id);
-                    if (m.id === 'partial') setTimeout(() => partialInputRef.current?.focus(), 0);
+                    flushSync(() => setFastPayMode(m.id));
+                    if (m.id === 'partial') partialInputRef.current?.focus({ preventScroll: true });
                   }}
                   className={`t-tab pay-tile justify-center disabled:opacity-35 disabled:cursor-not-allowed col-span-2 ${
                     fastPayMode === m.id ? 't-tab-active' : ''

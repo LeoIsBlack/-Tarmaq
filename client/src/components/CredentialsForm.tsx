@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff, LockKeyhole, Phone } from 'lucide-react';
+import { HStack } from '@astryxdesign/core/HStack';
+import { Text } from '@astryxdesign/core/Text';
 import { apiFetch } from '../lib/api';
 import { maskPhone10, phoneDigits, type StaffMember } from '../lib/auth';
 import { TarmaqLogo } from './TarmaqLogo';
@@ -10,15 +12,17 @@ interface PhoneInputProps {
   value: string;
   onChange: (digits: string) => void;
   id?: string;
-  autoFocus?: boolean;
   onEnter?: () => void;
+  withIcon?: boolean;
+  invalid?: boolean;
 }
 
 /** Номер телефона: «+7» стоит отдельно, вводятся 10 цифр. Вставка «8 707…» или «+7 707…» тоже понимается */
-export function PhoneInput({ value, onChange, id, autoFocus, onEnter }: PhoneInputProps) {
+export function PhoneInput({ value, onChange, id, onEnter, withIcon, invalid }: PhoneInputProps) {
   return (
-    <span className="phone-field">
-      <span className="phone-prefix">+7</span>
+    <HStack as="span" className="phone-field" vAlign="center">
+      {withIcon && <Phone aria-hidden className="login-icon" />}
+      <Text color="inherit" type="inherit" className="phone-prefix">+7</Text>
       <input
         id={id}
         value={maskPhone10(value)}
@@ -31,13 +35,13 @@ export function PhoneInput({ value, onChange, id, autoFocus, onEnter }: PhoneInp
         }}
         type="tel"
         inputMode="numeric"
+        enterKeyHint={onEnter ? 'next' : undefined}
         autoComplete="username"
-        autoFocus={autoFocus}
         placeholder="707 123 45 67"
-        aria-invalid={phoneProblem(value) !== null || undefined}
+        aria-invalid={invalid || phoneProblem(value) !== null || undefined}
         className="t-input tabular-nums"
       />
-    </span>
+    </HStack>
   );
 }
 
@@ -51,10 +55,10 @@ interface PasswordInputProps {
   id?: string;
   placeholder?: string;
   autoComplete?: 'current-password' | 'new-password' | 'off';
-  autoFocus?: boolean;
   inputRef?: React.Ref<HTMLInputElement>;
   onKeyDown?: (e: React.KeyboardEvent<HTMLInputElement>) => void;
   ariaLabel?: string;
+  withIcon?: boolean;
 }
 
 /** Пароль с кнопкой «показать»: на ТСД без неё легко ошибиться */
@@ -64,14 +68,15 @@ export function PasswordInput({
   id,
   placeholder = 'От 6 символов',
   autoComplete = 'current-password',
-  autoFocus,
   inputRef,
   onKeyDown,
-  ariaLabel
+  ariaLabel,
+  withIcon
 }: PasswordInputProps) {
   const [shown, setShown] = useState(false);
   return (
-    <span className="relative flex w-full items-center">
+    <HStack as="span" className="relative w-full" vAlign="center">
+      {withIcon && <LockKeyhole aria-hidden className="login-icon" />}
       <input
         id={id}
         ref={inputRef}
@@ -80,10 +85,10 @@ export function PasswordInput({
         onKeyDown={onKeyDown}
         type={shown ? 'text' : 'password'}
         autoComplete={autoComplete}
+        enterKeyHint={autoComplete === 'current-password' ? 'go' : undefined}
         autoCapitalize="off"
         autoCorrect="off"
         spellCheck={false}
-        autoFocus={autoFocus}
         placeholder={placeholder}
         aria-label={ariaLabel}
         className="t-input has-eye w-full"
@@ -93,11 +98,12 @@ export function PasswordInput({
         onClick={() => setShown((v) => !v)}
         aria-label={shown ? 'Скрыть пароль' : 'Показать пароль'}
         className="pw-eye"
-        tabIndex={-1}
+        aria-pressed={shown}
+        onMouseDown={(event) => event.preventDefault()}
       >
-        {shown ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+        {shown ? <EyeOff aria-hidden className="size-5" /> : <Eye aria-hidden className="size-5" />}
       </button>
-    </span>
+    </HStack>
   );
 }
 
@@ -167,11 +173,11 @@ function useCredentials(staff: StaffMember, first: boolean, onDone: (token: stri
     <>
       <FormGroup note={first ? 'По этому номеру и паролю вы будете входить. PIN больше не нужен.' : undefined}>
         <FormRow label="Телефон" htmlFor="cr-phone" note={phoneProblem(phone) || '10 цифр после +7'} noteTone={phoneProblem(phone) ? 'danger' : 'muted'}>
-          <PhoneInput id="cr-phone" value={phone} onChange={setPhone} autoFocus={first && !phone} />
+          <PhoneInput id="cr-phone" value={phone} onChange={setPhone} />
         </FormRow>
         {!first && (
           <FormRow stacked label="Текущий пароль" htmlFor="cr-current">
-            <PasswordInput id="cr-current" value={current} onChange={setCurrent} placeholder="Ваш пароль" autoFocus />
+            <PasswordInput id="cr-current" value={current} onChange={setCurrent} placeholder="Ваш пароль" />
           </FormRow>
         )}
       </FormGroup>
@@ -183,11 +189,7 @@ function useCredentials(staff: StaffMember, first: boolean, onDone: (token: stri
           <PasswordInput id="cr-pw2" value={pw2} onChange={setPw2} autoComplete="new-password" placeholder="Тот же пароль" />
         </FormRow>
       </FormGroup>
-      {error && (
-        <div className="px-4 text-[14px] font-medium text-danger" role="alert">
-          {error}
-        </div>
-      )}
+      <p role="alert" className="min-h-5 px-4 text-sm font-medium text-danger">{error}</p>
     </>
   );
   return { fields, submit, busy };
@@ -205,7 +207,7 @@ export function CredentialsScreen({
 }) {
   const { fields, submit, busy } = useCredentials(staff, true, onDone);
   return (
-    <div className="min-h-screen bg-fill flex flex-col items-center justify-center px-4 py-8 safe-top safe-bottom">
+    <div className="min-h-full bg-fill flex flex-col items-center justify-center px-4 py-8 safe-top safe-bottom">
       <form onSubmit={submit} noValidate className="form-stack w-full max-w-sm">
         <div className="flex flex-col items-center gap-3 text-center">
           <TarmaqLogo variant="light" height={40} />
