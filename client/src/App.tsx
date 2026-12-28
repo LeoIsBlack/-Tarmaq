@@ -108,7 +108,7 @@ type Toast = ToastMessage & {
   turn: number;
 };
 import { isNativeApp, nativeAppInfo, openAppSettings } from './lib/native';
-import { closeTop, openOverlays, setHomeBack, useOpenPage } from './lib/back';
+import { closeAllOverlays, closeTop, openOverlays, setHomeBack, useOpenPage } from './lib/back';
 import { iosBack } from './lib/iosNavigation';
 import {
   ACCESS_LABELS,
@@ -450,9 +450,7 @@ function MainApp() {
       setScanOpen(false);
       // При смене раздела закрываем всплывающие модалки и отпускаем камеру скрываемых вкладок
       window.dispatchEvent(new CustomEvent('tarmaq:tab-change'));
-      while (openOverlays('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]').length > 0) {
-        if (!closeTop()) break;
-      }
+      closeAllOverlays();
       if (start) {
         setTabStarts((prev) => ({ ...prev, [r]: start }));
         setTabStartNonce((prev) => ({ ...prev, [r]: (prev[r] ?? 0) + 1 }));
@@ -1602,6 +1600,7 @@ function MainApp() {
                     }}
                     data-pane-idx={i}
                     data-active={isPaneActive ? 'true' : 'false'}
+                    data-nested={isPaneActive && openPage ? '' : undefined}
                     aria-hidden={!isPaneActive || undefined}
                     inert={!isPaneActive || undefined}
                     className="tab-pager-pane"

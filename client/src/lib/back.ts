@@ -5,6 +5,7 @@ import { activeScroll } from './keyboard';
   потом раздел — на главный экран, и только когда закрывать нечего — сама программа.
 */
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { flushSync } from 'react-dom';
 
 /* ---------------- Страница внутри раздела ---------------- */
 
@@ -154,6 +155,16 @@ export function closeTop(): boolean {
   // Окно ответило на Esc, но осталось (закрылся шаг внутри него) — это не «застряло»
   stubborn = ignored ? top : null;
   return true;
+}
+
+/**
+ * Закрыть все окна перед сменой раздела. React убирает окно не в тот же миг, поэтому ждём каждое через flushSync:
+ * иначе цикл бесконечно закрывал бы одно и то же окно и программа зависала. Предел — на случай окна, которое не слушает Esc.
+ */
+export function closeAllOverlays(): void {
+  for (let i = 0; i < 12 && openOverlays(OVERLAYS).length > 0; i++) {
+    if (!flushSync(closeTop)) return;
+  }
 }
 
 /* ---------------- Кнопка «Назад» браузера ---------------- */

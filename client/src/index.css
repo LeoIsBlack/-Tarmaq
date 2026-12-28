@@ -2782,6 +2782,11 @@ input[type='number'] {
     pointer-events: none;
     z-index: 0;
   }
+  /* Заголовок вкладки убирается над вложенным экраном: браузер не должен сдвигать из-за этого прокрутку */
+  .tab-pager-pane[data-active='false'],
+  .tab-pager-pane[data-nested] {
+    overflow-anchor: none;
+  }
   .tab-pane-shadow {
     box-shadow: -8px 0 24px rgba(15, 30, 54, 0.08), 8px 0 24px rgba(15, 30, 54, 0.08);
   }
