@@ -1,12 +1,12 @@
 import { SectionSearch } from '../components/SectionSearch';
-import { SectionHero, SectionEmptyArt } from '../components/SectionHero';
+import { SectionEmptyArt } from '../components/SectionHero';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Layout, LayoutContent, LayoutPanel } from '@astryxdesign/core/Layout';
 import { Button } from '@astryxdesign/core/Button';
 import { Badge } from '@astryxdesign/core/Badge';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
-import { BadgeCheck, ChevronRight, MessagesSquare, Search, UserRoundPlus } from 'lucide-react';
+import { ChevronRight, Search, UserRoundPlus } from 'lucide-react';
 import { useAccess } from '../lib/auth';
 import { useShellPage } from '../lib/back';
 import { captureIosPage } from '../lib/iosNavigation';
@@ -23,127 +23,8 @@ import {
 } from '../lib/chat';
 import type { Settings } from '../types';
 import { confirmDialog } from '../components/ConfirmDialog';
+import { ChatProfile } from '../components/chat/ChatProfile';
 import { Conversation } from '../components/chat/Conversation';
-
-type Props = { status: ChatStatus; settings: Settings; profile: boolean };
-const busyText = 'Подключаем чаты…';
-function Profile({ status, settings, close }: Omit<Props, 'profile'> & { close: () => void }) {
-  const owner = useAccess().access === 'owner';
-  const c = status.info?.company;
-  const [name, setName] = useState(c?.name || settings.company_name);
-  const [phone, setPhone] = useState(c?.phone || settings.phone);
-  const [city, setCity] = useState(c?.city || settings.city);
-  const [bin, setBin] = useState(c?.bin_iin || settings.bin);
-  const [code, setCode] = useState('');
-  const [edit, setEdit] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const state = c?.verification_status;
-  const sms = state === 'sms' && !edit;
-  async function submit() {
-    setBusy(true);
-    setError('');
-    try {
-      if (sms) await chatApi('company/verify', { code });
-      else await chatApi('company/register', { name, phone, city, bin_iin: bin.trim() });
-      setEdit(false);
-      setCode('');
-      chatRefresh();
-    } catch (e) {
-      setError(chatError(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-  if (!status.info?.configured) {
-    return (
-      <section className="h-full overflow-y-auto px-3 pb-4">
-        <article className="mx-auto max-w-xl">
-          <SectionHero
-            title="Чаты не настроены"
-            subtitle="Tarmaq Chat"
-            illustration={{ src: '/brand/messages.webp', width: 720, height: 480 }}
-            footer={<p className="py-1 text-sm">Укажите адрес сервера Tarmaq Chat на компьютере магазина.</p>}
-          />
-        </article>
-      </section>
-    );
-  }
-  return (
-    <section className="h-full overflow-y-auto px-3 pb-4">
-      <form
-        className="mx-auto flex max-w-md flex-col gap-4 rounded-hero bg-surface p-5"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!busy) void submit();
-        }}
-      >
-        <MessagesSquare className="size-9 text-accent" />
-        <h2 className="text-xl font-bold text-ink">Профиль компании</h2>
-        {state === 'verified' ? (
-          <>
-            <strong className="flex items-center gap-2">
-              {c?.name}
-              <BadgeCheck className="text-accent" />
-            </strong>
-            <p>
-              {c?.city} · {c?.phone}
-            </p>
-            <p>БИН / ИИН {c?.bin_iin}</p>
-            <Button variant="primary" label="Открыть чаты" onClick={close} />
-          </>
-        ) : !owner ? (
-          <p>Подключить компанию к чатам может владелец.</p>
-        ) : state === 'review' ? (
-          <>
-            <p>
-              Телефон подтверждён. Заявка компании «{c?.name}» на проверке. После одобрения появится поиск партнёров.
-            </p>
-            <Button label="Проверить статус" onClick={chatRefresh} />
-          </>
-        ) : sms ? (
-          <>
-            <p>Код отправлен на +{c?.phone}. Он действует 5 минут.</p>
-            <TextInput label="Код из SMS" value={code} onChange={setCode} inputMode="numeric" />
-            <Button
-              type="submit"
-              variant="primary"
-              label="Подтвердить телефон"
-              isDisabled={busy || code.length !== 6}
-            />
-            <Button label="Изменить данные или запросить код снова" variant="ghost" onClick={() => setEdit(true)} />
-          </>
-        ) : (
-          <>
-            {state === 'rejected' && (
-              <p className="text-danger">
-                Не удалось подтвердить компанию. Проверьте реквизиты и подайте заявку снова.
-              </p>
-            )}
-            <p className="text-muted">
-              Партнёры смогут найти компанию по БИН, ИИН или телефону. В поиске видны только название и город.
-            </p>
-            <TextInput label="Название компании" value={name} onChange={setName} />
-            <TextInput label="Город" value={city} onChange={setCity} />
-            <TextInput label="БИН / ИИН" value={bin} onChange={setBin} inputMode="numeric" />
-            <TextInput label="Телефон компании" value={phone} onChange={setPhone} inputMode="tel" />
-            <Button
-              type="submit"
-              variant="primary"
-              label={busy ? 'Отправка…' : 'Получить код по SMS'}
-              isDisabled={busy}
-            />
-          </>
-        )}
-        {(error || status.error) && (
-          <p role="alert" className="text-danger">
-            {error || status.error}
-          </p>
-        )}
-      </form>
-    </section>
-  );
-}
 
 function Avatar({ name }: { name: string }) {
   return (
@@ -297,24 +178,13 @@ function Partners({
   );
 }
 
-export function ChatsView({ status, settings, profile }: Props) {
-  const [showProfile, setShowProfile] = useState(profile);
-  if (!status.info)
+export function ChatsView({ status, settings }: { status: ChatStatus; settings: Settings }) {
+  const company = status.info?.company;
+  if (!status.info || company?.verification_status !== 'verified')
     return (
-      <section className="m-auto p-5 text-center">
-        {status.error || busyText}
-        {status.error && <Button label="Повторить" onClick={chatRefresh} />}
+      <section className="h-full overflow-y-auto px-3 pb-4">
+        <ChatProfile status={status} settings={settings} />
       </section>
-    );
-  const company = status.info.company;
-  if (showProfile || company?.verification_status !== 'verified')
-    return (
-      <Profile
-        key={company?.verification_status}
-        status={status}
-        settings={settings}
-        close={() => setShowProfile(false)}
-      />
     );
   return <Inbox company={company} staffId={status.info.staffId!} />;
 }

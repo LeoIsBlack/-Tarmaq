@@ -1,6 +1,6 @@
 /** Куда открыть раздел с главного экрана или из поиска: нужная вкладка, запись или отсканированный код */
 export interface SectionStart {
-  view?: 'debtors' | 'suppliers' | 'new-receipt' | 'low' | 'zero' | 'new-product' | 'excel' | 'staff' | 'chat-profile';
+  view?: 'debtors' | 'suppliers' | 'new-receipt' | 'low' | 'zero' | 'new-product' | 'excel' | 'staff';
   /** За какое время открыть отчёт */
   period?: ReportPeriod;
   code?: string;

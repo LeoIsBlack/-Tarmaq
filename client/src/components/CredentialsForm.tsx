@@ -2,8 +2,10 @@ import { useState } from 'react';
 import { Eye, EyeOff, LockKeyhole, Phone } from 'lucide-react';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Text } from '@astryxdesign/core/Text';
+import { useReportDirty } from '../hooks/useReportDirty';
 import { apiFetch } from '../lib/api';
 import { maskPhone10, phoneDigits, type StaffMember } from '../lib/auth';
+import { ScreenNote } from './ScreenStack';
 import { TarmaqLogo } from './TarmaqLogo';
 import { FormGroup, FormRow, TarmaqModal } from './ui';
 
@@ -192,7 +194,8 @@ function useCredentials(staff: StaffMember, first: boolean, onDone: (token: stri
       <p role="alert" className="min-h-5 px-4 text-sm font-medium text-danger">{error}</p>
     </>
   );
-  return { fields, submit, busy };
+  const isDirty = Boolean(current || pw || pw2) || phone !== (staff.phone ? staff.phone.slice(1) : '');
+  return { fields, submit, busy, isDirty };
 }
 
 /** После старого входа по PIN: сотрудник сам задаёт номер и пароль, без этого дальше не пустит и сервер */
@@ -224,6 +227,42 @@ export function CredentialsScreen({
         </div>
       </form>
     </div>
+  );
+}
+
+/** Только владельцу: остальным новый пароль задаёт он сам или администратор */
+function OwnerPasswordNote({ staff }: { staff: StaffMember }) {
+  if (staff.access !== 'owner') return null;
+  return (
+    <Text as="p" className="px-4 text-[13px] leading-[18px] text-muted">
+      Если забудете пароль, на складском компьютере в папке программы есть файл reset-owner.bat. Он сбрасывает вход владельца, поэтому не давайте этот компьютер посторонним.
+    </Text>
+  );
+}
+
+/** «Сменить пароль» в настройках: полноэкранный раздел, как «Реквизиты» */
+export function PasswordScreen({
+  staff,
+  onDirtyChange,
+  onDone
+}: {
+  staff: StaffMember;
+  onDirtyChange: (dirty: boolean) => void;
+  onDone: (token: string, staff: StaffMember) => void;
+}) {
+  const { fields, submit, busy, isDirty } = useCredentials(staff, false, onDone);
+  useReportDirty(isDirty, onDirtyChange);
+  return (
+    <form id="password-screen-form" onSubmit={submit} noValidate className="form-stack">
+      <ScreenNote>На других устройствах нужно будет войти заново</ScreenNote>
+      {fields}
+      <OwnerPasswordNote staff={staff} />
+      <HStack hAlign="end">
+        <button type="submit" disabled={busy} className="t-btn-primary w-full sm:w-auto">
+          {busy ? 'Сохраняем…' : 'Сохранить'}
+        </button>
+      </HStack>
+    </form>
   );
 }
 
@@ -269,12 +308,7 @@ function PasswordSheet({
     >
       <form id="password-form" onSubmit={submit} noValidate className="form-stack">
         {fields}
-        {/* Только владельцу: остальным новый пароль задаёт он сам или администратор */}
-        {staff.access === 'owner' && (
-          <p className="px-4 text-[13px] leading-[18px] text-muted">
-            Если забудете пароль, на складском компьютере в папке программы есть файл reset-owner.bat. Он сбрасывает вход владельца, поэтому не давайте этот компьютер посторонним.
-          </p>
-        )}
+        <OwnerPasswordNote staff={staff} />
       </form>
     </TarmaqModal>
   );

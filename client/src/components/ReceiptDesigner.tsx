@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
+import { HStack } from '@astryxdesign/core/HStack';
 import { Switch } from '@astryxdesign/core/Switch';
+import { VStack } from '@astryxdesign/core/VStack';
 import type { Client, Order, OrderItem, Settings } from '../types';
 import { apiFetch } from '../lib/api';
 import { useSavedLayout } from '../hooks/useSavedLayout';
@@ -53,30 +55,8 @@ async function compressLogoFile(file: File): Promise<string> {
 const HEADER_PARTS: ReceiptBlockId[] = ['logo', 'company', 'qr'];
 const NO_ALIGN: ReceiptBlockId[] = ['items', 'signatures'];
 
-/**
- * Вид чека и накладной: нажали на часть чека — настроили её. Сохраняется само и печатается одинаково
- * с любого устройства.
- */
-export function ReceiptDesigner({
-  open,
-  order,
-  items,
-  client,
-  settings,
-  testPrint = false,
-  onClose,
-  onNotify
-}: {
-  open: boolean;
-  order: Order;
-  items: OrderItem[];
-  client: Client | null;
-  settings: Settings;
-  /** Открыли из настроек, а не из окна печати: здесь же можно напечатать образец */
-  testPrint?: boolean;
-  onClose: () => void;
-  onNotify?: (title: string, detail?: string) => void;
-}) {
+/** Вид чека с автосохранением. Живёт выше самого экрана: закрыли и сразу открыли — правки на месте */
+export function useReceiptLayout(settings: Settings) {
   // Новый логотип виден сразу, а в общие настройки он приходит чуть позже
   const [logo, setLogo] = useState(settings.store_logo || '');
   useEffect(() => setLogo(settings.store_logo || ''), [settings.store_logo]);
@@ -87,6 +67,30 @@ export function ReceiptDesigner({
     settings.receipt_template || '',
     (raw) => parseReceiptTemplate(raw, Boolean(logo))
   );
+  return { template, update, flush, saveState, logo, setLogo, shownSettings };
+}
+
+type ReceiptLayout = ReturnType<typeof useReceiptLayout>;
+
+interface DesignerProps {
+  order: Order;
+  items: OrderItem[];
+  client: Client | null;
+  settings: Settings;
+  onNotify?: (title: string, detail?: string) => void;
+}
+
+/** Просмотр и настройки: одни и те же на экране настроек и в окне печати накладной */
+function DesignerBody({
+  layout,
+  order,
+  items,
+  client,
+  settings,
+  onNotify,
+  isScreen = false
+}: DesignerProps & { layout: ReceiptLayout; isScreen?: boolean }) {
+  const { template, update, flush, saveState, logo, setLogo, shownSettings } = layout;
   const [selected, setSelected] = useState<ReceiptBlockId | null>(null);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [logoBusy, setLogoBusy] = useState(false);
@@ -94,10 +98,6 @@ export function ReceiptDesigner({
   const rows = useRef<Partial<Record<ReceiptBlockId, HTMLDivElement | null>>>({});
   const preview = useRef<HTMLDivElement>(null);
   const { setBox, sheetPx, fit } = useSheetFit(template);
-
-  useEffect(() => {
-    if (open) setSelected(null);
-  }, [open]);
 
   const tape = isTape(template);
   const compact = template.compactHeaderRow && !tape;
@@ -193,11 +193,6 @@ export function ReceiptDesigner({
     setSelected(null);
   };
 
-  const close = () => {
-    void flush();
-    onClose();
-  };
-
   /** Настройки одной части: то, что меняет только её */
   const options: Partial<Record<ReceiptBlockId, ReactNode>> = {
     logo: (
@@ -280,151 +275,188 @@ export function ReceiptDesigner({
 
   return (
     <>
-      <TarmaqModal
-        open={open}
-        onClose={close}
-        title="Вид чека и логотип"
-        grouped
-        maxWidthClass="max-w-5xl"
-        footer={
-          <>
-            <LayoutSaveStatus state={saveState} onRetry={() => void flush()} />
-            {testPrint && (
-              <button type="button" onClick={() => printReceipt(order, template)} className="t-btn-secondary !bg-surface">
-                Пробная печать
-              </button>
-            )}
-            <button type="button" onClick={close} className="t-btn-primary">
-              Готово
-            </button>
-          </>
-        }
-      >
-        <div className="lg:grid lg:grid-cols-[380px_minmax(0,1fr)] lg:gap-5">
-          {/* ---------- Живой просмотр: на телефоне прилипает сверху ---------- */}
-          <div className="lg:order-2 sticky max-lg:-top-2 max-lg:z-10 max-lg:-mx-4 max-lg:px-4 max-lg:pb-3 max-lg:pt-2 max-lg:bg-fill lg:top-0 self-start space-y-2">
-            <div ref={preview} className="rounded-[14px] bg-fill-2 p-3 lg:p-5 overflow-y-auto max-h-[28vh] lg:max-h-[calc(92vh-190px)]">
-              <div ref={setBox}>
-                <SheetOnScreen sheetPx={sheetPx} zoom={fit}>
-                  <ReceiptDocumentSheet
-                    order={order}
-                    items={items}
-                    client={client}
-                    settings={shownSettings}
-                    template={template}
-                    selectedId={selected}
-                    onSelect={setSelected}
-                  />
-                </SheetOnScreen>
-              </div>
+      <div className="lg:grid lg:grid-cols-[380px_minmax(0,1fr)] lg:gap-5">
+        {/* ---------- Живой просмотр: на телефоне прилипает сверху ---------- */}
+        <div className={`lg:order-2 sticky max-lg:z-10 max-lg:pb-3 max-lg:pt-2 max-lg:bg-fill lg:top-0 self-start space-y-2 ${
+            isScreen ? 'max-lg:top-0 max-lg:-mx-3 max-lg:px-3 max-lg:sm:-mx-6 max-lg:sm:px-6' : 'max-lg:-top-2 max-lg:-mx-4 max-lg:px-4'
+          }`}>
+          <div ref={preview} className="rounded-[14px] bg-fill-2 p-3 lg:p-5 overflow-y-auto max-h-[28vh] lg:max-h-[calc(92vh-190px)]">
+            <div ref={setBox}>
+              <SheetOnScreen sheetPx={sheetPx} zoom={fit}>
+                <ReceiptDocumentSheet
+                  order={order}
+                  items={items}
+                  client={client}
+                  settings={shownSettings}
+                  template={template}
+                  selectedId={selected}
+                  onSelect={setSelected}
+                />
+              </SheetOnScreen>
             </div>
-            <div className="px-1 text-center text-[13px] text-muted">Нажмите на часть чека, чтобы настроить её</div>
           </div>
-
-          {/* ---------- Настройки ---------- */}
-          <div className="form-stack min-w-0 lg:order-1 max-lg:pt-1">
-            <FormGroup title="Бумага">
-              <FormRow label="Размер">
-                <Select<PaperPreset>
-                  ariaLabel="Размер бумаги"
-                  value={template.paper}
-                  onChange={choosePaper}
-                  className="w-full"
-                  options={PAPER_PRESETS.map((p) => ({ value: p.id, label: p.label }))}
-                />
-              </FormRow>
-              {template.paper === 'custom' && (
-                <FormRow label="Ширина, мм" htmlFor="rd-w">
-                  <MmInput id="rd-w" value={template.widthMm} min={42} max={297} onCommit={(n) => set({ widthMm: n })} />
-                </FormRow>
-              )}
-              <FormRow label="Поля, мм" htmlFor="rd-m">
-                <MmInput id="rd-m" value={template.marginMm} min={0} max={25} onCommit={(n) => set({ marginMm: n })} />
-              </FormRow>
-              <FormRow label="Размер текста">
-                <NumberStepper
-                  label="Размер текста"
-                  value={template.fontSizePx}
-                  min={9}
-                  max={18}
-                  onCommit={(n) => set({ fontSizePx: n })}
-                />
-              </FormRow>
-            </FormGroup>
-
-            <FormGroup title="Что печатать и в каком порядке">
-              {!tape && (
-                <FormRow label="Логотип и QR в одной строке">
-                  <Switch
-                    label="Логотип и QR в одной строке"
-                    isLabelHidden
-                    value={template.compactHeaderRow}
-                    onChange={(v) => set({ compactHeaderRow: v })}
-                  />
-                </FormRow>
-              )}
-              {template.blocks.map((block, idx) => {
-                const inHeader = compact && HEADER_PARTS.includes(block.id);
-                const canAlign = !NO_ALIGN.includes(block.id) && !(compact && block.id === 'qr');
-                return (
-                  <LayoutRow
-                    key={block.id}
-                    title={BLOCK_LABELS[block.id]}
-                    hint={block.id === 'note' && block.visible && !settings.invoice_note ? 'Пока пусто: текст вводят в реквизитах' : undefined}
-                    visible={block.visible}
-                    open={selected === block.id}
-                    dragging={dragIdx === idx}
-                    rowRef={(node) => {
-                      rows.current[block.id] = node;
-                    }}
-                    onToggle={() => setSelected(selected === block.id ? null : block.id)}
-                    onVisible={(visible) => {
-                      setBlock(block.id, { visible });
-                      setSelected(visible ? block.id : null);
-                    }}
-                    onDragStart={() => setDragIdx(idx)}
-                    onDrop={() => {
-                      if (dragIdx !== null) move(dragIdx, idx);
-                      setDragIdx(null);
-                    }}
-                    onDragEnd={() => setDragIdx(null)}
-                    className="max-lg:scroll-mt-[37vh] lg:scroll-mt-4"
-                  >
-                    {options[block.id]}
-                    {(canAlign || !inHeader) && (
-                      <LayoutTools>
-                        {canAlign && <AlignGroup<BlockAlign> value={block.align} onChange={(align) => setBlock(block.id, { align })} />}
-                        {!inHeader && (
-                          <OrderButtons
-                            title={BLOCK_LABELS[block.id]}
-                            index={idx}
-                            count={template.blocks.length}
-                            onMove={(to) => move(idx, to)}
-                          />
-                        )}
-                      </LayoutTools>
-                    )}
-                  </LayoutRow>
-                );
-              })}
-            </FormGroup>
-
-            {changed && (
-              <FormGroup>
-                <button type="button" onClick={() => void reset()} className="form-more font-medium text-accent">
-                  Вернуть обычный вид
-                </button>
-              </FormGroup>
-            )}
-          </div>
+          {/* На экране настроек подвала нет: сохранилось ли, видно здесь, пока листают настройки */}
+          {isScreen && saveState !== 'idle' && (
+            <HStack className="min-h-5 px-1">
+              <LayoutSaveStatus state={saveState} onRetry={() => void flush()} />
+            </HStack>
+          )}
+          <div className="px-1 text-center text-[13px] text-muted">Нажмите на часть чека, чтобы настроить её</div>
         </div>
-        <input ref={logoInput} type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => void uploadLogo(e)} className="hidden" />
-      </TarmaqModal>
 
-      {open && testPrint && (
-        <ReceiptPrintRoot order={order} items={items} client={client} settings={shownSettings} template={template} />
-      )}
+        {/* ---------- Настройки ---------- */}
+        <div className="form-stack min-w-0 lg:order-1 max-lg:pt-1">
+          <FormGroup title="Бумага">
+            <FormRow label="Размер">
+              <Select<PaperPreset>
+                ariaLabel="Размер бумаги"
+                value={template.paper}
+                onChange={choosePaper}
+                className="w-full"
+                options={PAPER_PRESETS.map((p) => ({ value: p.id, label: p.label }))}
+              />
+            </FormRow>
+            {template.paper === 'custom' && (
+              <FormRow label="Ширина, мм" htmlFor="rd-w">
+                <MmInput id="rd-w" value={template.widthMm} min={42} max={297} onCommit={(n) => set({ widthMm: n })} />
+              </FormRow>
+            )}
+            <FormRow label="Поля, мм" htmlFor="rd-m">
+              <MmInput id="rd-m" value={template.marginMm} min={0} max={25} onCommit={(n) => set({ marginMm: n })} />
+            </FormRow>
+            <FormRow label="Размер текста">
+              <NumberStepper
+                label="Размер текста"
+                value={template.fontSizePx}
+                min={9}
+                max={18}
+                onCommit={(n) => set({ fontSizePx: n })}
+              />
+            </FormRow>
+          </FormGroup>
+
+          <FormGroup title="Что печатать и в каком порядке">
+            {!tape && (
+              <FormRow label="Логотип и QR в одной строке">
+                <Switch
+                  label="Логотип и QR в одной строке"
+                  isLabelHidden
+                  value={template.compactHeaderRow}
+                  onChange={(v) => set({ compactHeaderRow: v })}
+                />
+              </FormRow>
+            )}
+            {template.blocks.map((block, idx) => {
+              const inHeader = compact && HEADER_PARTS.includes(block.id);
+              const canAlign = !NO_ALIGN.includes(block.id) && !(compact && block.id === 'qr');
+              return (
+                <LayoutRow
+                  key={block.id}
+                  title={BLOCK_LABELS[block.id]}
+                  hint={block.id === 'note' && block.visible && !settings.invoice_note ? 'Пока пусто: текст вводят в реквизитах' : undefined}
+                  visible={block.visible}
+                  open={selected === block.id}
+                  dragging={dragIdx === idx}
+                  rowRef={(node) => {
+                    rows.current[block.id] = node;
+                  }}
+                  onToggle={() => setSelected(selected === block.id ? null : block.id)}
+                  onVisible={(visible) => {
+                    setBlock(block.id, { visible });
+                    setSelected(visible ? block.id : null);
+                  }}
+                  onDragStart={() => setDragIdx(idx)}
+                  onDrop={() => {
+                    if (dragIdx !== null) move(dragIdx, idx);
+                    setDragIdx(null);
+                  }}
+                  onDragEnd={() => setDragIdx(null)}
+                  className="max-lg:scroll-mt-[37vh] lg:scroll-mt-4"
+                >
+                  {options[block.id]}
+                  {(canAlign || !inHeader) && (
+                    <LayoutTools>
+                      {canAlign && <AlignGroup<BlockAlign> value={block.align} onChange={(align) => setBlock(block.id, { align })} />}
+                      {!inHeader && (
+                        <OrderButtons
+                          title={BLOCK_LABELS[block.id]}
+                          index={idx}
+                          count={template.blocks.length}
+                          onMove={(to) => move(idx, to)}
+                        />
+                      )}
+                    </LayoutTools>
+                  )}
+                </LayoutRow>
+              );
+            })}
+          </FormGroup>
+
+          {changed && (
+            <FormGroup>
+              <button type="button" onClick={() => void reset()} className="form-more font-medium text-accent">
+                Вернуть обычный вид
+              </button>
+            </FormGroup>
+          )}
+        </div>
+      </div>
+      <input ref={logoInput} type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => void uploadLogo(e)} className="hidden" />
     </>
+  );
+}
+
+/** «Вид чека и логотип» в настройках: полноэкранный раздел, как «Реквизиты» */
+export function ReceiptScreen({ layout, ...props }: DesignerProps & { layout: ReceiptLayout }) {
+  const { template, flush, shownSettings } = layout;
+  // Ушли назад сразу после правки — сохраняем, не дожидаясь паузы
+  useEffect(
+    () => () => {
+      void flush();
+    },
+    [flush]
+  );
+  return (
+    <VStack gap={4}>
+      <DesignerBody layout={layout} {...props} isScreen />
+      <HStack hAlign="end">
+        <button type="button" onClick={() => printReceipt(props.order, template)} className="t-btn-secondary !bg-surface w-full sm:w-auto">
+          Пробная печать
+        </button>
+      </HStack>
+      <ReceiptPrintRoot order={props.order} items={props.items} client={props.client} settings={shownSettings} template={template} />
+    </VStack>
+  );
+}
+
+/**
+ * Вид чека и накладной поверх окна печати: нажали на часть чека — настроили её.
+ * Сохраняется само и печатается одинаково с любого устройства.
+ */
+export function ReceiptDesigner({ open, onClose, ...props }: DesignerProps & { open: boolean; onClose: () => void }) {
+  const layout = useReceiptLayout(props.settings);
+  const close = () => {
+    void layout.flush();
+    onClose();
+  };
+  return (
+    <TarmaqModal
+      open={open}
+      onClose={close}
+      title="Вид чека и логотип"
+      grouped
+      maxWidthClass="max-w-5xl"
+      footer={
+        <>
+          <LayoutSaveStatus state={layout.saveState} onRetry={() => void layout.flush()} />
+          <button type="button" onClick={close} className="t-btn-primary">
+            Готово
+          </button>
+        </>
+      }
+    >
+      <DesignerBody layout={layout} {...props} />
+    </TarmaqModal>
   );
 }
 

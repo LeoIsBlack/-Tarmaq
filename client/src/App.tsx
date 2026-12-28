@@ -1,6 +1,6 @@
 import { createPortal, flushSync } from 'react-dom';
 import { appScroll, toggleKeyboardDebug } from './lib/keyboard';
-import { getActiveStackController, getRoute, requestAppBack, syncRoleUrl, useRoute } from './lib/router';
+import { getActiveStackController, getRoute, pushStackPath, requestAppBack, syncRoleUrl, useRoute } from './lib/router';
 import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { HStack } from '@astryxdesign/core/HStack';
@@ -66,7 +66,7 @@ import {
   saveCatalogToIdb
 } from './lib/db';
 import { DigitalPassView } from './components/DigitalPassView';
-import { chatRefresh, useChatStatus } from './lib/chat';
+import { chatRefresh, useChatStatus, type ChatStatus } from './lib/chat';
 import { ChatBeta } from './components/chat/ChatBeta';
 import { NavIcon } from './components/NavIcon';
 import { ToastIcon } from './components/ToastIcon';
@@ -189,8 +189,9 @@ interface PagerPaneContentProps {
   networkUrls: NetworkUrl[];
   androidApp: AndroidAppInfo | null;
   staffKey: number;
-  onChangePassword: () => void;
-  onChatProfile?: () => void;
+  chat: ChatStatus;
+  onPasswordDone: (token: string, staff: StaffMember) => void;
+  onOpenChats: () => void;
   onOpenReport?: (period: ReportPeriod) => void;
   onOpenOrder?: (order: Order) => void;
   onNotify: (type: ToastMessage['type'], title: string, detail?: string, action?: { label: string; run: () => void }) => void;
@@ -285,15 +286,15 @@ const PagerPaneContent = memo(
         return (
           <CabinetView
             isActive={p.isActive}
-            start={p.start}
             products={p.products}
             orders={p.orders}
             settings={p.settings}
             networkUrls={p.networkUrls}
             androidApp={p.androidApp}
             staffKey={p.staffKey}
-            onChangePassword={p.onChangePassword}
-            onChatProfile={p.onChatProfile}
+            chat={p.chat}
+            onPasswordDone={p.onPasswordDone}
+            onOpenChats={p.onOpenChats}
             onOpenReport={p.onOpenReport}
             onOpenOrder={p.onOpenOrder}
             onRefreshAll={p.onProductsChanged}
@@ -456,9 +457,11 @@ function MainApp() {
         setTabStartNonce((prev) => ({ ...prev, [r]: (prev[r] ?? 0) + 1 }));
       }
       syncRoleUrl(r);
+      // «Сотрудники» с главной — тот же экран, что и в настройках; «Назад» с него ведёт в настройки
+      if (r === 'cabinet' && start?.view === 'staff' && acc.can('staff')) pushStackPath('cabinet', ['staff']);
       setPlace((p) => ({ role: r, from: p.role, start, visit: start ? p.visit + 1 : p.visit }));
     },
-    [canOpen]
+    [canOpen, acc]
   );
 
   // Реакция на системную кнопку «Назад» / смену URL в истории браузера
@@ -765,6 +768,8 @@ function MainApp() {
   // Global cross-module shortcuts: F2 from any module opens New Invoice; Alt+1..9 switches modules, Alt+0 — home
   useEffect(() => {
     const onGlobalKey = (e: KeyboardEvent) => {
+      // Открыт экран настроек: меню под ним закрыто, а смена раздела потеряла бы недописанную форму без вопроса
+      if ((getActiveStackController()?.depth ?? 0) > 0) return;
       if (e.key === 'F2' && role !== 'invoice') {
         e.preventDefault();
         setRole('invoice');
@@ -1096,11 +1101,17 @@ function MainApp() {
     },
     [setRole]
   );
-  const handleChangePassword = useCallback(() => setPasswordOpen(true), []);
-  const handleChatProfile = useMemo(
-    () => (acc.staff && acc.access === 'owner' ? () => setRole('chats', { view: 'chat-profile' }) : undefined),
-    [acc.staff, acc.access, setRole]
+  const handlePasswordDone = useCallback(
+    (token: string, staff: StaffMember) => {
+      setPasswordOpen(false);
+      authActions.login(token, staff);
+      // Старый вход сервер уже закрыл: «живое» обновление подключаем заново, под новым
+      setLiveKey((k) => k + 1);
+      notify('success', 'Пароль изменён', 'На других устройствах нужно войти заново');
+    },
+    [authActions, notify]
   );
+  const handleOpenChats = useCallback(() => setRole('chats'), [setRole]);
   const handleOpenReport = useMemo(
     () => (canOpen('owner') ? (period: ReportPeriod) => setRole('owner', { period }) : undefined),
     [canOpen, setRole]
@@ -1645,8 +1656,9 @@ function MainApp() {
                         networkUrls={networkUrls}
                         androidApp={androidApp}
                         staffKey={staffKey}
-                        onChangePassword={handleChangePassword}
-                        onChatProfile={handleChatProfile}
+                        chat={chat}
+                        onPasswordDone={handlePasswordDone}
+                        onOpenChats={handleOpenChats}
                         onOpenReport={handleOpenReport}
                         onOpenOrder={handleOpenOrder}
                         onNotify={notify}
@@ -1680,7 +1692,7 @@ function MainApp() {
               >
                 {role === 'chats' && (
                   <Suspense fallback={<p className="p-4 text-muted">Загружаем чаты…</p>}>
-                    <ChatsView status={chat} settings={settings} profile={place.start?.view === 'chat-profile'} />
+                    <ChatsView status={chat} settings={settings} />
                   </Suspense>
                 )}
                 {(!pagerMounted || !inTabs) &&
@@ -1715,8 +1727,9 @@ function MainApp() {
                     networkUrls={networkUrls}
                     androidApp={androidApp}
                     staffKey={staffKey}
-                    onChangePassword={handleChangePassword}
-                    onChatProfile={handleChatProfile}
+                    chat={chat}
+                    onPasswordDone={handlePasswordDone}
+                    onOpenChats={handleOpenChats}
                     onOpenReport={handleOpenReport}
                     onOpenOrder={handleOpenOrder}
                     onNotify={notify}
@@ -1783,13 +1796,7 @@ function MainApp() {
           open={passwordOpen}
           staff={acc.staff}
           onClose={() => setPasswordOpen(false)}
-          onDone={(token, staff) => {
-            setPasswordOpen(false);
-            authActions.login(token, staff);
-            // Старый вход сервер уже закрыл: «живое» обновление подключаем заново, под новым
-            setLiveKey((k) => k + 1);
-            notify('success', 'Пароль изменён', 'На других устройствах нужно войти заново');
-          }}
+          onDone={handlePasswordDone}
         />
       )}
 

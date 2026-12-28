@@ -1,102 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { AndroidAppInfo, NetworkUrl, Order, OrderItem, Product, Settings } from '../types';
+import { useReportDirty } from '../hooks/useReportDirty';
 import { apiFetch, formatDay, plural, publicOrigin } from '../lib/api';
 import { formatPhone } from '../lib/auth';
 import { cleanPhoneInput } from '../lib/limits';
 import { isIosApp, isNativeApp, nativeAppInfo, openAppSettings } from '../lib/native';
 import { QrCodeImg } from './QrCodeImg';
-import { ReceiptDesigner } from './ReceiptDesigner';
-import { RowTile } from './RowTile';
-import { FormGroup, FormRow, GrowingTextarea, LinkRow, TarmaqModal } from './ui';
+import { FormGroup, FormRow, GrowingTextarea, LinkRow } from './ui';
 
 type Notify = (type: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
 
 const FIELDS = ['company_name', 'bin', 'city', 'phone', 'address', 'invoice_note'] as const;
 type Field = (typeof FIELDS)[number];
-
-/** «Магазин» в кабинете: каждая настройка — строка, за строкой своё окно */
-export function StoreSettings({
-  canSettings,
-  products,
-  settings,
-  networkUrls,
-  androidApp,
-  onRefreshAll,
-  onNotify
-}: {
-  canSettings: boolean;
-  products: Product[];
-  settings: Settings;
-  networkUrls: NetworkUrl[];
-  androidApp: AndroidAppInfo | null;
-  onRefreshAll: () => Promise<void>;
-  onNotify: Notify;
-}) {
-  const [open, setOpen] = useState<'company' | 'receipt' | 'devices' | 'names' | null>(null);
-  const close = () => setOpen(null);
-  const sample = useSampleOrder(products);
-  const noBin = !/^\d{12}$/.test(settings.bin || '');
-
-  return (
-    <>
-      <FormGroup title="Магазин">
-        {canSettings && (
-          <LinkRow
-            icon={<RowTile name="company" />}
-            label="Реквизиты"
-            hint={noBin ? <span className="text-warning">Не заполнен БИН или ИИН</span> : settings.company_name}
-            onClick={() => setOpen('company')}
-          />
-        )}
-        {canSettings && (
-          <LinkRow
-            icon={<RowTile name="receipt" />}
-            label="Вид чека и логотип"
-            hint="Чек 58 и 80 мм, накладная A5 и A4"
-            onClick={() => setOpen('receipt')}
-          />
-        )}
-        <div className="form-row">
-          <LinkRow
-            icon={<RowTile name="devices" />}
-            label="Телефоны и ТСД"
-            hint="Подключить по QR-коду, скачать приложение"
-            onClick={() => setOpen('devices')}
-          />
-        </div>
-        <LinkRow
-          icon={<RowTile name="names" />}
-          label="Названия по штрихкоду"
-          hint="Откуда программа их берёт"
-          onClick={() => setOpen('names')}
-        />
-      </FormGroup>
-
-      <CompanyModal open={open === 'company'} settings={settings} onClose={close} onRefreshAll={onRefreshAll} onNotify={onNotify} />
-      <TarmaqModal open={open === 'devices'} grouped title="Телефоны и ТСД" onClose={close} maxWidthClass="max-w-lg">
-        <div className="form-stack">
-          <ConnectDevices networkUrls={networkUrls} />
-          <AndroidAppGroup app={androidApp} origin={publicOrigin()} />
-        </div>
-      </TarmaqModal>
-      <TarmaqModal open={open === 'names'} grouped title="Названия по штрихкоду" onClose={close} maxWidthClass="max-w-lg">
-        <BarcodeBase />
-      </TarmaqModal>
-      {canSettings && (
-        <ReceiptDesigner
-          open={open === 'receipt'}
-          order={sample.order}
-          items={sample.items}
-          client={null}
-          settings={settings}
-          testPrint
-          onClose={close}
-          onNotify={(title, detail) => onNotify('error', title, detail)}
-        />
-      )}
-    </>
-  );
-}
 
 /* ───── Реквизиты ───── */
 
@@ -127,10 +42,7 @@ export function CompanyScreen({
   const bin = value('bin');
   const nameMissing = !value('company_name').trim();
 
-  useEffect(() => {
-    onDirtyChange?.(isDirty);
-    return () => onDirtyChange?.(false);
-  }, [isDirty, onDirtyChange]);
+  useReportDirty(isDirty, onDirtyChange);
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -228,143 +140,6 @@ export function CompanyScreen({
         </button>
       </div>
     </form>
-  );
-}
-
-export function CompanyModal({
-  open,
-  settings,
-  onClose,
-  onRefreshAll,
-  onNotify
-}: {
-  open: boolean;
-  settings: Settings;
-  onClose: () => void;
-  onRefreshAll: () => Promise<void>;
-  onNotify: Notify;
-}) {
-  // Храним только то, что человек изменил: обновление с другого устройства не сотрёт набранное
-  const [draft, setDraft] = useState<Partial<Record<Field, string>>>({});
-  const [saving, setSaving] = useState(false);
-  // Закрыли, не сохранив, и открыли снова: в полях то, что сохранено
-  useEffect(() => {
-    if (open) setDraft({});
-  }, [open]);
-  const value = (f: Field) => draft[f] ?? (f === 'phone' ? formatPhone(settings.phone) : settings[f]) ?? '';
-  const set = (f: Field) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-    const next = e.target.value;
-    setDraft((d) => ({ ...d, [f]: next }));
-  };
-  const changed = FIELDS.filter((f) => draft[f] !== undefined && draft[f] !== (settings[f] ?? ''));
-  const bin = value('bin');
-  const nameMissing = !value('company_name').trim();
-
-  const save = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (saving || nameMissing || changed.length === 0) return;
-    setSaving(true);
-    try {
-      await apiFetch('/api/settings', {
-        method: 'PUT',
-        body: JSON.stringify(Object.fromEntries(changed.map((f) => [f, draft[f]!.trim()])))
-      });
-      await onRefreshAll();
-      onNotify('success', 'Реквизиты сохранены');
-      onClose();
-    } catch (err) {
-      onNotify('error', 'Реквизиты не сохранены', err instanceof Error ? err.message : undefined);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <TarmaqModal
-      open={open}
-      grouped
-      title="Реквизиты"
-      subtitle="Печатаются на чеках и накладных"
-      onClose={onClose}
-      dirty={changed.length > 0}
-      maxWidthClass="max-w-lg"
-      footer={
-        <>
-          <button type="button" onClick={onClose} className="t-btn-secondary !bg-fill-2 max-sm:hidden">
-            Отмена
-          </button>
-          <button type="submit" form="company-form" disabled={saving || nameMissing || changed.length === 0} className="t-btn-primary">
-            {saving ? 'Сохраняем…' : 'Сохранить'}
-          </button>
-        </>
-      }
-    >
-      <form id="company-form" onSubmit={save} noValidate>
-        <FormGroup>
-          <FormRow label="Название" htmlFor="set-name" note={nameMissing ? 'Без названия накладную не напечатать' : undefined} noteTone="danger">
-            <input
-              id="set-name"
-              value={value('company_name')}
-              onChange={set('company_name')}
-              maxLength={120}
-              placeholder="ТОО «Оптовая база»"
-              className="t-input w-full"
-            />
-          </FormRow>
-          <FormRow label="БИН или ИИН" htmlFor="set-bin" note={bin && bin.length !== 12 ? `Нужно 12 цифр, сейчас ${bin.length}` : undefined} noteTone="danger">
-            <input
-              id="set-bin"
-              inputMode="numeric"
-              value={bin}
-              onChange={(e) => {
-                const digits = e.target.value.replace(/\D/g, '').slice(0, 12);
-                setDraft((d) => ({ ...d, bin: digits }));
-              }}
-              placeholder="12 цифр"
-              className="t-input w-full tabular-nums"
-            />
-          </FormRow>
-          <FormRow label="Телефон" htmlFor="set-phone">
-            <input
-              id="set-phone"
-              type="tel"
-              value={value('phone')}
-              onChange={(e) => {
-                const phone = cleanPhoneInput(e.target.value);
-                setDraft((d) => ({ ...d, phone }));
-              }}
-              onBlur={() => draft.phone && setDraft((d) => ({ ...d, phone: formatPhone(d.phone) }))}
-              placeholder="+7 707 123 45 67"
-              className="t-input w-full tabular-nums"
-            />
-          </FormRow>
-          <FormRow label="Город" htmlFor="set-city">
-            <input id="set-city" value={value('city')} onChange={set('city')} maxLength={80} placeholder="Алматы" className="t-input w-full" />
-          </FormRow>
-          <FormRow label="Адрес" htmlFor="set-address" stacked>
-            <input
-              id="set-address"
-              value={value('address')}
-              onChange={set('address')}
-              maxLength={200}
-              placeholder="Где забирать товар"
-              className="t-input w-full"
-            />
-          </FormRow>
-          <FormRow label="Текст внизу чека" htmlFor="set-note" stacked>
-            <GrowingTextarea
-              id="set-note"
-              rows={2}
-              value={value('invoice_note')}
-              onChange={set('invoice_note')}
-              maxLength={400}
-              placeholder="Например: возврат в течение 14 дней"
-              className="t-input w-full resize-none leading-snug"
-            />
-          </FormRow>
-        </FormGroup>
-      </form>
-    </TarmaqModal>
   );
 }
 

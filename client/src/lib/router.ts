@@ -73,6 +73,39 @@ let suppressPopCount = 0;
 /** Что сделать, когда history.forward() действительно завершится: back() до этого его отменяет, и адрес застревает */
 let afterForward: (() => void) | null = null;
 let skipNextStackExitAnim = false;
+/** Уходим из вложенных экранов в другой раздел: история ещё отматывается, адрес запишем, когда она остановится */
+let leavingStack = false;
+
+function setRoute(role: Role, stack: readonly string[]): void {
+  currentRoute = { role, stack: [...stack], pathname: buildPathname(role, stack) };
+  emitRoute();
+}
+
+/**
+ * Снять из истории записи вложенных экранов (Сотрудники → карточка) перед уходом в другой раздел,
+ * иначе «Назад» оттуда снова открыл бы карточку. Пока история отматывается, следующие переходы меняют
+ * только currentRoute, а в адрес попадает последний из них.
+ */
+function leaveStack(depth: number): void {
+  leavingStack = true;
+  suppressPopCount += 1;
+  afterForward = () => {
+    leavingStack = false;
+    const { role, stack } = currentRoute;
+    const base = buildPathname(role);
+    if (currentSeq === 0 && role !== 'home' && base !== window.location.pathname) {
+      currentSeq = 1;
+      window.history.pushState({ tarmaqSeq: 1 }, '', base);
+    } else {
+      window.history.replaceState({ tarmaqSeq: currentSeq }, '', base);
+    }
+    stack.forEach((_, i) => {
+      currentSeq += 1;
+      window.history.pushState({ tarmaqSeq: currentSeq }, '', buildPathname(role, stack.slice(0, i + 1)));
+    });
+  };
+  window.history.go(-depth);
+}
 
 const routeListeners = new Set<() => void>();
 function emitRoute() {
@@ -125,6 +158,16 @@ export function getActiveStackController(): StackBackController | null {
 /** Переход к разделу нижнего/бокового меню (без накопления бесконечной истории между вкладками) */
 export function syncRoleUrl(role: Role, stack: readonly string[] = []): void {
   if (typeof window === 'undefined' || isPassPathname(window.location.pathname)) return;
+  if (leavingStack) {
+    setRoute(role, stack);
+    return;
+  }
+  const extra = Math.min(currentRoute.stack.length, currentSeq);
+  if (stack.length === 0 && extra > 0) {
+    setRoute(role, stack);
+    leaveStack(extra);
+    return;
+  }
   const nextPath = buildPathname(role, stack);
   if (nextPath === window.location.pathname && stack.length === currentRoute.stack.length) {
     currentRoute = { role, stack: [...stack], pathname: nextPath };
@@ -154,6 +197,10 @@ export function syncRoleUrl(role: Role, stack: readonly string[] = []): void {
 /** Открыть новый экран поверх текущего в стеке раздела (Кабинет → Реквизиты, Сотрудники → Карточка) */
 export function pushStackPath(role: Role, nextStack: readonly string[]): void {
   if (typeof window === 'undefined' || nextStack.length === 0) return;
+  if (leavingStack) {
+    setRoute(role, nextStack);
+    return;
+  }
   const nextPath = buildPathname(role, nextStack);
   if (nextPath === window.location.pathname) return;
   currentSeq += 1;
@@ -170,6 +217,10 @@ export function popStackPath(opts?: { afterSwipe?: boolean }): void {
   if (currentRoute.stack.length === 0) return;
   const parentStack = currentRoute.stack.slice(0, -1);
   const parentPath = buildPathname(currentRoute.role, parentStack);
+  if (leavingStack) {
+    setRoute(currentRoute.role, parentStack);
+    return;
+  }
 
   if (currentSeq > 0) {
     suppressPopCount += 1;
@@ -183,6 +234,27 @@ export function popStackPath(opts?: { afterSwipe?: boolean }): void {
     currentRoute = { role: currentRoute.role, stack: parentStack, pathname: parentPath };
     emitRoute();
   }
+}
+
+/**
+ * Закрыть экран после сохранения, только если он всё ещё сверху: пока сервер отвечал,
+ * человек мог уйти сам, и второе «Назад» закрыло бы уже другой экран.
+ */
+export function popStackScreen(stackKey: string): void {
+  if (currentRoute.stack.join('/') === stackKey) popStackPath();
+}
+
+/** Адрес ведёт на экран, которого нет или который закрыт доступом: оставляем только открывшуюся часть */
+export function replaceStackPath(role: Role, stack: readonly string[]): void {
+  if (typeof window === 'undefined') return;
+  if (leavingStack) {
+    setRoute(role, stack);
+    return;
+  }
+  const nextPath = buildPathname(role, stack);
+  window.history.replaceState({ tarmaqSeq: currentSeq }, '', nextPath);
+  currentRoute = { role, stack: [...stack], pathname: nextPath };
+  emitRoute();
 }
 
 const OVERLAY_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';

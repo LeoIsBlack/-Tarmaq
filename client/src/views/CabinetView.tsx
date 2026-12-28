@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
-import type { AndroidAppInfo, NetworkUrl, Order, Product, ReportPeriod, SectionStart, Settings } from '../types';
+import type { AndroidAppInfo, NetworkUrl, Order, Product, ReportPeriod, Settings } from '../types';
 import {
   AndroidAppGroup,
   BarcodeBase,
@@ -9,21 +9,25 @@ import {
   ConnectDevices,
   useSampleOrder
 } from '../components/SettingsPanel';
-import { ReceiptDesigner } from '../components/ReceiptDesigner';
+import { PasswordScreen } from '../components/CredentialsForm';
+import { ReceiptScreen, useReceiptLayout } from '../components/ReceiptDesigner';
 import { RowTile } from '../components/RowTile';
 import { ScreenStack, type StackScreenItem } from '../components/ScreenStack';
 import { SectionHero } from '../components/SectionHero';
-import { StaffAccessPanel } from '../components/StaffAccessPanel';
-import { FormGroup, LinkRow, TarmaqModal } from '../components/ui';
+import { useStaffScreens } from '../components/StaffAccessPanel';
+import { FormGroup, LinkRow } from '../components/ui';
 import { publicOrigin } from '../lib/api';
-import { ACCESS_LABELS, formatPhone, useAccess, useAuthActions } from '../lib/auth';
-import { useShellPage } from '../lib/back';
+import { ACCESS_LABELS, formatPhone, useAccess, useAuthActions, type StaffMember } from '../lib/auth';
+import type { ChatStatus } from '../lib/chat';
 import { isNativeApp, openAppSettings } from '../lib/native';
-import { popStackPath, pushStackPath, useRoute } from '../lib/router';
+import { popStackPath, popStackScreen, pushStackPath, replaceStackPath, syncRoleUrl, useRoute } from '../lib/router';
+
+const ChatProfile = lazy(() => import('../components/chat/ChatProfile').then((m) => ({ default: m.ChatProfile })));
+
+const NO_PATH: readonly string[] = [];
 
 interface CabinetViewProps {
   isActive?: boolean;
-  start?: SectionStart | null;
   products: Product[];
   orders: Order[];
   settings: Settings;
@@ -32,8 +36,10 @@ interface CabinetViewProps {
   androidApp: AndroidAppInfo | null;
   /** Растёт, когда кто-то из сотрудников открыл или закрыл программу */
   staffKey: number;
-  onChangePassword: () => void;
-  onChatProfile?: () => void;
+  chat: ChatStatus;
+  /** Пароль сменили: сервер выдал новый вход */
+  onPasswordDone: (token: string, staff: StaffMember) => void;
+  onOpenChats: () => void;
   onOpenReport?: (period: ReportPeriod) => void;
   onOpenOrder?: (order: Order) => void;
   onRefreshAll: () => Promise<void>;
@@ -43,15 +49,15 @@ interface CabinetViewProps {
 /** Раздел «Настройки» в стиле Telegram: профиль сверху, группы разделов и полноэкранный стек ScreenStack */
 export function CabinetView({
   isActive = true,
-  start,
   products,
   orders,
   settings,
   networkUrls,
   androidApp,
   staffKey,
-  onChangePassword,
-  onChatProfile,
+  chat,
+  onPasswordDone,
+  onOpenChats,
   onOpenReport,
   onOpenOrder,
   onRefreshAll,
@@ -66,72 +72,68 @@ export function CabinetView({
   const sample = useSampleOrder(products);
   const noBin = !/^\d{12}$/.test(settings.bin || '');
 
+  const canChatProfile = Boolean(me) && acc.access === 'owner';
+  const receiptLayout = useReceiptLayout(settings);
+
   const [companyDirty, setCompanyDirty] = useState(false);
+  const [passwordDirty, setPasswordDirty] = useState(false);
+  const [chatDirty, setChatDirty] = useState(false);
 
-  // Остальные разделы переводим на ScreenStack на следующем шаге после проверки «Реквизитов»
-  const [subPage, setSubPage] = useState<'staff' | 'profile' | null>(() =>
-    start?.view === 'staff' && canStaff ? 'staff' : null
-  );
-  const [modal, setModal] = useState<'receipt' | 'devices' | 'names' | null>(null);
-  const closeModal = () => setModal(null);
+  // Всё, что открывается из настроек, — экраны одного стека. Один отрезок адреса — один экран
+  const path = isActive && route.role === 'cabinet' ? route.stack : NO_PATH;
+  const staffScreens = useStaffScreens({
+    path: canStaff ? path : NO_PATH,
+    orders,
+    refreshKey: staffKey,
+    onOpenReport,
+    onOpenOrder,
+    onNotify
+  });
 
-  useEffect(() => {
-    if (start?.view === 'staff' && canStaff) setSubPage('staff');
-  }, [start?.view, canStaff]);
+  const open = (...stack: string[]) => pushStackPath('cabinet', stack);
+  const closeTopStackScreen = useCallback((opts?: { afterSwipe?: boolean }) => popStackPath(opts), []);
+  const logout = () => {
+    // Следующий сотрудник начинает с самих настроек, а не с чужого профиля
+    syncRoleUrl('cabinet');
+    auth.logout();
+  };
 
-  useShellPage(
-    isActive && subPage ? (subPage === 'staff' ? 'Сотрудники и доступы' : 'Мой профиль') : null,
-    () => setSubPage(null)
-  );
-
-  const openCompanyScreen = useCallback(() => {
-    pushStackPath('cabinet', ['company']);
-  }, []);
-
-  const closeTopStackScreen = useCallback((opts?: { afterSwipe?: boolean }) => {
-    popStackPath(opts);
-  }, []);
-
-  // Стек полноэкранных разделов «Кабинета» (на шаге 2 — «Реквизиты» по адресу /settings/company)
-  const stackScreens = useMemo<StackScreenItem[]>(() => {
-    if (!isActive || route.role !== 'cabinet' || route.stack.length === 0) return [];
-    const items: StackScreenItem[] = [];
-    if (route.stack[0] === 'company' && canSettings) {
-      items.push({
-        key: 'company',
-        title: 'Реквизиты',
-        isDirty: companyDirty,
-        children: (
-          <CompanyScreen
-            settings={settings}
-            onDirtyChange={setCompanyDirty}
-            onSaved={() => popStackPath()}
-            onRefreshAll={onRefreshAll}
-            onNotify={onNotify}
-          />
-        )
-      });
-    }
-    return items;
-  }, [isActive, route.role, route.stack, canSettings, companyDirty, settings, onRefreshAll, onNotify]);
-
-  if (subPage === 'staff' && canStaff) {
-    return (
-      <VStack className="mx-auto w-full max-w-3xl">
-        <StaffAccessPanel
-          orders={orders}
-          refreshKey={staffKey}
-          onOpenReport={onOpenReport}
-          onOpenOrder={onOpenOrder}
-          onNotify={onNotify}
+  const passwordScreen = (key: string): StackScreenItem | null =>
+    me && {
+      key,
+      title: 'Сменить пароль',
+      isDirty: passwordDirty,
+      children: (
+        <PasswordScreen
+          staff={me}
+          onDirtyChange={setPasswordDirty}
+          onDone={(token, staff) => {
+            popStackScreen(key);
+            onPasswordDone(token, staff);
+          }}
         />
-      </VStack>
-    );
-  }
+      )
+    };
 
-  if (subPage === 'profile' && me) {
-    return (
-      <VStack gap={4} className="mx-auto w-full max-w-xl">
+  const chatScreen = (key: string, title: string): StackScreenItem | null =>
+    canChatProfile
+      ? {
+          key,
+          title,
+          isDirty: chatDirty,
+          children: (
+            <Suspense fallback={<LoadingNote />}>
+              <ChatProfile status={chat} settings={settings} onOpenChats={onOpenChats} onDirtyChange={setChatDirty} />
+            </Suspense>
+          )
+        }
+      : null;
+
+  const profileScreen: StackScreenItem | null = me && {
+    key: 'profile',
+    title: 'Мой профиль',
+    children: (
+      <VStack gap={4}>
         <SectionHero
           title={me.name}
           subtitle={ACCESS_LABELS[acc.access]}
@@ -143,17 +145,94 @@ export function CabinetView({
           }
         />
         <FormGroup>
-          {onChatProfile && <LinkRow icon={<RowTile name="chat" />} label="Профиль компании в чатах" onClick={onChatProfile} />}
-          <LinkRow icon={<RowTile name="password" />} label="Сменить пароль" onClick={onChangePassword} />
+          {canChatProfile && (
+            <LinkRow icon={<RowTile name="chat" />} label="Профиль компании в чатах" onClick={() => open('profile', 'chat-profile')} />
+          )}
+          <LinkRow icon={<RowTile name="password" />} label="Сменить пароль" onClick={() => open('profile', 'password')} />
         </FormGroup>
-        <FormGroup>
-          <button type="button" onClick={auth.logout} className="form-more justify-center font-semibold text-danger">
-            Сменить сотрудника
-          </button>
-        </FormGroup>
+        <LogoutGroup onLogout={logout} />
       </VStack>
-    );
-  }
+    )
+  };
+
+  const screen = (key: string, title: string, children: ReactNode): StackScreenItem => ({ key, title, children });
+
+  /** Первый экран по адресу; null — такого нет или он закрыт доступом */
+  const firstScreen = (): StackScreenItem | null => {
+    switch (path[0]) {
+      case 'company':
+        return canSettings
+          ? {
+              key: 'company',
+              title: 'Реквизиты',
+              isDirty: companyDirty,
+              children: (
+                <CompanyScreen
+                  settings={settings}
+                  onDirtyChange={setCompanyDirty}
+                  onSaved={() => popStackScreen('company')}
+                  onRefreshAll={onRefreshAll}
+                  onNotify={onNotify}
+                />
+              )
+            }
+          : null;
+      case 'receipt':
+        return canSettings
+          ? {
+              key: 'receipt',
+              title: 'Вид чека и логотип',
+              isWide: true,
+              children: (
+                <ReceiptScreen
+                  layout={receiptLayout}
+                  order={sample.order}
+                  items={sample.items}
+                  client={null}
+                  settings={settings}
+                  onNotify={(title, detail) => onNotify('error', title, detail)}
+                />
+              )
+            }
+          : null;
+      case 'devices':
+        return screen(
+          'devices',
+          'Устройства и ТСД',
+          <VStack gap={4}>
+            <ConnectDevices networkUrls={networkUrls} />
+            <AndroidAppGroup app={androidApp} origin={publicOrigin()} />
+          </VStack>
+        );
+      case 'names':
+        return screen('names', 'Названия по штрихкоду', <BarcodeBase />);
+      case 'chat-profile':
+        return chatScreen('chat-profile', 'Профиль в чатах');
+      case 'password':
+        return passwordScreen('password');
+      case 'profile':
+        return profileScreen;
+      default:
+        return null;
+    }
+  };
+
+  const secondScreen = (): StackScreenItem | null => {
+    if (path[0] !== 'profile') return null;
+    if (path[1] === 'password') return passwordScreen('profile/password');
+    if (path[1] === 'chat-profile') return chatScreen('profile/chat-profile', 'Профиль компании в чатах');
+    return null;
+  };
+
+  const first = path[0] === 'staff' ? null : firstScreen();
+  const stackScreens =
+    path[0] === 'staff' ? staffScreens : [first, first && secondScreen()].filter((x): x is StackScreenItem => x !== null);
+
+  // Старая ссылка или закрытый доступ: в адресе остаётся только то, что открылось, иначе «Назад» сработал бы впустую
+  const shownDepth = stackScreens.length;
+  useEffect(() => {
+    if (path.length > shownDepth) replaceStackPath('cabinet', path.slice(0, shownDepth));
+  }, [path, shownDepth]);
 
   const avatarLetter = (me?.name || settings.company_name || 'T').trim().charAt(0).toUpperCase();
   const profileSubtitle = me
@@ -187,7 +266,7 @@ export function CabinetView({
             icon={<RowTile name="profile" />}
             label="Мой профиль"
             value={ACCESS_LABELS[acc.access]}
-            onClick={() => setSubPage('profile')}
+            onClick={() => open('profile')}
           />
         </FormGroup>
       )}
@@ -198,7 +277,7 @@ export function CabinetView({
             icon={<RowTile name="company" />}
             label="Реквизиты магазина"
             value={noBin ? 'Нет БИН' : settings.company_name}
-            onClick={openCompanyScreen}
+            onClick={() => open('company')}
           />
         )}
         {canStaff && (
@@ -206,21 +285,21 @@ export function CabinetView({
             icon={<RowTile name="staff" />}
             label="Сотрудники и доступы"
             value={me ? 'Команда' : 'Настроить'}
-            onClick={() => setSubPage('staff')}
+            onClick={() => open('staff')}
           />
         )}
         <LinkRow
           icon={<RowTile name="devices" />}
           label="Устройства и ТСД"
           value="QR-код"
-          onClick={() => setModal('devices')}
+          onClick={() => open('devices')}
         />
         {canSettings && (
           <LinkRow
             icon={<RowTile name="receipt" />}
             label="Вид чека и логотип"
             value="58 / 80 / A4"
-            onClick={() => setModal('receipt')}
+            onClick={() => open('receipt')}
           />
         )}
       </FormGroup>
@@ -230,20 +309,20 @@ export function CabinetView({
           icon={<RowTile name="names" />}
           label="Названия по штрихкоду"
           value="База"
-          onClick={() => setModal('names')}
+          onClick={() => open('names')}
         />
-        {onChatProfile && (
+        {canChatProfile && (
           <LinkRow
             icon={<RowTile name="chat" />}
             label="Профиль в чатах"
-            onClick={onChatProfile}
+            onClick={() => open('chat-profile')}
           />
         )}
         {me && (
           <LinkRow
             icon={<RowTile name="password" />}
             label="Сменить пароль"
-            onClick={onChangePassword}
+            onClick={() => open('password')}
           />
         )}
         {isNativeApp() && (
@@ -255,37 +334,25 @@ export function CabinetView({
         )}
       </FormGroup>
 
-      {me && (
-        <FormGroup>
-          <button type="button" onClick={auth.logout} className="form-more justify-center font-semibold text-danger">
-            Сменить сотрудника
-          </button>
-        </FormGroup>
-      )}
+      {me && <LogoutGroup onLogout={logout} />}
 
       <ScreenStack screens={stackScreens} onPop={closeTopStackScreen} />
-
-      <TarmaqModal open={modal === 'devices'} grouped title="Устройства и ТСД" onClose={closeModal} maxWidthClass="max-w-lg">
-        <VStack gap={4}>
-          <ConnectDevices networkUrls={networkUrls} />
-          <AndroidAppGroup app={androidApp} origin={publicOrigin()} />
-        </VStack>
-      </TarmaqModal>
-      <TarmaqModal open={modal === 'names'} grouped title="Названия по штрихкоду" onClose={closeModal} maxWidthClass="max-w-lg">
-        <BarcodeBase />
-      </TarmaqModal>
-      {canSettings && (
-        <ReceiptDesigner
-          open={modal === 'receipt'}
-          order={sample.order}
-          items={sample.items}
-          client={null}
-          settings={settings}
-          testPrint
-          onClose={closeModal}
-          onNotify={(title, detail) => onNotify('error', title, detail)}
-        />
-      )}
     </VStack>
+  );
+}
+
+const LoadingNote = () => (
+  <Text as="p" className="py-6 text-center text-muted">
+    Подключаем чаты…
+  </Text>
+);
+
+function LogoutGroup({ onLogout }: { onLogout: () => void }) {
+  return (
+    <FormGroup>
+      <button type="button" onClick={onLogout} className="form-more justify-center font-semibold text-danger">
+        Сменить сотрудника
+      </button>
+    </FormGroup>
   );
 }

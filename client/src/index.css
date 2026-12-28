@@ -2016,6 +2016,8 @@
 @media print {
   body.print-mode-invoice #app-shell,
   body.print-mode-labels #app-shell,
+  body.print-mode-invoice .screen-stack-root,
+  body.print-mode-labels .screen-stack-root,
   body.print-mode-invoice #print-labels-root,
   body.print-mode-labels #print-invoice-root {
     display: none !important;
@@ -3038,6 +3040,8 @@ input[type='number'] {
   .screen-stack-root {
     position: fixed;
     inset: 0;
+    /* Место под полосу прокрутки страницы на компьютере тоже наше */
+    width: 100vw;
     z-index: 40;
     overflow: hidden;
     pointer-events: auto;

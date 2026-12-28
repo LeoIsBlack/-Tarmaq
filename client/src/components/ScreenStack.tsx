@@ -43,6 +43,8 @@ export interface StackScreenItem {
   title: string;
   /** Есть несохранённые данные — при закрытии спросит «Выйти без сохранения?» */
   isDirty?: boolean;
+  /** Экрану нужна вся ширина компьютера: чек стоит рядом с настройками */
+  isWide?: boolean;
   /** Необязательная кнопка справа в шапке */
   right?: ReactNode;
   /** Содержимое экрана */
@@ -82,6 +84,15 @@ export function ScreenHeader({
         </HStack>
       </HStack>
     </header>
+  );
+}
+
+/** Пояснение под шапкой экрана: кто это, когда добавлен, что произойдёт */
+export function ScreenNote({ children }: { children: ReactNode }) {
+  return (
+    <Text as="p" hasTabularNumbers className="px-4 text-center text-[13px] leading-[18px] text-muted">
+      {children}
+    </Text>
   );
 }
 
@@ -198,9 +209,10 @@ export function ScreenStack({
         clearAnimTimer();
         setClosingKey(null);
         setRendered(screens);
-        if (screens.length === 0) {
-          clearTransformStyles(getBaseShell());
-        }
+        // Экран под снятым был сдвинут влево: ставим на место и раздел, и вложенный экран
+        clearTransformStyles(
+          screens.length === 0 ? getBaseShell() : (layerRefs.current.get(screens[screens.length - 1].key) ?? null)
+        );
         return;
       }
 
@@ -212,7 +224,13 @@ export function ScreenStack({
       }
       setClosingKey(removedKey);
       setRendered([...screens, removedItem]);
+      return;
     }
+
+    // Глубина та же, а экран другой (адрес заменили)
+    clearAnimTimer();
+    setClosingKey(null);
+    setRendered(screens);
   }, [screens, closingKey, clearAnimTimer]);
 
   // Блокируем базовый каркас (#app-shell) от нажатий, пока стек открыт, не размонтируя его
@@ -302,6 +320,8 @@ export function ScreenStack({
   // Запуск GPU-анимации при программном закрытии (POP) верхнего экрана
   useLayoutEffect(() => {
     if (!closingKey) return;
+    // Список берём из ref: свежие данные посреди закрытия не должны запускать анимацию заново
+    const rendered = renderedRef.current;
     const topIdx = rendered.length - 1;
     const topEl = layerRefs.current.get(closingKey) ?? null;
     const dimEl = dimRefs.current.get(closingKey) ?? null;
@@ -358,7 +378,7 @@ export function ScreenStack({
       animTimerRef.current = null;
       finishPop();
     }, ANIM_MS + 24);
-  }, [closingKey, rendered, clearAnimTimer]);
+  }, [closingKey, clearAnimTimer]);
 
   const askDiscardChanges = useCallback(async (): Promise<boolean> => {
     if (askingDirtyRef.current) return false;
@@ -424,6 +444,18 @@ export function ScreenStack({
         nativeEdgeRef.current ? nativeEdgeRef.current(phase, progress, velocity) : false
     });
   }, [screens.length, closingKey, requestCloseTop]);
+
+  // Esc на компьютере — тоже «Назад». Слушаем до всех: если открыто окно или список, Esc достаётся только им
+  const hasScreens = screens.length > 0;
+  useEffect(() => {
+    if (!hasScreens) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.repeat || openOverlays(OVERLAY_SELECTOR).length > 0) return;
+      void requestCloseTop('ui');
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [hasScreens, requestCloseTop]);
 
   // Свайп назад от левого края (React touch + rAF, 0 setState во время ведения пальцем)
   useEffect(() => {
@@ -813,7 +845,7 @@ export function ScreenStack({
                 }}
                 className="screen-stack-body"
               >
-                <VStack className="mx-auto w-full max-w-2xl px-3 pt-3 pb-6 sm:px-6">
+                <VStack className={`mx-auto w-full px-3 pt-3 pb-6 sm:px-6 ${item.isWide ? 'max-w-5xl' : 'max-w-2xl'}`}>
                   {item.children}
                 </VStack>
               </div>
