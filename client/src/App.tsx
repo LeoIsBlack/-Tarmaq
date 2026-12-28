@@ -77,6 +77,7 @@ import { BarcodeScannerModal } from './components/BarcodeScannerModal';
 import { ProductPeek } from './components/ProductPeek';
 import { passScan, useBarcodeWedge } from './hooks/useBarcodeWedge';
 import { useTabPager } from './hooks/useTabSwipe';
+import { useScrubbedTab, useTabbarScrub } from './hooks/useTabbarScrub';
 import { haptic } from './lib/haptics';
 import { feedbackError, feedbackOk } from './lib/feedback';
 import { barcodeError, normalizeBarcode } from './lib/limits';
@@ -908,7 +909,9 @@ function MainApp() {
   const asTab = inTabs;
   // Не-вкладочный раздел (Склад, Приёмка, Настройки, Отчёты…) открыт с главной — внизу подсвечена «Главная»
   const activeIdx = asTab ? Math.max(0, tabItems.findIndex((n) => n.key === role)) : 0;
-  const activeTab = scanTab && activeIdx >= scanAt ? activeIdx + 1 : activeIdx;
+  /** Подсветка меню в покое: кнопка сканера занимает своё место, но вкладкой не считается */
+  const pillAt = (idx: number) => `translate3d(${(scanTab && idx >= scanAt ? idx + 1 : idx) * 100}%, 0, 0)`;
+  const pillTransform = pillAt(activeIdx);
   const hiddenBadge = navItems.filter((n) => !tabItems.includes(n)).reduce((sum, n) => sum + (n.badge || 0), 0);
 
   const statusText = !online ? 'Нет сети' : sseConnected ? 'На связи' : 'Подключение…';
@@ -976,12 +979,12 @@ function MainApp() {
     };
   }, [showPager, activeIdx, role, openPage, booting]);
 
-  // Синхронизируем положение pill-индикатора после смены activeTab/tabCount
+  // Синхронизируем положение pill-индикатора после смены вкладки
   useLayoutEffect(() => {
     const pill = pillRef.current;
     if (!pill) return;
-    pill.style.transform = `translate3d(${activeTab * 100}%, 0, 0)`;
-  }, [activeTab, tabCount, booting]);
+    pill.style.transform = pillTransform;
+  }, [pillTransform, tabCount, booting]);
 
   // У каждой вкладки сохраняется своё место прокрутки даже после выхода в не-вкладочные разделы (Настройки, Склад…)
   const firstRole = useRef(true);
@@ -1055,6 +1058,14 @@ function MainApp() {
       scrollCurrentToTop();
     }
   };
+
+  const tabbarScrub = useTabbarScrub({
+    navRef,
+    pillRef,
+    activeIndex: activeIdx,
+    restTransform: pillAt,
+    onPick: (idx) => setRole(tabItems[idx].key)
+  });
 
   const handleOpenRole = useCallback(
     (r: Role, start?: SectionStart) => {
@@ -1741,6 +1752,7 @@ function MainApp() {
       {!chatOpen && (
         <nav
           ref={navRef}
+          {...tabbarScrub}
           aria-label="Разделы"
           data-ios-dock=""
           className={`tabbar lg:hidden fixed z-30 inset-x-0 bottom-0 grid ${TAB_COLS[tabCount] || 'grid-cols-5'}`}
@@ -1935,6 +1947,8 @@ function TabButton({
   current: boolean;
   onClick: () => void;
 }) {
+  const scrubbed = useScrubbedTab();
+  const lit = scrubbed === null ? active : scrubbed === tabIdx;
   return (
     <button
       type="button"
@@ -1942,11 +1956,11 @@ function TabButton({
       aria-current={current ? 'page' : undefined}
       onClick={onClick}
       className={`tab-press relative z-10 h-16 flex flex-col items-center justify-center gap-1 font-semibold cursor-pointer min-w-0 ${
-        active ? 'text-accent' : 'text-muted'
+        lit ? 'text-accent' : 'text-muted'
       }`}
     >
       <span className="relative flex h-6 w-6 items-center justify-center">
-        <NavIcon section={section} outline={icon} isActive={active} className="h-[22px] w-[22px]" />
+        <NavIcon section={section} outline={icon} isActive={lit} className="h-[22px] w-[22px]" />
         {badge !== undefined && (
           <span
             key={badge}

@@ -1434,6 +1434,9 @@
     margin-bottom: var(--dock-offset);
     border-radius: var(--radius-4xl);
     touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
     background: linear-gradient(
       180deg,
       color-mix(in srgb, var(--surface) 64%, transparent) 0%,
@@ -2293,20 +2296,9 @@ input[type='number'] {
   left: 0;
   height: 52px;
   transform: translate3d(0, 0, 0);
-  transition: transform 0.28s cubic-bezier(0.22, 1.1, 0.36, 1), opacity 0.18s ease;
+  transition: transform 0.22s cubic-bezier(0.22, 1.1, 0.36, 1), opacity 0.18s ease;
   will-change: transform;
   pointer-events: none;
-}
-/* Синхронная смена цвета текста/иконки вкладки при живом свайпе без React-ререндеров */
-.tabbar[data-swipe-target] [data-tab-idx] {
-  color: var(--color-muted);
-}
-.tabbar[data-swipe-target='0'] [data-tab-idx='0'],
-.tabbar[data-swipe-target='1'] [data-tab-idx='1'],
-.tabbar[data-swipe-target='2'] [data-tab-idx='2'],
-.tabbar[data-swipe-target='3'] [data-tab-idx='3'],
-.tabbar[data-swipe-target='4'] [data-tab-idx='4'] {
-  color: var(--color-accent);
 }
 @keyframes tab-icon-pop {
   0% { transform: scale(0.86); }
