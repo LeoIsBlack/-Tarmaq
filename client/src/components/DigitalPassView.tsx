@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { updateScrollHeader } from '../lib/scrollHeader';
+import { appScroll } from '../lib/keyboard';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, RefreshCw } from 'lucide-react';
 import { apiFetch, formatDateTime, formatTenge, showName } from '../lib/api';
 import { QrCodeImg } from './QrCodeImg';
@@ -71,6 +73,15 @@ export function DigitalPassView({ token }: { token: string }) {
     return () => clearInterval(timer);
   }, [loadPass]);
 
+  const header = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const root = appScroll();
+    const update = () => updateScrollHeader(header.current, root.scrollTop);
+    update();
+    root.addEventListener('scroll', update, { passive: true });
+    return () => root.removeEventListener('scroll', update);
+  }, [data]);
+
   if (!data && !error) {
     return <BootSplash />;
   }
@@ -100,9 +111,9 @@ export function DigitalPassView({ token }: { token: string }) {
   return (
     <div className="min-h-full bg-fill">
       <TopLoadBar />
-      <header className="glass sticky top-0 z-10 border-b border-line safe-top">
+      <header ref={header} className="glass sticky top-0 z-10 border-b border-line safe-top">
         <div className="mx-auto max-w-md min-h-13 px-4 py-1 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="pass-scroll-title flex items-center gap-2.5 min-w-0">
             <TarmaqLogo variant="light" compact />
             <span className="text-[14px] font-medium text-ink truncate">{company.name}</span>
           </div>

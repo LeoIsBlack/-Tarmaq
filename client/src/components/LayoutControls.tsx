@@ -161,7 +161,7 @@ export function IconGroup<T extends string>({
           aria-label={o.title}
           onClick={() => onChange(o.value)}
           className={`min-h-11 min-w-11 px-2.5 gap-1.5 rounded-[10px] flex items-center justify-center cursor-pointer transition-colors ${
-            value === o.value ? 'bg-white text-ink font-semibold shadow-[0_1px_3px_rgba(0,0,0,0.12)]' : 'text-muted hover:text-ink'
+            value === o.value ? 'bg-surface text-ink font-semibold shadow-[0_1px_3px_rgba(0,0,0,0.12)]' : 'text-muted hover:text-ink'
           }`}
         >
           {o.icon}

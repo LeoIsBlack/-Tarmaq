@@ -192,19 +192,19 @@
     --color-syntax-diff-header: transparent;
     --color-syntax-added-marker: var(--color-syntax-punctuation);
     --color-syntax-removed-marker: var(--color-syntax-punctuation);
-    --color-background-surface: light-dark(#FFFFFF, #162642);
-    --color-background-body: light-dark(rgb(244 245 249), #0F1E36);
-    --color-background-card: light-dark(#FFFFFF, #1B2D4C);
+    --color-background-surface: light-dark(#FFFFFF, rgb(28 28 30));
+    --color-background-body: light-dark(rgb(244 245 249), rgb(0 0 0));
+    --color-background-card: light-dark(#FFFFFF, rgb(28 28 30));
     --color-background-popover: light-dark(#ffffff, #1b1b1b);
-    --color-background-muted: light-dark(rgb(244 245 249), #1B2D4C);
-    --color-accent: light-dark(#2F6BEA, #5B8DEF);
+    --color-background-muted: light-dark(rgb(244 245 249), rgb(44 44 46));
+    --color-accent: light-dark(#2F6BEA, rgb(47 107 234));
     --color-accent-muted: light-dark(#d4d4d4, #474747);
     --color-neutral: light-dark(#0000000F, #ffffff1A);
     --color-overlay: light-dark(#00000080, #000000CC);
     --color-overlay-hover: light-dark(#0000000D, #ffffff0D);
     --color-overlay-pressed: light-dark(#0000001A, #ffffff1A);
     --color-text-primary: light-dark(rgb(22 26 37), #FFFFFF);
-    --color-text-secondary: light-dark(rgb(92 101 120), #A3B1CC);
+    --color-text-secondary: light-dark(rgb(92 101 120), rgb(175 175 187));
     --color-text-disabled: light-dark(#919191, #525252);
     --color-text-accent: light-dark(rgb(31 87 204), #7AA4F4);
     --color-on-dark: #ffffff;
@@ -228,13 +228,13 @@
     --color-icon-primary: light-dark(#000000, #ffffff);
     --color-icon-secondary: light-dark(#6a6a6a, #9e9e9e);
     --color-icon-disabled: light-dark(#919191, #525252);
-    --color-success: light-dark(#08707A, #14B8A6);
-    --color-warning: light-dark(#B25000, #F59E0B);
-    --color-error: light-dark(#C62828, #EF4444);
+    --color-success: light-dark(#08707A, rgb(67 213 176));
+    --color-warning: light-dark(#B25000, rgb(255 186 78));
+    --color-error: light-dark(#C62828, rgb(255 111 111));
     --color-success-muted: light-dark(#bce0bb, #90ca903D);
     --color-error-muted: light-dark(#ffc4be, #ff98903D);
     --color-warning-muted: light-dark(#fae19e, #e2b6233D);
-    --color-border: light-dark(rgb(228 231 238), #293E63);
+    --color-border: light-dark(rgb(228 231 238), rgb(58 58 60));
     --color-border-emphasized: light-dark(#d4d4d4, #525252);
     --color-border-control: light-dark(#848484, #777777);
     --color-skeleton: light-dark(#d4d4d4, #525252);
@@ -282,8 +282,8 @@
     --color-text-gray: light-dark(#1b1b1b, #d4d4d4);
     --radius-none: 0px;
     --radius-inner: 0.375rem;
-    --radius-element: 0.875rem;
-    --radius-container: 1.25rem;
+    --radius-element: 1rem;
+    --radius-container: 1.5rem;
     --radius-page: 1.75rem;
     --radius-chat: 28px;
     --radius-full: 9999px;
@@ -306,6 +306,10 @@
     --color-data-neutral: light-dark(#8E95A1, #8E95A1);
     --size-element-sm: 36px;
     --size-element-md: 44px;
+    --font-weight-normal: 380;
+    --font-weight-medium: 430;
+    --font-weight-semibold: 455;
+    --font-weight-bold: 520;
     --color-icon-info: var(--color-text-info);
     --color-icon-success: var(--color-text-success);
     --color-icon-warning: var(--color-text-warning);
@@ -316,10 +320,41 @@
     --color-border-error: var(--color-text-error);
     --duration-exit: var(--duration-fast);
     --astryx-theme-neutral-color-status-fill-accent: light-dark(#0074e2, #6d9cfe);
-    --tarmaq-hero: #CBE2FD;
+    --tarmaq-switch-on: rgb(48 209 88);
+    --tarmaq-switch-off: light-dark(rgb(209 209 214), rgb(72 72 74));
+    --tarmaq-press-shade: light-dark(rgb(20 46 84 / 12%), rgb(255 255 255 / 15%));
+    --tarmaq-press-release: 280ms;
+    --tarmaq-response: cubic-bezier(.22, .78, .24, 1);
+    --tarmaq-success: var(--color-success);
+    --tarmaq-warning: var(--color-warning);
+    --tarmaq-warm-button: rgb(178 80 0);
+    --tarmaq-action: rgb(47 107 234);
+    --tarmaq-link: light-dark(rgb(47 107 234), rgb(104 177 255));
+    --tarmaq-ink-secondary: light-dark(rgb(55 62 80), rgb(222 222 230));
+    --tarmaq-faint: light-dark(rgb(107 117 136), rgb(158 158 170));
+    --tarmaq-fill-2: light-dark(rgb(231 233 240), rgb(48 48 52));
+    --tarmaq-row-hover: light-dark(rgb(247 248 251), rgb(44 44 48));
+    --tarmaq-line-strong: light-dark(rgb(197 203 212), rgb(84 84 88));
+    --tarmaq-accent-soft: light-dark(rgb(238 243 254), rgb(26 47 76));
+    --tarmaq-accent-soft-2: light-dark(rgb(225 234 253), rgb(31 59 96));
+    --tarmaq-accent-hover: light-dark(rgb(31 87 204), rgb(145 196 255));
+    --tarmaq-success-soft: light-dark(rgb(229 244 245), rgb(15 51 48));
+    --tarmaq-warning-soft: light-dark(rgb(255 243 224), rgb(62 42 17));
+    --tarmaq-danger-soft: light-dark(rgb(253 236 236), rgb(71 29 34));
+    --tarmaq-danger-soft-2: light-dark(rgb(250 217 221), rgb(90 34 40));
+    --tarmaq-danger-line: light-dark(rgb(249 201 207), rgb(111 55 62));
+    --tarmaq-screen-bottom: 7.25rem;
+    --tarmaq-dock-font: "Onest Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --tarmaq-title-size: clamp(1.5rem, 7.4vw, 1.75rem);
+    --tarmaq-title-spacing: -0.035em;
+    --tarmaq-label-spacing: -0.015em;
+    --tarmaq-dock-green: light-dark(rgb(22 166 87), rgb(48 209 88));
+    --tarmaq-dock-icon: rgb(151 151 151);
+    --tarmaq-dock-caption: light-dark(rgb(84 84 84), rgb(189 189 198));
+    --tarmaq-hero: light-dark(rgb(203 226 253), rgb(24 48 78));
     --tarmaq-hero-footer: color-mix(in srgb, var(--color-background-surface) 60%, var(--tarmaq-hero));
-    --tarmaq-hero-ink: #0F1E36;
-    --tarmaq-icon-surface: #EFF3FF;
+    --tarmaq-hero-ink: light-dark(rgb(15 30 54), rgb(245 248 255));
+    --tarmaq-icon-surface: light-dark(rgb(239 243 255), rgb(32 50 78));
     --tarmaq-illustration-blue: #1C58EA;
     --tarmaq-counter: #E02D1A;
   }
@@ -522,11 +557,14 @@
   .astryx-segmented-control {
     padding: var(--spacing-1);
     background-color: var(--color-fill-2);
+    border-radius: 9999px;
     --_segmented-control-padding: var(--spacing-1);
+    --_segmented-control-radius: 9999px;
   }
 
   .astryx-segmented-control-item {
     --color-text-secondary: light-dark(#474747, #c6c6c6);
+    border-radius: 9999px;
   }
 
   .astryx-segmented-control-item[data-size="sm"] {
@@ -545,8 +583,19 @@
     box-shadow: none;
   }
 
+  .astryx-segmented-control-item[data-selected="selected"] {
+    box-shadow: 0 1px 3px color-mix(in srgb, var(--color-navy) 10%, transparent);
+  }
+
   .astryx-switch {
     --color-background-gray: var(--color-border-emphasized);
+    background-color: var(--tarmaq-switch-off);
+    width: 3.25rem;
+    height: 1.75rem;
+  }
+
+  .astryx-switch[data-checked="checked"] {
+    background-color: var(--tarmaq-switch-on);
   }
 
   .astryx-progress-bar {
@@ -603,6 +652,12 @@
 
   .astryx-section {
     --astryx-section-padding: var(--spacing-3);
+  }
+
+  .astryx-switch-thumb {
+    background-color: var(--color-white);
+    --_switch-thumb-width: 1.5rem;
+    --_switch-thumb-height: 1.5rem;
   }
 
   .astryx-progress-bar-track {
@@ -786,10 +841,6 @@
 
 @layer astryx-theme {
 @scope ([data-astryx-theme="tarmaq"]) to ([data-astryx-theme]) {
-  :scope {
-    --_theme-root-tarmaq-hero: var(--tarmaq-hero);
-  }
-
   [data-astryx-media="dark"] {
     --color-syntax-keyword: light-dark(#6b187c, #efa8ff);
     --color-syntax-string: light-dark(#0b5615, #a4d6a3);
@@ -809,17 +860,17 @@
     --color-syntax-removed: color-mix(in srgb, var(--color-error-muted) 25%, transparent);
     --color-syntax-added-marker: var(--color-syntax-punctuation);
     --color-syntax-removed-marker: var(--color-syntax-punctuation);
-    --color-background-surface: light-dark(#FFFFFF, #162642);
-    --color-background-body: light-dark(rgb(244 245 249), #0F1E36);
-    --color-background-card: light-dark(#FFFFFF, #1B2D4C);
+    --color-background-surface: light-dark(#FFFFFF, rgb(28 28 30));
+    --color-background-body: light-dark(rgb(244 245 249), rgb(0 0 0));
+    --color-background-card: light-dark(#FFFFFF, rgb(28 28 30));
     --color-background-popover: light-dark(#ffffff, #1b1b1b);
-    --color-background-muted: light-dark(rgb(244 245 249), #1B2D4C);
+    --color-background-muted: light-dark(rgb(244 245 249), rgb(44 44 46));
     --color-accent-muted: light-dark(#d4d4d4, #474747);
     --color-neutral: light-dark(#0000000F, #ffffff1A);
     --color-overlay: light-dark(#00000080, #000000CC);
     --color-overlay-hover: light-dark(#0000000D, #ffffff0D);
     --color-overlay-pressed: light-dark(#0000001A, #ffffff1A);
-    --color-text-secondary: light-dark(rgb(92 101 120), #A3B1CC);
+    --color-text-secondary: light-dark(rgb(92 101 120), rgb(175 175 187));
     --color-text-disabled: light-dark(#919191, #525252);
     --color-text-accent: light-dark(rgb(31 87 204), #7AA4F4);
     --color-on-accent: light-dark(#FFFFFF, #FFFFFF);
@@ -840,13 +891,13 @@
     --color-icon-accent: light-dark(#1b1b1b, #f1f1f1);
     --color-icon-secondary: light-dark(#6a6a6a, #9e9e9e);
     --color-icon-disabled: light-dark(#919191, #525252);
-    --color-success: light-dark(#08707A, #14B8A6);
-    --color-warning: light-dark(#B25000, #F59E0B);
-    --color-error: light-dark(#C62828, #EF4444);
+    --color-success: light-dark(#08707A, rgb(67 213 176));
+    --color-warning: light-dark(#B25000, rgb(255 186 78));
+    --color-error: light-dark(#C62828, rgb(255 111 111));
     --color-success-muted: light-dark(#bce0bb, #90ca903D);
     --color-error-muted: light-dark(#ffc4be, #ff98903D);
     --color-warning-muted: light-dark(#fae19e, #e2b6233D);
-    --color-border: light-dark(rgb(228 231 238), #293E63);
+    --color-border: light-dark(rgb(228 231 238), rgb(58 58 60));
     --color-border-emphasized: light-dark(#d4d4d4, #525252);
     --color-border-control: light-dark(#848484, #777777);
     --color-skeleton: light-dark(#d4d4d4, #525252);
@@ -911,7 +962,30 @@
     --color-border-warning: var(--color-text-warning);
     --color-border-error: var(--color-text-error);
     --astryx-theme-neutral-color-status-fill-accent: light-dark(#0074e2, #6d9cfe);
-    --tarmaq-hero-footer: color-mix(in srgb, var(--color-background-surface) 60%, var(--_theme-root-tarmaq-hero));
+    --tarmaq-switch-off: light-dark(rgb(209 209 214), rgb(72 72 74));
+    --tarmaq-press-shade: light-dark(rgb(20 46 84 / 12%), rgb(255 255 255 / 15%));
+    --tarmaq-success: var(--color-success);
+    --tarmaq-warning: var(--color-warning);
+    --tarmaq-link: light-dark(rgb(47 107 234), rgb(104 177 255));
+    --tarmaq-ink-secondary: light-dark(rgb(55 62 80), rgb(222 222 230));
+    --tarmaq-faint: light-dark(rgb(107 117 136), rgb(158 158 170));
+    --tarmaq-fill-2: light-dark(rgb(231 233 240), rgb(48 48 52));
+    --tarmaq-row-hover: light-dark(rgb(247 248 251), rgb(44 44 48));
+    --tarmaq-line-strong: light-dark(rgb(197 203 212), rgb(84 84 88));
+    --tarmaq-accent-soft: light-dark(rgb(238 243 254), rgb(26 47 76));
+    --tarmaq-accent-soft-2: light-dark(rgb(225 234 253), rgb(31 59 96));
+    --tarmaq-accent-hover: light-dark(rgb(31 87 204), rgb(145 196 255));
+    --tarmaq-success-soft: light-dark(rgb(229 244 245), rgb(15 51 48));
+    --tarmaq-warning-soft: light-dark(rgb(255 243 224), rgb(62 42 17));
+    --tarmaq-danger-soft: light-dark(rgb(253 236 236), rgb(71 29 34));
+    --tarmaq-danger-soft-2: light-dark(rgb(250 217 221), rgb(90 34 40));
+    --tarmaq-danger-line: light-dark(rgb(249 201 207), rgb(111 55 62));
+    --tarmaq-dock-green: light-dark(rgb(22 166 87), rgb(48 209 88));
+    --tarmaq-dock-caption: light-dark(rgb(84 84 84), rgb(189 189 198));
+    --tarmaq-hero: light-dark(rgb(203 226 253), rgb(24 48 78));
+    --tarmaq-hero-footer: color-mix(in srgb, var(--color-background-surface) 60%, var(--tarmaq-hero));
+    --tarmaq-hero-ink: light-dark(rgb(15 30 54), rgb(245 248 255));
+    --tarmaq-icon-surface: light-dark(rgb(239 243 255), rgb(32 50 78));
     color-scheme: dark;
     --color-text-primary: var(--color-on-dark);
     --color-icon-primary: var(--color-on-dark);
@@ -937,17 +1011,17 @@
     --color-syntax-removed: color-mix(in srgb, var(--color-error-muted) 25%, transparent);
     --color-syntax-added-marker: var(--color-syntax-punctuation);
     --color-syntax-removed-marker: var(--color-syntax-punctuation);
-    --color-background-surface: light-dark(#FFFFFF, #162642);
-    --color-background-body: light-dark(rgb(244 245 249), #0F1E36);
-    --color-background-card: light-dark(#FFFFFF, #1B2D4C);
+    --color-background-surface: light-dark(#FFFFFF, rgb(28 28 30));
+    --color-background-body: light-dark(rgb(244 245 249), rgb(0 0 0));
+    --color-background-card: light-dark(#FFFFFF, rgb(28 28 30));
     --color-background-popover: light-dark(#ffffff, #1b1b1b);
-    --color-background-muted: light-dark(rgb(244 245 249), #1B2D4C);
+    --color-background-muted: light-dark(rgb(244 245 249), rgb(44 44 46));
     --color-accent-muted: light-dark(#d4d4d4, #474747);
     --color-neutral: light-dark(#0000000F, #ffffff1A);
     --color-overlay: light-dark(#00000080, #000000CC);
     --color-overlay-hover: light-dark(#0000000D, #ffffff0D);
     --color-overlay-pressed: light-dark(#0000001A, #ffffff1A);
-    --color-text-secondary: light-dark(rgb(92 101 120), #A3B1CC);
+    --color-text-secondary: light-dark(rgb(92 101 120), rgb(175 175 187));
     --color-text-disabled: light-dark(#919191, #525252);
     --color-text-accent: light-dark(rgb(31 87 204), #7AA4F4);
     --color-on-accent: light-dark(#FFFFFF, #FFFFFF);
@@ -968,13 +1042,13 @@
     --color-icon-accent: light-dark(#1b1b1b, #f1f1f1);
     --color-icon-secondary: light-dark(#6a6a6a, #9e9e9e);
     --color-icon-disabled: light-dark(#919191, #525252);
-    --color-success: light-dark(#08707A, #14B8A6);
-    --color-warning: light-dark(#B25000, #F59E0B);
-    --color-error: light-dark(#C62828, #EF4444);
+    --color-success: light-dark(#08707A, rgb(67 213 176));
+    --color-warning: light-dark(#B25000, rgb(255 186 78));
+    --color-error: light-dark(#C62828, rgb(255 111 111));
     --color-success-muted: light-dark(#bce0bb, #90ca903D);
     --color-error-muted: light-dark(#ffc4be, #ff98903D);
     --color-warning-muted: light-dark(#fae19e, #e2b6233D);
-    --color-border: light-dark(rgb(228 231 238), #293E63);
+    --color-border: light-dark(rgb(228 231 238), rgb(58 58 60));
     --color-border-emphasized: light-dark(#d4d4d4, #525252);
     --color-border-control: light-dark(#848484, #777777);
     --color-skeleton: light-dark(#d4d4d4, #525252);
@@ -1039,7 +1113,30 @@
     --color-border-warning: var(--color-text-warning);
     --color-border-error: var(--color-text-error);
     --astryx-theme-neutral-color-status-fill-accent: light-dark(#0074e2, #6d9cfe);
-    --tarmaq-hero-footer: color-mix(in srgb, var(--color-background-surface) 60%, var(--_theme-root-tarmaq-hero));
+    --tarmaq-switch-off: light-dark(rgb(209 209 214), rgb(72 72 74));
+    --tarmaq-press-shade: light-dark(rgb(20 46 84 / 12%), rgb(255 255 255 / 15%));
+    --tarmaq-success: var(--color-success);
+    --tarmaq-warning: var(--color-warning);
+    --tarmaq-link: light-dark(rgb(47 107 234), rgb(104 177 255));
+    --tarmaq-ink-secondary: light-dark(rgb(55 62 80), rgb(222 222 230));
+    --tarmaq-faint: light-dark(rgb(107 117 136), rgb(158 158 170));
+    --tarmaq-fill-2: light-dark(rgb(231 233 240), rgb(48 48 52));
+    --tarmaq-row-hover: light-dark(rgb(247 248 251), rgb(44 44 48));
+    --tarmaq-line-strong: light-dark(rgb(197 203 212), rgb(84 84 88));
+    --tarmaq-accent-soft: light-dark(rgb(238 243 254), rgb(26 47 76));
+    --tarmaq-accent-soft-2: light-dark(rgb(225 234 253), rgb(31 59 96));
+    --tarmaq-accent-hover: light-dark(rgb(31 87 204), rgb(145 196 255));
+    --tarmaq-success-soft: light-dark(rgb(229 244 245), rgb(15 51 48));
+    --tarmaq-warning-soft: light-dark(rgb(255 243 224), rgb(62 42 17));
+    --tarmaq-danger-soft: light-dark(rgb(253 236 236), rgb(71 29 34));
+    --tarmaq-danger-soft-2: light-dark(rgb(250 217 221), rgb(90 34 40));
+    --tarmaq-danger-line: light-dark(rgb(249 201 207), rgb(111 55 62));
+    --tarmaq-dock-green: light-dark(rgb(22 166 87), rgb(48 209 88));
+    --tarmaq-dock-caption: light-dark(rgb(84 84 84), rgb(189 189 198));
+    --tarmaq-hero: light-dark(rgb(203 226 253), rgb(24 48 78));
+    --tarmaq-hero-footer: color-mix(in srgb, var(--color-background-surface) 60%, var(--tarmaq-hero));
+    --tarmaq-hero-ink: light-dark(rgb(15 30 54), rgb(245 248 255));
+    --tarmaq-icon-surface: light-dark(rgb(239 243 255), rgb(32 50 78));
     color-scheme: light;
     --color-text-primary: var(--color-on-light);
     --color-icon-primary: var(--color-on-light);
@@ -1065,17 +1162,17 @@
     --color-syntax-removed: color-mix(in srgb, var(--color-error-muted) 25%, transparent);
     --color-syntax-added-marker: var(--color-syntax-punctuation);
     --color-syntax-removed-marker: var(--color-syntax-punctuation);
-    --color-background-surface: light-dark(#FFFFFF, #162642);
-    --color-background-body: light-dark(rgb(244 245 249), #0F1E36);
-    --color-background-card: light-dark(#FFFFFF, #1B2D4C);
+    --color-background-surface: light-dark(#FFFFFF, rgb(28 28 30));
+    --color-background-body: light-dark(rgb(244 245 249), rgb(0 0 0));
+    --color-background-card: light-dark(#FFFFFF, rgb(28 28 30));
     --color-background-popover: light-dark(#ffffff, #1b1b1b);
-    --color-background-muted: light-dark(rgb(244 245 249), #1B2D4C);
+    --color-background-muted: light-dark(rgb(244 245 249), rgb(44 44 46));
     --color-accent-muted: light-dark(#d4d4d4, #474747);
     --color-neutral: light-dark(#0000000F, #ffffff1A);
     --color-overlay: light-dark(#00000080, #000000CC);
     --color-overlay-hover: light-dark(#0000000D, #ffffff0D);
     --color-overlay-pressed: light-dark(#0000001A, #ffffff1A);
-    --color-text-secondary: light-dark(rgb(92 101 120), #A3B1CC);
+    --color-text-secondary: light-dark(rgb(92 101 120), rgb(175 175 187));
     --color-text-disabled: light-dark(#919191, #525252);
     --color-text-accent: light-dark(rgb(31 87 204), #7AA4F4);
     --color-on-accent: light-dark(#FFFFFF, #FFFFFF);
@@ -1096,13 +1193,13 @@
     --color-icon-accent: light-dark(#1b1b1b, #f1f1f1);
     --color-icon-secondary: light-dark(#6a6a6a, #9e9e9e);
     --color-icon-disabled: light-dark(#919191, #525252);
-    --color-success: light-dark(#08707A, #14B8A6);
-    --color-warning: light-dark(#B25000, #F59E0B);
-    --color-error: light-dark(#C62828, #EF4444);
+    --color-success: light-dark(#08707A, rgb(67 213 176));
+    --color-warning: light-dark(#B25000, rgb(255 186 78));
+    --color-error: light-dark(#C62828, rgb(255 111 111));
     --color-success-muted: light-dark(#bce0bb, #90ca903D);
     --color-error-muted: light-dark(#ffc4be, #ff98903D);
     --color-warning-muted: light-dark(#fae19e, #e2b6233D);
-    --color-border: light-dark(rgb(228 231 238), #293E63);
+    --color-border: light-dark(rgb(228 231 238), rgb(58 58 60));
     --color-border-emphasized: light-dark(#d4d4d4, #525252);
     --color-border-control: light-dark(#848484, #777777);
     --color-skeleton: light-dark(#d4d4d4, #525252);
@@ -1167,7 +1264,30 @@
     --color-border-warning: var(--color-text-warning);
     --color-border-error: var(--color-text-error);
     --astryx-theme-neutral-color-status-fill-accent: light-dark(#0074e2, #6d9cfe);
-    --tarmaq-hero-footer: color-mix(in srgb, var(--color-background-surface) 60%, var(--_theme-root-tarmaq-hero));
+    --tarmaq-switch-off: light-dark(rgb(209 209 214), rgb(72 72 74));
+    --tarmaq-press-shade: light-dark(rgb(20 46 84 / 12%), rgb(255 255 255 / 15%));
+    --tarmaq-success: var(--color-success);
+    --tarmaq-warning: var(--color-warning);
+    --tarmaq-link: light-dark(rgb(47 107 234), rgb(104 177 255));
+    --tarmaq-ink-secondary: light-dark(rgb(55 62 80), rgb(222 222 230));
+    --tarmaq-faint: light-dark(rgb(107 117 136), rgb(158 158 170));
+    --tarmaq-fill-2: light-dark(rgb(231 233 240), rgb(48 48 52));
+    --tarmaq-row-hover: light-dark(rgb(247 248 251), rgb(44 44 48));
+    --tarmaq-line-strong: light-dark(rgb(197 203 212), rgb(84 84 88));
+    --tarmaq-accent-soft: light-dark(rgb(238 243 254), rgb(26 47 76));
+    --tarmaq-accent-soft-2: light-dark(rgb(225 234 253), rgb(31 59 96));
+    --tarmaq-accent-hover: light-dark(rgb(31 87 204), rgb(145 196 255));
+    --tarmaq-success-soft: light-dark(rgb(229 244 245), rgb(15 51 48));
+    --tarmaq-warning-soft: light-dark(rgb(255 243 224), rgb(62 42 17));
+    --tarmaq-danger-soft: light-dark(rgb(253 236 236), rgb(71 29 34));
+    --tarmaq-danger-soft-2: light-dark(rgb(250 217 221), rgb(90 34 40));
+    --tarmaq-danger-line: light-dark(rgb(249 201 207), rgb(111 55 62));
+    --tarmaq-dock-green: light-dark(rgb(22 166 87), rgb(48 209 88));
+    --tarmaq-dock-caption: light-dark(rgb(84 84 84), rgb(189 189 198));
+    --tarmaq-hero: light-dark(rgb(203 226 253), rgb(24 48 78));
+    --tarmaq-hero-footer: color-mix(in srgb, var(--color-background-surface) 60%, var(--tarmaq-hero));
+    --tarmaq-hero-ink: light-dark(rgb(15 30 54), rgb(245 248 255));
+    --tarmaq-icon-surface: light-dark(rgb(239 243 255), rgb(32 50 78));
     color-scheme: light;
     --color-text-primary: var(--color-on-light);
     --color-icon-primary: var(--color-on-light);
@@ -1194,17 +1314,17 @@
     --color-syntax-removed: color-mix(in srgb, var(--color-error-muted) 25%, transparent);
     --color-syntax-added-marker: var(--color-syntax-punctuation);
     --color-syntax-removed-marker: var(--color-syntax-punctuation);
-    --color-background-surface: light-dark(#FFFFFF, #162642);
-    --color-background-body: light-dark(rgb(244 245 249), #0F1E36);
-    --color-background-card: light-dark(#FFFFFF, #1B2D4C);
+    --color-background-surface: light-dark(#FFFFFF, rgb(28 28 30));
+    --color-background-body: light-dark(rgb(244 245 249), rgb(0 0 0));
+    --color-background-card: light-dark(#FFFFFF, rgb(28 28 30));
     --color-background-popover: light-dark(#ffffff, #1b1b1b);
-    --color-background-muted: light-dark(rgb(244 245 249), #1B2D4C);
+    --color-background-muted: light-dark(rgb(244 245 249), rgb(44 44 46));
     --color-accent-muted: light-dark(#d4d4d4, #474747);
     --color-neutral: light-dark(#0000000F, #ffffff1A);
     --color-overlay: light-dark(#00000080, #000000CC);
     --color-overlay-hover: light-dark(#0000000D, #ffffff0D);
     --color-overlay-pressed: light-dark(#0000001A, #ffffff1A);
-    --color-text-secondary: light-dark(rgb(92 101 120), #A3B1CC);
+    --color-text-secondary: light-dark(rgb(92 101 120), rgb(175 175 187));
     --color-text-disabled: light-dark(#919191, #525252);
     --color-text-accent: light-dark(rgb(31 87 204), #7AA4F4);
     --color-on-accent: light-dark(#FFFFFF, #FFFFFF);
@@ -1225,13 +1345,13 @@
     --color-icon-accent: light-dark(#1b1b1b, #f1f1f1);
     --color-icon-secondary: light-dark(#6a6a6a, #9e9e9e);
     --color-icon-disabled: light-dark(#919191, #525252);
-    --color-success: light-dark(#08707A, #14B8A6);
-    --color-warning: light-dark(#B25000, #F59E0B);
-    --color-error: light-dark(#C62828, #EF4444);
+    --color-success: light-dark(#08707A, rgb(67 213 176));
+    --color-warning: light-dark(#B25000, rgb(255 186 78));
+    --color-error: light-dark(#C62828, rgb(255 111 111));
     --color-success-muted: light-dark(#bce0bb, #90ca903D);
     --color-error-muted: light-dark(#ffc4be, #ff98903D);
     --color-warning-muted: light-dark(#fae19e, #e2b6233D);
-    --color-border: light-dark(rgb(228 231 238), #293E63);
+    --color-border: light-dark(rgb(228 231 238), rgb(58 58 60));
     --color-border-emphasized: light-dark(#d4d4d4, #525252);
     --color-border-control: light-dark(#848484, #777777);
     --color-skeleton: light-dark(#d4d4d4, #525252);
@@ -1296,55 +1416,34 @@
     --color-border-warning: var(--color-text-warning);
     --color-border-error: var(--color-text-error);
     --astryx-theme-neutral-color-status-fill-accent: light-dark(#0074e2, #6d9cfe);
-    --tarmaq-hero-footer: color-mix(in srgb, var(--color-background-surface) 60%, var(--_theme-root-tarmaq-hero));
+    --tarmaq-switch-off: light-dark(rgb(209 209 214), rgb(72 72 74));
+    --tarmaq-press-shade: light-dark(rgb(20 46 84 / 12%), rgb(255 255 255 / 15%));
+    --tarmaq-success: var(--color-success);
+    --tarmaq-warning: var(--color-warning);
+    --tarmaq-link: light-dark(rgb(47 107 234), rgb(104 177 255));
+    --tarmaq-ink-secondary: light-dark(rgb(55 62 80), rgb(222 222 230));
+    --tarmaq-faint: light-dark(rgb(107 117 136), rgb(158 158 170));
+    --tarmaq-fill-2: light-dark(rgb(231 233 240), rgb(48 48 52));
+    --tarmaq-row-hover: light-dark(rgb(247 248 251), rgb(44 44 48));
+    --tarmaq-line-strong: light-dark(rgb(197 203 212), rgb(84 84 88));
+    --tarmaq-accent-soft: light-dark(rgb(238 243 254), rgb(26 47 76));
+    --tarmaq-accent-soft-2: light-dark(rgb(225 234 253), rgb(31 59 96));
+    --tarmaq-accent-hover: light-dark(rgb(31 87 204), rgb(145 196 255));
+    --tarmaq-success-soft: light-dark(rgb(229 244 245), rgb(15 51 48));
+    --tarmaq-warning-soft: light-dark(rgb(255 243 224), rgb(62 42 17));
+    --tarmaq-danger-soft: light-dark(rgb(253 236 236), rgb(71 29 34));
+    --tarmaq-danger-soft-2: light-dark(rgb(250 217 221), rgb(90 34 40));
+    --tarmaq-danger-line: light-dark(rgb(249 201 207), rgb(111 55 62));
+    --tarmaq-dock-green: light-dark(rgb(22 166 87), rgb(48 209 88));
+    --tarmaq-dock-caption: light-dark(rgb(84 84 84), rgb(189 189 198));
+    --tarmaq-hero: light-dark(rgb(203 226 253), rgb(24 48 78));
+    --tarmaq-hero-footer: color-mix(in srgb, var(--color-background-surface) 60%, var(--tarmaq-hero));
+    --tarmaq-hero-ink: light-dark(rgb(15 30 54), rgb(245 248 255));
+    --tarmaq-icon-surface: light-dark(rgb(239 243 255), rgb(32 50 78));
     color-scheme: light;
     --color-text-primary: var(--color-on-light);
     --color-icon-primary: var(--color-on-light);
     --color-accent: var(--color-on-light);
-  }
-  }
-}
-
-@media (width < 1024px) and (pointer: coarse) {
-  @scope ([data-astryx-theme="tarmaq"]) to ([data-astryx-theme]) {
-    [data-astryx-media="dark"] {
-    --tarmaq-hero-footer: color-mix(in srgb, var(--color-background-surface) 60%, var(--_theme-root-tarmaq-hero));
-  }
-
-    [data-astryx-media="light"] {
-    --tarmaq-hero-footer: color-mix(in srgb, var(--color-background-surface) 60%, var(--_theme-root-tarmaq-hero));
-  }
-
-    :where(:scope[data-theme="dark"]) [data-astryx-media-dark-page="light"], :where(:scope:not([data-theme="light"], [data-theme="dark"]):not(:is([data-theme="light"], [data-theme="dark"]) *):where(html[data-astryx-scheme="dark"] *)) [data-astryx-media-dark-page="light"] {
-    --tarmaq-hero-footer: color-mix(in srgb, var(--color-background-surface) 60%, var(--_theme-root-tarmaq-hero));
-  }
-
-    @media (prefers-color-scheme: dark) {
-  :where(:scope:not([data-theme="light"], [data-theme="dark"]):not(:is([data-theme="light"], [data-theme="dark"]) *):where(html:not([data-astryx-scheme]) *)) [data-astryx-media-dark-page="light"], :where(:is([data-theme="light"], [data-theme="dark"]) :scope:not([data-theme="light"], [data-theme="dark"])) [data-astryx-media-dark-page="light"] {
-    --tarmaq-hero-footer: color-mix(in srgb, var(--color-background-surface) 60%, var(--_theme-root-tarmaq-hero));
-  }
-  }
-  }
-}
-
-@media (pointer: coarse) {
-  @scope ([data-astryx-theme="tarmaq"]) to ([data-astryx-theme]) {
-    [data-astryx-media="dark"] {
-    --tarmaq-hero-footer: color-mix(in srgb, var(--color-background-surface) 60%, var(--_theme-root-tarmaq-hero));
-  }
-
-    [data-astryx-media="light"] {
-    --tarmaq-hero-footer: color-mix(in srgb, var(--color-background-surface) 60%, var(--_theme-root-tarmaq-hero));
-  }
-
-    :where(:scope[data-theme="dark"]) [data-astryx-media-dark-page="light"], :where(:scope:not([data-theme="light"], [data-theme="dark"]):not(:is([data-theme="light"], [data-theme="dark"]) *):where(html[data-astryx-scheme="dark"] *)) [data-astryx-media-dark-page="light"] {
-    --tarmaq-hero-footer: color-mix(in srgb, var(--color-background-surface) 60%, var(--_theme-root-tarmaq-hero));
-  }
-
-    @media (prefers-color-scheme: dark) {
-  :where(:scope:not([data-theme="light"], [data-theme="dark"]):not(:is([data-theme="light"], [data-theme="dark"]) *):where(html:not([data-astryx-scheme]) *)) [data-astryx-media-dark-page="light"], :where(:is([data-theme="light"], [data-theme="dark"]) :scope:not([data-theme="light"], [data-theme="dark"])) [data-astryx-media-dark-page="light"] {
-    --tarmaq-hero-footer: color-mix(in srgb, var(--color-background-surface) 60%, var(--_theme-root-tarmaq-hero));
-  }
   }
   }
 }

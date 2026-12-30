@@ -7,10 +7,10 @@ import { InternationalizationProvider } from '@astryxdesign/core/i18n';
 import ruRU from '@astryxdesign/core/locales/ru-RU.generated.js';
 import { tarmaqTheme } from '../themes/tarmaq.js';
 import App from './App';
-import { installIosSwipe } from './lib/iosNavigation';
 import { installKeyboardFit } from './lib/keyboard';
 import { installNativeHooks, isNativeApp } from './lib/native';
 import { installNumericInputBehavior } from './lib/numericInputs';
+import { installPressFeedback } from './lib/pressFeedback';
 import { installRouter } from './lib/router';
 
 // В приложении Tarmaq для Android и ТСД: сканер, печать, файлы и кнопка «Назад» идут через приложение.
@@ -19,7 +19,7 @@ installNativeHooks();
 installKeyboardFit();
 installNumericInputBehavior();
 installRouter();
-installIosSwipe();
+installPressFeedback();
 
 if ('serviceWorker' in navigator && !isNativeApp()) {
   window.addEventListener('load', () => {
@@ -31,7 +31,7 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     {/* Все надписи компонентов Astryx (календарь, месяцы, кнопки) — на русском */}
     <InternationalizationProvider locale="ru-RU" messages={{ 'ru-RU': ruRU }}>
-      <Theme theme={tarmaqTheme} mode="light">
+      <Theme theme={tarmaqTheme} mode="system">
         <App />
       </Theme>
     </InternationalizationProvider>

@@ -109,7 +109,7 @@ function MainFigure({ main, caption }: Pick<SummaryProps, 'main' | 'caption'>) {
   );
 }
 
-function SummaryMetrics({ metrics, stackMetrics }: Pick<SummaryProps, 'metrics' | 'stackMetrics'>) {
+export function SummaryMetrics({ metrics, stackMetrics }: Pick<SummaryProps, 'metrics' | 'stackMetrics'>) {
   const stacked = stackMetrics || metrics.some(metric => format(metric.value).length > 3);
   const wide = metrics.some(metric => format(metric.value).length > 12);
   return (

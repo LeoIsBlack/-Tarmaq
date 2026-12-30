@@ -3,11 +3,13 @@
 // Как только владелец задал свой номер и пароль — каждое устройство входит под сотрудником, и сервер проверяет
 // доступы сам, а не только прячет кнопки: без «Закуп и прибыль» закупочные цены не придут даже прямым запросом.
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import express from 'express';
-import { db, getAllSettings, runInTransaction } from './db.js';
+import { db, getAllSettings, photosDir, runInTransaction } from './db.js';
 import { HttpError, cleanStr } from './catalog.js';
 import { reportRange } from './period.js';
-import { onlineStaffIds, signOutStaff } from './sse.js';
+import { broadcast, onlineStaffIds, signOutStaff } from './sse.js';
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS staff (
@@ -63,6 +65,7 @@ db.exec(`
   add('perms', 'TEXT');
   add('created_by', 'INTEGER');
   add('updated_at', 'TEXT');
+  add('photo', "TEXT NOT NULL DEFAULT ''");
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_staff_phone_active ON staff(phone) WHERE active = 1 AND phone IS NOT NULL');
 }
 
@@ -185,9 +188,32 @@ const publicStaff = (s) => ({
   access: s.access,
   access_label: ROLE_LABEL[s.access] || s.access,
   phone: s.phone || null,
+  photo: s.photo || '',
   perms: permsOf(s),
   needs_password: needsPassword(s)
 });
+
+function removeStaffPhotoFile(photo) {
+  const name = String(photo || '').replace(/^\/photos\//, '');
+  if (!name || name.includes('/') || name.includes('\\') || name.includes('..')) return;
+  try {
+    fs.unlinkSync(path.join(photosDir, name));
+  } catch {
+    // файла уже нет
+  }
+}
+
+function saveStaffPhotoData(staffId, dataUrl, prevPhoto = '') {
+  const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
+  if (!m) throw new HttpError(400, 'VALIDATION', 'Нужна картинка JPEG, PNG или WebP');
+  const buf = Buffer.from(m[2], 'base64');
+  if (buf.length > 3 * 1024 * 1024) throw new HttpError(400, 'VALIDATION', 'Фото больше 3 МБ. Выберите поменьше');
+  const ext = m[1] === 'jpeg' ? 'jpg' : m[1];
+  const file = `st${staffId}-${Date.now().toString(36)}.${ext}`;
+  fs.writeFileSync(path.join(photosDir, file), buf);
+  removeStaffPhotoFile(prevPhoto);
+  return `/photos/${file}`;
+}
 
 // ---- Журнал ----
 const deviceOf = (req) => String(req?.get?.('user-agent') || '').slice(0, 200) || null;
@@ -340,7 +366,8 @@ const RULES = [
   ['DELETE', /^\/stocktakes\/\d+\/items\/\d+$/, 'catalog'],
   ['POST', /^\/stocktakes\/\d+\/(post|unpost)$/, 'prices'],
 
-  ['*', /^\/reports\//, 'reports']
+  ['*', /^\/reports\//, 'reports'],
+  ['*', /^\/staff(\/|$)/, 'staff']
 ];
 
 /** Можно ли сотруднику с этими доступами этот запрос. Возвращает нужный доступ, если нельзя */
@@ -637,6 +664,25 @@ export function createAuthRoutes() {
     res.json({ ok: true });
   });
 
+  // Своё фото профиля может обновить или убрать любой вошедший сотрудник
+  router.post('/auth/photo', (req, res) => {
+    const me = sessionFromToken(tokenOf(req));
+    if (!me) throw new HttpError(401, 'AUTH_REQUIRED', 'Войдите по номеру телефона и паролю');
+    const url = saveStaffPhotoData(me.id, req.body?.data, me.photo);
+    db.prepare('UPDATE staff SET photo = ?, updated_at = ? WHERE id = ?').run(url, nowIso(), me.id);
+    broadcast('staff_online', {});
+    res.json({ staff: publicStaff(getStaff(me.id)) });
+  });
+
+  router.delete('/auth/photo', (req, res) => {
+    const me = sessionFromToken(tokenOf(req));
+    if (!me) throw new HttpError(401, 'AUTH_REQUIRED', 'Войдите по номеру телефона и паролю');
+    removeStaffPhotoFile(me.photo);
+    db.prepare("UPDATE staff SET photo = '', updated_at = ? WHERE id = ?").run(nowIso(), me.id);
+    broadcast('staff_online', {});
+    res.json({ staff: publicStaff(getStaff(me.id)) });
+  });
+
   // ---- Управление сотрудниками ----
   const listRow = (mgr) => (r) => {
     const reason = cannotManage(mgr, r);
@@ -644,6 +690,7 @@ export function createAuthRoutes() {
       id: r.id,
       name: r.name,
       phone: r.phone || null,
+      photo: r.photo || '',
       access: r.access,
       access_label: ROLE_LABEL[r.access],
       perms: permsOf(r),
@@ -787,7 +834,12 @@ export function createAuthRoutes() {
           VALUES (?, ?, '', '', ?, ?, ?, ?, ?, ?, ?)
         `)
         .run(name, role, phone, pw.hash, pw.salt, JSON.stringify(perms), mgr.staff?.id ?? null, t, t);
-      const staff = getStaff(Number(info.lastInsertRowid));
+      const id = Number(info.lastInsertRowid);
+      if (body.photo) {
+        const url = saveStaffPhotoData(id, body.photo);
+        db.prepare('UPDATE staff SET photo = ? WHERE id = ?').run(url, id);
+      }
+      const staff = getStaff(id);
       audit({
         req,
         action: mgr.setup ? 'setup_owner' : 'created',
@@ -803,7 +855,41 @@ export function createAuthRoutes() {
       // Первый владелец сразу входит на этом устройстве, иначе он сам себе закроет доступ
       return { staff, token: mgr.setup ? newSession(staff.id) : undefined };
     });
+    broadcast('staff_online', {});
     res.status(201).json({ staff: publicStaff(result.staff), token: result.token });
+  });
+
+  // Фото сотрудника: управляющий (или сам сотрудник) загружает уменьшенный снимок
+  router.post('/staff/:id/photo', (req, res) => {
+    const id = Number(req.params.id);
+    const s = getStaff(id);
+    if (!s) throw new HttpError(404, 'NOT_FOUND', 'Сотрудник не найден');
+    const me = sessionFromToken(tokenOf(req));
+    if (!me || me.id !== id) {
+      const mgr = managerOf(req);
+      const reason = cannotManage(mgr, s);
+      if (reason) throw new HttpError(403, 'FORBIDDEN', reason);
+    }
+    const url = saveStaffPhotoData(id, req.body?.data, s.photo);
+    db.prepare('UPDATE staff SET photo = ?, updated_at = ? WHERE id = ?').run(url, nowIso(), id);
+    broadcast('staff_online', {});
+    res.json({ staff: publicStaff(getStaff(id)) });
+  });
+
+  router.delete('/staff/:id/photo', (req, res) => {
+    const id = Number(req.params.id);
+    const s = getStaff(id);
+    if (!s) throw new HttpError(404, 'NOT_FOUND', 'Сотрудник не найден');
+    const me = sessionFromToken(tokenOf(req));
+    if (!me || me.id !== id) {
+      const mgr = managerOf(req);
+      const reason = cannotManage(mgr, s);
+      if (reason) throw new HttpError(403, 'FORBIDDEN', reason);
+    }
+    removeStaffPhotoFile(s.photo);
+    db.prepare("UPDATE staff SET photo = '', updated_at = ? WHERE id = ?").run(nowIso(), id);
+    broadcast('staff_online', {});
+    res.json({ staff: publicStaff(getStaff(id)) });
   });
 
   router.put('/staff/:id', (req, res) => {

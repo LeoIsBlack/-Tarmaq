@@ -1,10 +1,14 @@
 import SwiftUI
 import UIKit
 import WebKit
+import QuartzCore
 
 /// Программа Tarmaq с компьютера на весь экран
 final class MainViewController: UIViewController, UIScrollViewDelegate {
     private var webView: WKWebView!
+    private var stopProMotion: (() -> Void)?
+    private var motionLink: CADisplayLink?
+    private var motionDeadline: CFTimeInterval = 0
     private var keyboardHeight: CGFloat = 0
     private let status = StatusModel()
     private let haptics = Haptics()
@@ -26,13 +30,61 @@ final class MainViewController: UIViewController, UIScrollViewDelegate {
         NotificationCenter.default.addObserver(
             self, selector: #selector(becameActive), name: UIApplication.didBecomeActiveNotification, object: nil
         )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(stopMotionFrames), name: UIApplication.willResignActiveNotification, object: nil
+        )
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if #available(iOS 18.0, *), stopProMotion == nil,
+           let screen = webView.window?.windowScene?.screen, screen.maximumFramesPerSecond > 60 {
+            // Подсказываем частоту UIKit только для обновлений видимого WebView.
+            // На неподвижной странице не запускаем постоянную отрисовку.
+            let rate = Float(min(120, screen.maximumFramesPerSecond))
+            let link = UIUpdateLink(view: webView)
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: rate, preferred: rate)
+            link.requiresContinuousUpdates = false
+            link.isEnabled = true
+            stopProMotion = { link.isEnabled = false }
+        }
         guard !started else { return }
         started = true
         if let saved = AppSettings.server { open(saved) } else { showConnect() }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        stopProMotion?()
+        stopProMotion = nil
+        stopMotionFrames()
+    }
+
+    // До iOS 18 нет UIUpdateLink. Запрашиваем повышенную частоту только
+    // на время жеста и короткой анимации после отпускания.
+    private func requestMotionFrames() {
+        if #available(iOS 18.0, *) { return }
+        guard let screen = webView.window?.windowScene?.screen,
+              screen.maximumFramesPerSecond > 60,
+              UIApplication.shared.applicationState == .active,
+              !ProcessInfo.processInfo.isLowPowerModeEnabled,
+              !UIAccessibility.isReduceMotionEnabled else { return }
+        motionDeadline = CACurrentMediaTime() + 0.75
+        guard motionLink == nil else { return }
+        let rate = Float(min(120, screen.maximumFramesPerSecond))
+        let link = CADisplayLink(target: self, selector: #selector(checkMotionDeadline(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: rate, preferred: rate)
+        link.add(to: .main, forMode: .common)
+        motionLink = link
+    }
+
+    @objc private func checkMotionDeadline(_ link: CADisplayLink) {
+        if link.targetTimestamp >= motionDeadline { stopMotionFrames() }
+    }
+
+    @objc private func stopMotionFrames() {
+        motionLink?.invalidate()
+        motionLink = nil
     }
 
     // MARK: Экран
@@ -131,7 +183,13 @@ final class MainViewController: UIViewController, UIScrollViewDelegate {
         server = address
         let content = webView.configuration.userContentController
         content.removeAllUserScripts()
-        content.addUserScript(Bridge.script(server: address))
+        let requestFrames: Bool
+        if #available(iOS 18.0, *) {
+            requestFrames = false
+        } else {
+            requestFrames = (webView.window?.windowScene?.screen.maximumFramesPerSecond ?? 60) > 60
+        }
+        content.addUserScript(Bridge.script(server: address, requestMotionFrames: requestFrames))
         reload()
     }
 
@@ -259,6 +317,7 @@ extension MainViewController: WKScriptMessageHandler {
         else { return }
         let text: (String) -> String = { body[$0] as? String ?? "" }
         switch call {
+        case "motion": requestMotionFrames()
         case "scan": scan(id: text("id"), title: text("title"))
         case "print": printPage(name: text("name"), page: text("page"), margin: body["margin"] as? Double ?? 0)
         case "save": save(name: text("name"), base64: text("data"))

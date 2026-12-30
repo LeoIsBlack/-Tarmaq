@@ -179,7 +179,7 @@ export function LabelDesigner({
                     );
                     setSelectedId(null);
                   }}
-                  className="rounded-[12px] bg-white px-3.5 py-3 text-left cursor-pointer transition-colors hover:bg-accent-soft active:bg-accent-soft"
+                  className="rounded-[12px] bg-surface px-3.5 py-3 text-left cursor-pointer transition-colors hover:bg-accent-soft active:bg-accent-soft"
                 >
                   <span className="block text-[15px] font-semibold text-ink">{p.title}</span>
                   <span className="block text-[12px] text-muted leading-snug mt-0.5">{p.hint}</span>

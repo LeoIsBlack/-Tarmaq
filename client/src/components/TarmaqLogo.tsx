@@ -10,7 +10,7 @@ const BOXES_PATH = 'M28 156 H86 V228 H52 A24 24 0 0 1 28 204 Z M228 156 H170 V22
 type Variant = 'dark' | 'light';
 
 /** На светлом фоне коробки графитовые, на тёмно-синем — белые. Буква T всегда синяя */
-const boxesColor = (variant: Variant) => (variant === 'dark' ? COLORS.white : COLORS.ink);
+const boxesColor = (variant: Variant) => (variant === 'dark' ? COLORS.white : 'var(--color-ink)');
 
 function SymbolPaths({ variant }: { variant: Variant }) {
   return (
@@ -85,7 +85,7 @@ export function TarmaqLogo({ variant = 'dark', compact = false, height = 34 }: T
         <SymbolPaths variant={variant} />
       </g>
       <g transform="translate(236 0)">
-        <WordmarkPaths color={variant === 'dark' ? COLORS.white : COLORS.ink} />
+        <WordmarkPaths color={variant === 'dark' ? COLORS.white : 'var(--color-ink)'} />
       </g>
     </svg>
   );

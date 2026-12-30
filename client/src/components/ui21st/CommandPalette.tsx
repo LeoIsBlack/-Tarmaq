@@ -25,7 +25,7 @@ import type { Client, Order, Product, Role } from '../../types';
 import { formatTenge, productLabel } from '../../lib/api';
 import { matchesPhone, matchesProduct, normalizeSearch, searchTokens } from '../../lib/search';
 import { useListPart } from '../ui';
-import { useSearchHint } from '../QuickSearch';
+import { RollingHintText, useSearchHintParts } from '../QuickSearch';
 import { searchFeedback } from '../../lib/feedback';
 
 interface CommandPaletteProps {
@@ -81,22 +81,37 @@ function SearchInput({ query, setQuery, showClients }: {
   showClients: boolean;
 }) {
   const input = useRef<HTMLInputElement>(null);
-  const hint = useSearchHint(showClients, !query);
+  const { prefix, text } = useSearchHintParts(showClients, !query);
   return (
     <HStack gap={2} vAlign="center" className="group h-11 min-w-0 flex-1 rounded-xl bg-surface px-3 ring-1 ring-line transition duration-200 focus-within:ring-2 focus-within:ring-accent focus-within:shadow-md">
       <Search className="size-5 shrink-0 text-muted transition-colors group-focus-within:text-accent" aria-hidden />
-      <Command.Input
-        ref={input}
-        data-quick-search=""
-        value={query}
-        onValueChange={setQuery}
-        onFocus={e => {
-          if (!e.currentTarget.parentElement?.contains(e.relatedTarget)) searchFeedback('focus');
-        }}
-        placeholder={hint}
-        enterKeyHint="search"
-        className="h-full min-w-0 flex-1 bg-transparent text-base text-ink text-ellipsis placeholder:text-muted focus:outline-none"
-      />
+      <HStack as="span" vAlign="center" className="relative h-full min-w-0 flex-1">
+        {!query && (
+          <HStack
+            as="span"
+            vAlign="center"
+            gap={1}
+            aria-hidden
+            className="pointer-events-none absolute inset-0 text-base text-muted"
+          >
+            {prefix && <span className="shrink-0">{prefix}</span>}
+            <RollingHintText text={text} className="flex-1" />
+          </HStack>
+        )}
+        <Command.Input
+          ref={input}
+          data-quick-search=""
+          aria-label={prefix ? `${prefix} ${text}` : text}
+          value={query}
+          onValueChange={setQuery}
+          onFocus={e => {
+            if (!e.currentTarget.parentElement?.contains(e.relatedTarget)) searchFeedback('focus');
+          }}
+          placeholder=""
+          enterKeyHint="search"
+          className="relative h-full min-w-0 flex-1 bg-transparent text-base text-ink text-ellipsis focus:outline-none"
+        />
+      </HStack>
       {query && (
         <button
           type="button"

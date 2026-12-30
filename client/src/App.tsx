@@ -1,8 +1,10 @@
+import { updateScrollHeader } from './lib/scrollHeader';
 import { createPortal, flushSync } from 'react-dom';
 import { appScroll, toggleKeyboardDebug } from './lib/keyboard';
 import { getActiveStackController, getRoute, pushStackPath, requestAppBack, syncRoleUrl, useRoute } from './lib/router';
 import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
+import { VStack } from '@astryxdesign/core/VStack';
 import { HStack } from '@astryxdesign/core/HStack';
 import { prefersReducedMotion } from './components/ui';
 import {
@@ -21,7 +23,7 @@ import {
   PackageCheck,
   Plus,
   RefreshCw,
-  ScanBarcode,
+  ScanLine,
   Search,
   Settings as SettingsIcon,
   Smartphone,
@@ -70,7 +72,8 @@ import { chatRefresh, useChatStatus, type ChatStatus } from './lib/chat';
 import { ChatBeta } from './components/chat/ChatBeta';
 import { NavIcon } from './components/NavIcon';
 import { ToastIcon } from './components/ToastIcon';
-import { BootSplash, TopLoadBar } from './components/StoreSkeleton';
+import { BootSplash, ScreenSkeleton, TopLoadBar } from './components/StoreSkeleton';
+import { StaffAvatar } from './components/StaffAvatar';
 import { TarmaqLogo, TarmaqMark } from './components/TarmaqLogo';
 import { ConfirmHost, chooseDialog } from './components/ConfirmDialog';
 import { BarcodeScannerModal } from './components/BarcodeScannerModal';
@@ -108,7 +111,8 @@ type Toast = ToastMessage & {
   turn: number;
 };
 import { isNativeApp, nativeAppInfo, openAppSettings } from './lib/native';
-import { closeAllOverlays, closeTop, openOverlays, setHomeBack, useOpenPage } from './lib/back';
+import { closeAllOverlays, closeTop, openOverlays, setHomeBack, useOpenPage, useShellPage } from './lib/back';
+import { ShellSwipe } from './components/ShellSwipe';
 import { iosBack } from './lib/iosNavigation';
 import {
   ACCESS_LABELS,
@@ -132,17 +136,17 @@ import {
 
 const ChatsView = lazy(() => import('./views/ChatsView').then(m => ({ default: m.ChatsView })));
 
-// Нижнее меню телефона: столько колонок, сколько в нём кнопок (не больше пяти, как в iOS)
-const MAX_TABS = 5;
+// Нижнее меню: по одной колонке на вкладку и отдельная колонка для сканера.
 const TAB_COLS: Record<number, string> = {
   1: 'grid-cols-1',
   2: 'grid-cols-2',
   3: 'grid-cols-3',
   4: 'grid-cols-4',
-  5: 'grid-cols-5'
+  5: 'grid-cols-5',
+  6: 'grid-cols-6'
 };
 // Подложка выбранной кнопки: ширина одной кнопки (сдвиг задаётся GPU transform в useTabPager)
-const PILL_WIDTH: Record<number, string> = { 1: 'w-full', 2: 'w-1/2', 3: 'w-1/3', 4: 'w-1/4', 5: 'w-1/5' };
+const PILL_WIDTH: Record<number, string> = { 1: 'w-full', 2: 'w-1/2', 3: 'w-1/3', 4: 'w-1/4', 5: 'w-1/5', 6: 'w-1/6' };
 
 const MOBILE_SHELL_QUERY = '(max-width: 1023.98px)';
 function useIsMobileShell(): boolean {
@@ -167,6 +171,7 @@ interface PagerPaneContentProps {
   homeBadges: { cart: number; orders: number; warehouse: number; receiving: number; stocktake: number; chats: number };
   orders: Order[];
   ordersReady: boolean;
+  waitingForLists: boolean;
   products: Product[];
   clients: Client[];
   clientPrices: ClientPrice[];
@@ -199,6 +204,10 @@ interface PagerPaneContentProps {
 
 const PagerPaneContent = memo(
   function PagerPaneContent(p: PagerPaneContentProps) {
+    // В кэше есть каталог, но нет накладных и приёмок. Пока загружаем их, не показываем пустой список.
+    if (p.waitingForLists && ['office', 'warehouse', 'receiving'].includes(p.sectionRole)) {
+      return p.isActive ? <ScreenSkeleton label="Загружаем документы…" /> : null;
+    }
     switch (p.sectionRole) {
       case 'home':
         return (
@@ -263,6 +272,9 @@ const PagerPaneContent = memo(
           <WarehouseView
             isActive={p.isActive}
             start={p.start}
+            products={p.products}
+            openStocktakes={p.homeBadges.stocktake}
+            onOpen={p.onOpenRole}
             orders={p.orders}
             settings={p.settings}
             onRefreshAll={p.onProductsChanged}
@@ -435,7 +447,7 @@ function MainApp() {
   const pagerRef = useRef<HTMLDivElement>(null);
   const paneRefs = useRef<(HTMLDivElement | null)[]>([]);
   const paneScrollsRef = useRef<Partial<Record<Role, number>>>({});
-  const pillRef = useRef<HTMLSpanElement>(null);
+  const pillRef = useRef<HTMLElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const [tabStartNonce, setTabStartNonce] = useState<Partial<Record<Role, number>>>({});
   const [tabStarts, setTabStarts] = useState<Partial<Record<Role, SectionStart | null>>>({});
@@ -453,6 +465,7 @@ function MainApp() {
       window.dispatchEvent(new CustomEvent('tarmaq:tab-change'));
       closeAllOverlays();
       if (start) {
+        paneScrollsRef.current[r] = 0;
         setTabStarts((prev) => ({ ...prev, [r]: start }));
         setTabStartNonce((prev) => ({ ...prev, [r]: (prev[r] ?? 0) + 1 }));
       }
@@ -494,6 +507,7 @@ function MainApp() {
   const [orders, setOrders] = useState<Order[]>([]);
   // Заказы без связи не хранятся: пока сервер не ответил, пустой список не значит «заказов нет»
   const [ordersReady, setOrdersReady] = useState(false);
+  const [initialSync, setInitialSync] = useState(true);
   const [receipts, setReceipts] = useState<Receipt[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [networkUrls, setNetworkUrls] = useState<NetworkUrl[]>([]);
@@ -617,6 +631,7 @@ function MainApp() {
     });
 
     loadBootstrap().then(() => {
+      if (active) setInitialSync(false);
       if (navigator.onLine) {
         syncOfflineOrders();
       }
@@ -850,7 +865,7 @@ function MainApp() {
     },
     {
       key: 'warehouse',
-      label: 'Выдача со склада',
+      label: acc.access === 'owner' ? 'Склад' : 'Выдача со склада',
       shortLabel: 'Склад',
       icon: PackageCheck,
       badge: readyOrdersCount || undefined,
@@ -901,21 +916,27 @@ function MainApp() {
 
   const activeNav = navItems.find((n) => n.key === role) || homeItem;
 
-  // Телефон и ТСД: 4 основные вкладки («Главная», «Продажа», «Товары», «Заказы») и «Скан» посередине.
-  // У ТСД сканер свой, на кнопке: место отдаём ещё одному разделу.
+  // При ограниченных правах показываем доступные рабочие разделы.
   const scanTab = !nativeAppInfo()?.tsd;
-  const tabSlots = MAX_TABS - (scanTab ? 1 : 0);
-  const tabItems = [homeItem, ...navItems.slice(0, Math.max(0, tabSlots - 1))];
+  const byKey = (key: Role) => navItems.find((item) => item.key === key);
+  const orderTab = byKey('office') ?? byKey('warehouse');
+  const tabItems = [
+    homeItem,
+    orderTab ?? byKey('products'),
+    byKey('chats') ?? (orderTab ? byKey('products') : undefined),
+    byKey('cabinet')
+  ].filter((item): item is NavItem => !!item);
   const tabCount = tabItems.length + (scanTab ? 1 : 0);
   const scanAt = 2;
   const inTabs = tabItems.some((n) => n.key === role);
-  const asTab = inTabs;
-  // Не-вкладочный раздел (Склад, Приёмка, Настройки, Отчёты…) открыт с главной — внизу подсвечена «Главная»
-  const activeIdx = asTab ? Math.max(0, tabItems.findIndex((n) => n.key === role)) : 0;
-  /** Подсветка меню в покое: кнопка сканера занимает своё место, но вкладкой не считается */
-  const pillAt = (idx: number) => `translate3d(${(scanTab && idx >= scanAt ? idx + 1 : idx) * 100}%, 0, 0)`;
+  // Не-вкладочный раздел (Склад, Приёмка, Отчёты…) открыт с главной — внизу подсвечена «Главная»
+  const activeIdx = Math.max(0, tabItems.findIndex((n) => n.key === role));
+  // Считаем от всей панели: WebKit округляет ширину одной кнопки и накапливает ошибку к правому краю.
+  const pillAt = (idx: number) => {
+    const slot = scanTab && idx >= scanAt ? idx + 1 : idx;
+    return `translate3d(${slot * 100 / tabCount}cqw, 0, 0)`;
+  };
   const pillTransform = pillAt(activeIdx);
-  const hiddenBadge = navItems.filter((n) => !tabItems.includes(n)).reduce((sum, n) => sum + (n.badge || 0), 0);
 
   const statusText = !online ? 'Нет сети' : sseConnected ? 'На связи' : 'Подключение…';
   const statusVariant: 'error' | 'success' | 'warning' = !online
@@ -938,58 +959,92 @@ function MainApp() {
   const statusIssue = !online || connectSlow;
 
   // Нажали на раздел, который уже открыт: возврат к списку, а из списка — наверх, как в iOS
+  const fromWarehouse = acc.access === 'owner' && place.from === 'warehouse' && ['products', 'stocktake', 'labels'].includes(role);
+  useShellPage(fromWarehouse ? activeNav.label : null, () => setRole('warehouse'), () => (
+    <WarehouseView isActive={false} products={products} orders={orders} settings={settings}
+      openStocktakes={activeStocktakesCount} onOpen={setRole} onRefreshAll={loadBootstrap} onNotify={notify} />
+  ));
   const openPage = useOpenPage();
+  const settingsRoot = role === 'cabinet' && !openPage;
+  const mobileTitle = openPage?.title ?? activeNav.label;
   const chatOpen = role === 'chats' && Boolean(openPage);
   const booting = loading && products.length === 0;
   const pagerMounted = isMobileShell && !booting;
-  const showPager = pagerMounted && asTab && !chatOpen;
+  const showPager = pagerMounted && inTabs && role !== 'chats';
   const pullEnabled = showPager && !openPage && !scanOpen && !commandOpen && !peek;
 
-  // Шапка: пока страница наверху — её не видно; начали листать — матовая полоса,
-  // а на телефоне крупный заголовок, уйдя под неё, появляется в ней коротким
-  const headerRef = useRef<HTMLElement>(null);
-  const largeTitleRef = useRef<HTMLHeadingElement>(null);
-  const [scrolled, setScrolled] = useState(false);
-  const [titleUnder, setTitleUnder] = useState(false);
-  const [showScrollTop, setShowScrollTop] = useState(false);
-  useEffect(() => {
-    let raf = 0;
-    const scroller = showPager ? paneRefs.current[activeIdx] : null;
-    const measure = () => {
-      raf = 0;
-      const y = scroller ? scroller.scrollTop : appScroll().scrollTop;
-      setScrolled(y > 2);
-      setShowScrollTop(y > 480);
-      const t = scroller
-        ? scroller.querySelector<HTMLElement>('h1[data-pane-title]')
-        : largeTitleRef.current;
-      const h = headerRef.current;
-      setTitleUnder(
-        Boolean(t && h && t.offsetParent !== null && t.getBoundingClientRect().bottom <= h.getBoundingClientRect().bottom + 2)
-      );
+  // Не меняем высоту прокрутки во время анимации. Небольшой запас при
+  // смене направления предотвращает дрожание, в том числе на границах iOS.
+  useLayoutEffect(() => {
+    const nav = navRef.current;
+    if (!pagerMounted || !nav) return;
+    const root = appScroll();
+    const main = showPager ? paneRefs.current[activeIdx] : root;
+    let anchor = main?.scrollTop ?? 0;
+    const expand = () => nav.removeAttribute('data-compact');
+    expand();
+    const onScroll = (event: Event) => {
+      const el = event.target;
+      if (!(el instanceof HTMLElement)) return;
+      if (role === 'chats' ? !el.hasAttribute('data-chat-scroll') : el !== main) return;
+      const y = Math.max(0, Math.min(el.scrollTop, el.scrollHeight - el.clientHeight));
+      if (nav.hasAttribute('data-scrubbing')) {
+        anchor = y;
+        return;
+      }
+      if (nav.hasAttribute('data-compact')) {
+        anchor = Math.max(anchor, y);
+        if (y > 4 && y > anchor - 8) return;
+        expand();
+      } else {
+        anchor = Math.min(anchor, y);
+        if (y < anchor + 16) return;
+        nav.setAttribute('data-compact', '');
+      }
+      anchor = y;
     };
-    const onScroll = () => {
-      if (!raf) raf = window.requestAnimationFrame(measure);
-    };
-    measure();
-    const target: EventTarget = scroller || appScroll();
-    target.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('resize', onScroll);
+    root.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    nav.addEventListener('click', expand, true);
     return () => {
-      target.removeEventListener('scroll', onScroll);
-      window.removeEventListener('resize', onScroll);
-      if (raf) window.cancelAnimationFrame(raf);
+      root.removeEventListener('scroll', onScroll, true);
+      nav.removeEventListener('click', expand, true);
     };
-  }, [showPager, activeIdx, role, openPage, booting]);
+  }, [pagerMounted, activeIdx, showPager, role, openPage, chatOpen]);
+
+  const headerRef = useRef<HTMLElement>(null);
+  const [showScrollTop, setShowScrollTop] = useState(false);
+  const currentScroller = () => {
+    if (role === 'chats' && isMobileShell) {
+      return pageRef.current?.querySelector<HTMLElement>('[data-section-body] [data-chat-scroll]') ?? appScroll();
+    }
+    return (showPager && paneRefs.current[activeIdx]) || appScroll();
+  };
+  useLayoutEffect(() => {
+    if (booting) return;
+    const root = appScroll();
+    const measure = (scroller: HTMLElement) => {
+      const y = scroller.scrollTop;
+      updateScrollHeader(headerRef.current, y);
+      setShowScrollTop(y > 480);
+    };
+    const onScroll = (event: Event) => {
+      const el = event.target;
+      if (el instanceof HTMLElement && el === currentScroller()) measure(el);
+    };
+    measure(currentScroller());
+    // Список чатов монтируется асинхронно и заменяется перепиской.
+    root.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    return () => root.removeEventListener('scroll', onScroll, true);
+  }, [showPager, activeIdx, role, openPage, booting, isMobileShell]);
 
   // Синхронизируем положение pill-индикатора после смены вкладки
   useLayoutEffect(() => {
     const pill = pillRef.current;
     if (!pill) return;
     pill.style.transform = pillTransform;
-  }, [pillTransform, tabCount, booting]);
+  }, [pillTransform, tabCount, booting, chatOpen]);
 
-  // У каждой вкладки сохраняется своё место прокрутки даже после выхода в не-вкладочные разделы (Настройки, Склад…)
+  // У каждой вкладки сохраняется своё место прокрутки даже после выхода в не-вкладочные разделы.
   const firstRole = useRef(true);
   const prevShowPagerRef = useRef(showPager);
   useLayoutEffect(() => {
@@ -1022,7 +1077,7 @@ function MainApp() {
   const tabPager = useTabPager({
     pagerRef,
     paneRefs,
-    activeIndex: asTab ? activeIdx : -1,
+    activeIndex: inTabs ? activeIdx : -1,
     mounted: pagerMounted,
     enabled: pullEnabled,
     onRefresh: async () => {
@@ -1032,12 +1087,8 @@ function MainApp() {
 
   const scrollCurrentToTop = () => {
     const behavior = prefersReducedMotion() ? 'auto' : 'smooth';
-    if (showPager) {
-      paneScrollsRef.current[role] = 0;
-      paneRefs.current[activeIdx]?.scrollTo({ top: 0, behavior });
-    } else {
-      appScroll().scrollTo({ top: 0, behavior });
-    }
+    if (showPager) paneScrollsRef.current[role] = 0;
+    currentScroller().scrollTo({ top: 0, behavior });
   };
 
   const goSection = (key: typeof role) => {
@@ -1062,12 +1113,16 @@ function MainApp() {
     }
   };
 
-  const tabbarScrub = useTabbarScrub({
+  useTabbarScrub({
+    enabled: pagerMounted && !chatOpen,
+    nested: !!openPage || !inTabs,
     navRef,
     pillRef,
     activeIndex: activeIdx,
     restTransform: pillAt,
-    onPick: (idx) => setRole(tabItems[idx].key)
+    onPick: (idx) => {
+      if (!inTabs || idx !== activeIdx) setRole(tabItems[idx].key);
+    }
   });
 
   const handleOpenRole = useCallback(
@@ -1215,10 +1270,10 @@ function MainApp() {
         setScanOpen(true);
       }}
       aria-label="Скан штрихкода или QR"
-      className="tab-press relative z-10 flex h-16 min-w-0 cursor-pointer flex-col items-center justify-center gap-1"
+      className="tab-press relative z-10 h-16 min-w-0 cursor-pointer"
     >
-      <HStack as="span" vAlign="center" hAlign="center" className="scan-tab-orb size-12 rounded-full bg-accent text-white">
-        <ScanBarcode className="size-6" strokeWidth={2.1} />
+      <HStack as="span" vAlign="center" hAlign="center" className="scan-tab-orb absolute inset-y-1.5 inset-x-1 rounded-full text-white">
+        <ScanLine aria-hidden="true" className="size-7" strokeWidth={2.8} />
       </HStack>
     </button>
   );
@@ -1310,7 +1365,6 @@ function MainApp() {
       </div>
     </>
   );
-  const staffInitial = acc.staff ? acc.staff.name.trim().charAt(0).toUpperCase() : '';
 
   return (
     <div id="app-shell" className="h-full bg-fill lg:pl-[88px] xl:pl-64">
@@ -1413,7 +1467,7 @@ function MainApp() {
       <div
         ref={pageRef}
         data-ios-page={role}
-        data-is-tab={asTab ? '' : undefined}
+        data-is-tab={inTabs ? '' : undefined}
         className={
           role === 'chats' || showPager
             ? 'flex flex-col h-full min-w-0 overflow-hidden bg-fill'
@@ -1423,97 +1477,96 @@ function MainApp() {
         <header
           ref={headerRef}
           onClick={(e) => {
-            const y = showPager ? paneRefs.current[activeIdx]?.scrollTop ?? 0 : appScroll().scrollTop;
+            const y = currentScroller().scrollTop;
             if (y <= 40) return;
             const target = e.target instanceof Element ? e.target : null;
             if (target?.closest('button, a, input, [role="menu"], [role="button"]')) return;
             haptic('tick');
             scrollCurrentToTop();
           }}
-          className={`shell-bar safe-top sticky top-0 z-20 ${scrolled ? 'is-scrolled' : ''} ${titleUnder || openPage ? 'has-title' : ''}`}
+          className="shell-bar safe-top sticky top-0 z-20 shrink-0"
         >
-          {/* Телефон и ТСД: знак, короткий заголовок (когда крупный ушёл под полосу), поиск и меню */}
-          <div className="lg:hidden relative h-[52px] px-3 sm:px-6 flex items-center justify-between gap-2">
-            {/* Открыта приёмка или накладная: на месте знака — «Назад», всегда под рукой */}
+          <div className="lg:hidden relative h-13 px-3 sm:px-6 flex items-center justify-between gap-2">
             {openPage ? (
               <button type="button" onClick={() => iosBack(openPage.onBack)} aria-label="Назад" className="bar-btn shrink-0">
                 <ChevronLeft className="h-6 w-6 -translate-x-px" />
               </button>
-            ) : !asTab ? (
+            ) : !inTabs ? (
               <button type="button" onClick={() => iosBack(() => setRole('home'))} aria-label="На главный экран" className="bar-btn shrink-0">
                 <ChevronLeft className="h-6 w-6 -translate-x-px" />
               </button>
-            ) : role === 'home' ? (
-              <TarmaqLogo variant="light" height={28} />
-            ) : (
-              <TarmaqMark variant="light" size={28} />
-            )}
-            <span
-              {...(openPage ? { role: 'heading', 'aria-level': 1 } : { 'aria-hidden': true })}
-              className={`shell-bar-title pointer-events-none font-semibold text-ink ${
-                openPage && openPage.title.length > 20 ? 'line-clamp-2 text-center text-[14px] leading-[17px]' : 'truncate text-[17px]'
-              } min-w-0 flex-1 text-center`}
+            ) : null}
+            <h1
+              className="shell-bar-title min-w-0 flex-1 font-bold text-ink"
+              data-long={openPage || !inTabs ? 'detail' : mobileTitle.length > 12 ? 'section' : undefined}
             >
-              {openPage ? openPage.title : role === 'home' ? '' : activeNav.shortLabel}
-            </span>
-            <div className="flex items-center gap-2 shrink-0">
-              {offlineCount > 0 ? (
-                <button
-                  type="button"
-                  onClick={syncOfflineOrders}
-                  aria-label={`Не отправлено накладных: ${offlineCount}. Отправить`}
-                  className={`${statusChipClass} !text-warning cursor-pointer`}
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  <span className="tabular-nums">{offlineCount}</span>
-                </button>
+              {role === 'home' && !openPage ? (
+                <TarmaqLogo variant="light" height={28} />
               ) : (
-                statusIssue &&
-                (inApp ? (
+                <>
+                  {mobileTitle}
+                  {!openPage && role === 'chats' && <ChatBeta className="ml-2 align-middle" />}
+                </>
+              )}
+            </h1>
+            {!settingsRoot && (
+              <HStack vAlign="center" gap={2} className="shrink-0">
+                {offlineCount > 0 ? (
                   <button
                     type="button"
-                    onClick={openAppSettings}
-                    aria-label={`${statusText}. Настройки приложения`}
-                    className={`${statusChipClass} cursor-pointer`}
+                    onClick={syncOfflineOrders}
+                    aria-label={`Не отправлено накладных: ${offlineCount}. Отправить`}
+                    className={`${statusChipClass} !text-warning cursor-pointer`}
                   >
-                    {statusChip}
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span className="tabular-nums">{offlineCount}</span>
                   </button>
                 ) : (
-                  <span className={statusChipClass} role="status">
-                    {statusChip}
-                  </span>
-                ))
-              )}
-              {role !== 'home' && (
-                <button
-                  type="button"
-                  onClick={handleOpenSearch}
-                  aria-label="Поиск"
-                  className="bar-btn px-3 text-[14px] font-semibold"
-                >
-                  <Search className="h-4 w-4" />
-                  <span className="max-sm:hidden">Поиск</span>
-                </button>
-              )}
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={toggleAccount}
-                  aria-expanded={accountMenuOpen}
-                  aria-label={acc.staff ? `Сотрудник: ${acc.staff.name}. Меню` : 'Меню'}
-                  className="bar-btn relative z-40"
-                >
-                  {acc.staff ? (
-                    <span className="h-8 w-8 rounded-full bg-navy text-white text-[14px] font-bold flex items-center justify-center">
-                      {staffInitial}
-                    </span>
+                  statusIssue &&
+                  (inApp ? (
+                    <button
+                      type="button"
+                      onClick={openAppSettings}
+                      aria-label={`${statusText}. Настройки приложения`}
+                      className={`${statusChipClass} cursor-pointer`}
+                    >
+                      {statusChip}
+                    </button>
                   ) : (
-                    <Ellipsis className="h-5 w-5" />
-                  )}
-                </button>
-                {accountMenuOpen && <div className="lg:hidden">{accountMenu()}</div>}
-              </div>
-            </div>
+                    <span className={statusChipClass} role="status">
+                      {statusChip}
+                    </span>
+                  ))
+                )}
+                {role !== 'home' && (
+                  <button
+                    type="button"
+                    onClick={handleOpenSearch}
+                    aria-label="Поиск"
+                    className="bar-btn px-3 text-[14px] font-semibold"
+                  >
+                    <Search className="h-4 w-4" />
+                    <span className="max-sm:hidden">Поиск</span>
+                  </button>
+                )}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={toggleAccount}
+                    aria-expanded={accountMenuOpen}
+                    aria-label={acc.staff ? `Сотрудник: ${acc.staff.name}. Меню` : 'Меню'}
+                    className="bar-btn relative z-40"
+                  >
+                    {acc.staff ? (
+                      <StaffAvatar name={acc.staff.name} photo={acc.staff.photo} role={acc.access} size="sm" />
+                    ) : (
+                      <Ellipsis className="h-5 w-5" />
+                    )}
+                  </button>
+                  {accountMenuOpen && <div className="lg:hidden">{accountMenu()}</div>}
+                </div>
+              </HStack>
+            )}
           </div>
 
           {/* Компьютер: заголовок раздела, поиск-поле, сотрудник */}
@@ -1539,57 +1592,49 @@ function MainApp() {
                 {!openPage && role === 'chats' && <ChatBeta className="ml-2 align-middle" />}
               </h1>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              {offlineCount > 0 && (
-                <button type="button" onClick={syncOfflineOrders} className="t-badge badge-warning cursor-pointer !py-2">
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  Не отправлено: {offlineCount}
-                </button>
-              )}
-              <QuickSearch desktop showClients={canOpen('office')} onSearch={handleOpenSearch} />
-              {role === 'home' && canOpen('invoice') && (
-                <button type="button" onClick={() => goSection('invoice')} className="t-btn-primary">
-                  <Plus className="size-5" />
-                  Новая продажа
-                </button>
-              )}
-              {(acc.staff || inApp) && (
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={toggleAccount}
-                    aria-expanded={accountMenuOpen}
-                    aria-label={acc.staff ? `Сотрудник: ${acc.staff.name}` : 'Меню'}
-                    className="bar-btn relative z-40 px-1 xl:pr-3 text-sm font-semibold"
-                  >
-                    {acc.staff ? (
-                      <>
-                        <span className="h-8 w-8 rounded-full bg-navy text-white text-[13px] font-bold flex items-center justify-center">
-                          {staffInitial}
-                        </span>
-                        <span className="hidden xl:block max-w-36 truncate">{acc.staff.name}</span>
-                      </>
-                    ) : (
-                      <Ellipsis className="h-5 w-5 ml-2" />
-                    )}
+            {!settingsRoot && (
+              <HStack vAlign="center" gap={2} className="shrink-0">
+                {offlineCount > 0 && (
+                  <button type="button" onClick={syncOfflineOrders} className="t-badge badge-warning cursor-pointer !py-2">
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Не отправлено: {offlineCount}
                   </button>
-                  {accountMenuOpen && <div className="hidden lg:block">{accountMenu()}</div>}
-                </div>
-              )}
-            </div>
+                )}
+                <QuickSearch desktop showClients={canOpen('office')} onSearch={handleOpenSearch} />
+                {role === 'home' && canOpen('invoice') && (
+                  <button type="button" onClick={() => goSection('invoice')} className="t-btn-primary">
+                    <Plus className="size-5" />
+                    Новая продажа
+                  </button>
+                )}
+                {(acc.staff || inApp) && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={toggleAccount}
+                      aria-expanded={accountMenuOpen}
+                      aria-label={acc.staff ? `Сотрудник: ${acc.staff.name}` : 'Меню'}
+                      className="bar-btn relative z-40 px-1 xl:pr-3 text-sm font-semibold"
+                    >
+                      {acc.staff ? (
+                        <>
+                          <StaffAvatar name={acc.staff.name} photo={acc.staff.photo} role={acc.access} size="sm" />
+                          <span className="hidden xl:block max-w-36 truncate">{acc.staff.name}</span>
+                        </>
+                      ) : (
+                        <Ellipsis className="h-5 w-5 ml-2" />
+                      )}
+                    </button>
+                    {accountMenuOpen && <div className="hidden lg:block">{accountMenu()}</div>}
+                  </div>
+                )}
+              </HStack>
+            )}
           </HStack>
         </header>
 
-        <main
-          className={
-            showPager
-              ? 'flex flex-col flex-1 min-h-0 overflow-hidden'
-              : role === 'chats'
-              ? `flex flex-col flex-1 min-h-0 lg:px-8 lg:pb-6 ${chatOpen ? 'safe-bottom' : 'max-lg:pb-(--tabbar-clear)'}`
-              : 'screen-fill flex-1 w-full max-w-[1600px] mx-auto px-3 sm:px-6 lg:px-8 pt-1 lg:pt-2 pb-[calc(var(--tabbar-clear)+20px)] lg:pb-10'
-          }
-        >
-          {/* Мобильный keep-alive GPU-пейджер: все основные вкладки уже в DOM и следуют 1-в-1 за пальцем */}
+        <main className={showPager ? 'shell-pager-main flex flex-col flex-1 min-h-0 overflow-hidden' : 'contents'}>
+          {pagerMounted && <ShellSwipe role={role} page={openPage} />}
           {pagerMounted && (
             <div
               ref={pagerRef}
@@ -1598,6 +1643,8 @@ function MainApp() {
               inert={!showPager || undefined}
             >
               {tabItems.map((item, i) => {
+                // Чаты используют собственный полноэкранный список и область прокрутки.
+                if (item.key === 'chats') return null;
                 const isPaneActive = showPager && role === item.key;
                 const nonce = tabStartNonce[item.key] ?? 0;
                 return (
@@ -1616,15 +1663,7 @@ function MainApp() {
                     inert={!isPaneActive || undefined}
                     className="tab-pager-pane"
                   >
-                    <div className="screen-fill w-full mx-auto px-3 sm:px-6 pt-1 pb-7">
-                      {!(isPaneActive && openPage) && (
-                        <h1
-                          data-pane-title=""
-                          className={item.key === 'home' ? 'sr-only' : 'large-title px-1 mb-3 truncate'}
-                        >
-                          {item.label}
-                        </h1>
-                      )}
+                    <VStack className="screen-fill w-full mx-auto px-3 sm:px-6 pt-1">
                       <PagerPaneContent
                         key={`${item.key}-${nonce}`}
                         sectionRole={item.key}
@@ -1634,6 +1673,7 @@ function MainApp() {
                         homeBadges={homeBadges}
                         orders={orders}
                         ordersReady={ordersReady}
+                        waitingForLists={initialSync && !ordersReady}
                         products={products}
                         clients={clients}
                         clientPrices={clientPrices}
@@ -1663,35 +1703,33 @@ function MainApp() {
                         onOpenOrder={handleOpenOrder}
                         onNotify={notify}
                       />
-                    </div>
+                    </VStack>
                   </div>
                 );
               })}
             </div>
           )}
 
-          {/* Обычный рендер для компьютера и не-вкладочных разделов (Отчёты, Кабинет, Чаты, Этикетки, Ревизия) */}
+          {/* Чаты, разделы вне панели и версия для компьютера */}
           {!showPager && (
-            <>
-              {/* Крупный заголовок раздела — только на телефоне; на компьютере он в шапке */}
-              {!openPage && (
-                <h1 ref={largeTitleRef} className={role === 'home' ? 'sr-only lg:hidden' : role === 'chats' ? 'large-title lg:hidden px-4 mb-3' : 'large-title lg:hidden px-1 mb-3 truncate'}>
-                  {activeNav.label}
-                  {role === 'chats' && <ChatBeta className="ml-2 align-middle" />}
-                </h1>
-              )}
+            <section
+              data-section-body=""
+              className={role === 'chats'
+                ? `flex flex-col flex-1 min-h-0 lg:px-8 lg:pb-6 ${chatOpen ? 'safe-bottom' : 'max-lg:pb-(--tabbar-clear)'}`
+                : 'screen-fill flex-1 w-full max-w-[1600px] mx-auto px-3 sm:px-6 lg:px-8 pt-1 lg:pt-2 pb-(--screen-bottom) lg:pb-10'}
+            >
               <div
                 key={`${role}-${place.visit}`}
                 className={
                   role === 'chats'
                     ? 'ios-section min-h-0 flex-1'
-                    : !asTab
+                    : !inTabs
                     ? 'ios-section ios-section-push screen-fill'
                     : 'ios-section screen-fill'
                 }
               >
                 {role === 'chats' && (
-                  <Suspense fallback={<p className="p-4 text-muted">Загружаем чаты…</p>}>
+                  <Suspense fallback={<ScreenSkeleton label="Загружаем чаты…" className="px-3 pt-1" />}>
                     <ChatsView status={chat} settings={settings} />
                   </Suspense>
                 )}
@@ -1705,6 +1743,7 @@ function MainApp() {
                     homeBadges={homeBadges}
                     orders={orders}
                     ordersReady={ordersReady}
+                    waitingForLists={initialSync && !ordersReady}
                     products={products}
                     clients={clients}
                     clientPrices={clientPrices}
@@ -1756,7 +1795,7 @@ function MainApp() {
                   <ReportsPanel startPeriod={place.start?.period} products={products} orders={orders} settings={settings} onNotify={notify} />
                 )}
               </div>
-            </>
+            </section>
           )}
         </main>
       </div>
@@ -1764,14 +1803,13 @@ function MainApp() {
       {!chatOpen && (
         <nav
           ref={navRef}
-          {...tabbarScrub}
           aria-label="Разделы"
           data-ios-dock=""
           className={`tabbar lg:hidden fixed z-30 inset-x-0 bottom-0 grid ${TAB_COLS[tabCount] || 'grid-cols-5'}`}
         >
-          <span ref={pillRef} aria-hidden="true" className={`tabbar-pill ${PILL_WIDTH[tabCount] || 'w-1/5'}`}>
+          <i ref={pillRef} aria-hidden="true" className={`tabbar-pill ${PILL_WIDTH[tabCount] || 'w-1/5'}`}>
             <HStack as="span" className="tabbar-pill-inner absolute inset-y-0 inset-x-1 rounded-full" />
-          </span>
+          </i>
           {tabItems.map((item, i) => (
             <Fragment key={item.key}>
               {scanTab && i === scanAt && scanButton}
@@ -1779,10 +1817,11 @@ function MainApp() {
                 tabIdx={i}
                 section={item.key}
                 icon={item.icon}
-                label={item.shortLabel}
-                badge={item.key === 'home' ? hiddenBadge || undefined : item.badge}
+                label={item.key === 'chats' ? 'Чат' : item.shortLabel}
+                badge={item.key === 'chats' ? item.badge : undefined}
+                beta={item.key === 'chats'}
                 active={i === activeIdx}
-                current={asTab ? role === item.key : item.key === 'home'}
+                current={inTabs ? role === item.key : item.key === 'home'}
                 onClick={() => goSection(item.key)}
               />
             </Fragment>
@@ -1932,13 +1971,68 @@ function MainApp() {
   );
 }
 
-/** Кнопка нижнего меню: значок оживает, когда раздел выбирают, и чуть проседает под пальцем */
+/** Кнопка нижнего меню: иконка мягко оживает при выборе вкладки */
+function DockIcon({ section, fallback: Fallback, isActive }: { section: Role; fallback: typeof House; isActive: boolean }) {
+  const prevActive = useRef(isActive);
+  const [pulse, setPulse] = useState(0);
+  useEffect(() => {
+    if (isActive && !prevActive.current) {
+      setPulse((n) => n + 1);
+    }
+    prevActive.current = isActive;
+  }, [isActive]);
+
+  const animClass =
+    pulse === 0
+      ? ''
+      : section === 'home'
+      ? 'dock-anim-home'
+      : section === 'office'
+      ? 'dock-anim-box'
+      : section === 'chats'
+      ? 'dock-anim-chat'
+      : section === 'cabinet'
+      ? 'dock-anim-gear'
+      : 'dock-anim-home';
+
+  if (section === 'home') {
+    return (
+      <svg key={pulse} aria-hidden="true" viewBox="0 0 24 24" className={`size-6 ${animClass}`} fill="currentColor">
+        <path fillRule="evenodd" d="M9.35 2.3a4.6 4.6 0 0 1 5.3 0l6 4.2A4.4 4.4 0 0 1 22.5 10v7.7a4.8 4.8 0 0 1-4.8 4.8H6.3a4.8 4.8 0 0 1-4.8-4.8V10a4.4 4.4 0 0 1 1.85-3.5ZM8 18.5a.8.8 0 0 0 .8.8h6.4a.8.8 0 1 0 0-1.6H8.8a.8.8 0 0 0-.8.8Z" />
+      </svg>
+    );
+  }
+  if (section === 'office') {
+    return (
+      <svg key={pulse} aria-hidden="true" viewBox="0 0 24 24" className={`size-6 ${animClass}`} fill="currentColor">
+        <path d="M10.1 1.7a4 4 0 0 1 3.8 0l7.4 4L12 10.8 2.7 5.7ZM1.7 7.2l9.4 5.1v10.5l-7.6-4.2a3.6 3.6 0 0 1-1.8-3.1Zm20.6 0v8.3a3.6 3.6 0 0 1-1.8 3.1l-7.6 4.2V12.3Z" />
+      </svg>
+    );
+  }
+  if (section === 'chats') {
+    return (
+      <svg key={pulse} aria-hidden="true" viewBox="0 0 24 24" className={`size-6 ${animClass}`} fill="currentColor">
+        <path d="M7 2h10a5.5 5.5 0 0 1 5.5 5.5V14a5.5 5.5 0 0 1-5.5 5.5h-1.6l-2.5 3a1.2 1.2 0 0 1-1.8 0l-2.5-3H7A5.5 5.5 0 0 1 1.5 14V7.5A5.5 5.5 0 0 1 7 2Z" />
+        <circle cx="7.4" cy="10.75" r="1.25" className="dock-chat-dot dock-dot-1" />
+        <circle cx="12" cy="10.75" r="1.25" className="dock-chat-dot dock-dot-2" />
+        <circle cx="16.6" cy="10.75" r="1.25" className="dock-chat-dot dock-dot-3" />
+      </svg>
+    );
+  }
+  return (
+    <span key={pulse} className={`inline-flex ${animClass}`}>
+      <NavIcon section={section} outline={Fallback} isActive className="size-6" />
+    </span>
+  );
+}
+
 function TabButton({
   tabIdx,
   section,
   icon,
   label,
   badge,
+  beta = false,
   active,
   current,
   onClick
@@ -1948,6 +2042,7 @@ function TabButton({
   icon: typeof House;
   label: string;
   badge?: number;
+  beta?: boolean;
   active: boolean;
   /** Открыт именно этот раздел, а не тот, что лежит внутри «Главной» */
   current: boolean;
@@ -1961,23 +2056,24 @@ function TabButton({
       data-tab-idx={tabIdx}
       aria-current={current ? 'page' : undefined}
       onClick={onClick}
-      className={`tab-press relative z-10 h-16 flex flex-col items-center justify-center gap-1 font-semibold cursor-pointer min-w-0 ${
-        lit ? 'text-accent' : 'text-muted'
-      }`}
+      data-lit={lit}
+      className="tab-press relative z-10 h-16 flex flex-col items-center justify-center gap-0.5 font-medium cursor-pointer min-w-0"
     >
-      <span className="relative flex h-6 w-6 items-center justify-center">
-        <NavIcon section={section} outline={icon} isActive={lit} className="h-[22px] w-[22px]" />
-        {badge !== undefined && (
-          <span
-            key={badge}
-            // «99+» шире: ближе к значку, иначе у крайней вкладки уходит за экран
-            className={`badge-pop tab-count absolute -top-1.5 ${badge > 99 ? 'left-2' : 'left-4'} min-w-4 h-4 px-1 rounded-full text-xs leading-none font-bold tabular-nums flex items-center justify-center bg-count text-white ring-2 ring-surface`}
-          >
-            {badge > 99 ? '99+' : badge}
+      <HStack as="span" hAlign="center" vAlign="center" className="relative size-6">
+        <DockIcon section={section} fallback={icon} isActive={lit} />
+        {beta && (
+          <span className="tab-beta absolute -top-1.5 left-3.5 ring-2 ring-surface">
+            БЕТА
           </span>
         )}
-      </span>
-      <span className="tab-caption truncate max-w-full px-1 leading-tight">{label}</span>
+        {!!badge && (
+          <HStack as="span" key={badge} hAlign="center" vAlign="center"
+            className={`badge-pop tab-count absolute ${beta ? '-bottom-1 left-4' : '-top-1 left-4'} min-w-4 h-4 px-1 rounded-full leading-none font-bold tabular-nums bg-count text-white ring-2 ring-surface`}>
+            {badge > 99 ? '99+' : badge}
+          </HStack>
+        )}
+      </HStack>
+      <small className="tab-caption text-inherit leading-tight">{label}</small>
     </button>
   );
 }

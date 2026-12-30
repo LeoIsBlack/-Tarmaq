@@ -188,7 +188,7 @@ export function CatalogPickerModal({ open, products, inReceipt, onClose, onAdd, 
       }
     >
       <div className="min-h-[52vh]">
-        <div className="sticky top-0 z-10 -mx-5 px-5 pb-2 bg-white space-y-2">
+        <div className="sticky top-0 z-10 -mx-5 px-5 pb-2 bg-surface space-y-2">
           <div className="flex flex-wrap gap-2">
             <SectionSearch
               inputRef={searchRef}

@@ -95,7 +95,7 @@ export function MenuButton({
           id={menuId}
           role="menu"
           aria-label={label}
-          className="select-pop absolute right-0 top-full z-50 mt-1.5 w-[280px] rounded-[14px] border border-line bg-white p-1.5 shadow-[0_12px_40px_rgba(0,0,0,0.14)]"
+          className="select-pop absolute right-0 top-full z-50 mt-1.5 w-[280px] rounded-[14px] border border-line bg-surface p-1.5 shadow-[0_12px_40px_rgba(0,0,0,0.14)]"
         >
           {items.map((it) => (
             <button

@@ -1,6 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Html5Qrcode } from 'html5-qrcode';
-import { Camera } from 'lucide-react';
+import { ArrowRight, Camera, ScanBarcode, Search } from 'lucide-react';
+import { HStack } from '@astryxdesign/core/HStack';
+import { Text } from '@astryxdesign/core/Text';
+import { VStack } from '@astryxdesign/core/VStack';
 import { TarmaqModal } from './ui';
 import { hasPhysicalKeyboard } from '../lib/api';
 import { isIosApp, isNativeApp, scanWithNativeCamera } from '../lib/native';
@@ -34,8 +37,7 @@ export function BarcodeScannerModal({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
-  // В приложении Tarmaq для Android камера своя (по http браузер камеру не даёт):
-  // окно сразу открывает сканер приложения, а здесь остаётся только ввод вручную
+  // В приложении Tarmaq для Android/iOS камера своя (по http браузер камеру не даёт)
   const native = isNativeApp();
   const [nativeState, setNativeState] = useState<'scanning' | 'manual' | 'denied'>('scanning');
   const [nativeAttempt, setNativeAttempt] = useState(0);
@@ -72,7 +74,6 @@ export function BarcodeScannerModal({
     });
     return () => {
       alive = false;
-      // Следующее открытие начнётся с камеры, без мелькания окна ручного ввода
       setNativeState('scanning');
     };
   }, [open, native, title, nativeAttempt]);
@@ -85,7 +86,7 @@ export function BarcodeScannerModal({
     setCameraActive(false);
 
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-      setCameraError('Живая камера здесь недоступна. Сфотографируйте штрихкод, и код распознается с фото.');
+      setCameraError('Живая камера здесь недоступна. Сфотографируйте штрихкод — код распознается с фото.');
       return;
     }
 
@@ -99,7 +100,6 @@ export function BarcodeScannerModal({
         // камера уже освобождена
       }
     };
-    // stop() бросает ошибку сразу, если камера так и не запустилась
     const release = () => {
       if (!scanner.isScanning) return clearRegion();
       Promise.resolve()
@@ -126,12 +126,11 @@ export function BarcodeScannerModal({
         () => undefined
       )
       .then(() => {
-        // окно закрыли, пока камера включалась — сразу выключаем её
         if (cancelled) release();
         else setCameraActive(true);
       })
       .catch(() => {
-        if (!cancelled) setCameraError('Камера не включилась. Сфотографируйте штрихкод или разрешите доступ к камере.');
+        if (!cancelled) setCameraError('Камера не включилась. Сфотографируйте штрихкод или разрешите доступ.');
       });
 
     return () => {
@@ -141,7 +140,6 @@ export function BarcodeScannerModal({
     };
   }, [open, regionId, native]);
 
-  // Фото с камеры телефона работает и по обычному http: распознаём код с картинки
   const readPhoto = async (file: File | undefined) => {
     if (!file) return;
     setPhotoState('reading');
@@ -168,70 +166,110 @@ export function BarcodeScannerModal({
     if (trimmed) onDetectedRef.current(trimmed);
   };
 
+  const manualForm = (inputId: string) => (
+    <form onSubmit={submitManual} className="w-full">
+      <label htmlFor={inputId} className="sr-only">
+        Штрихкод товара или номер накладной
+      </label>
+      <HStack
+        vAlign="center"
+        gap={2}
+        className="rounded-2xl bg-surface p-1.5 pl-3.5 ring-1 ring-line transition focus-within:ring-2 focus-within:ring-accent"
+      >
+        <Search className="size-4 shrink-0 text-muted" aria-hidden />
+        <input
+          id={inputId}
+          type="text"
+          ref={manualInput}
+          value={manualCode}
+          onChange={(e) => setManualCode(e.target.value)}
+          placeholder="Штрихкод или номер накладной"
+          inputMode="search"
+          enterKeyHint="search"
+          autoComplete="off"
+          className="h-10 min-w-0 flex-1 bg-transparent text-base text-ink placeholder:text-faint focus:outline-none"
+        />
+        <button
+          type="submit"
+          disabled={!manualCode.trim()}
+          aria-label="Найти по коду"
+          className={`flex size-10 shrink-0 items-center justify-center rounded-xl transition cursor-pointer disabled:cursor-not-allowed ${
+            manualCode.trim()
+              ? 'bg-accent text-white active:opacity-85'
+              : 'bg-fill text-faint'
+          }`}
+        >
+          <ArrowRight className="size-5" strokeWidth={2.3} />
+        </button>
+      </HStack>
+    </form>
+  );
+
   if (native) {
-    // Пока открыт сканер приложения, окно не рисуем: оно мелькнуло бы под камерой
     if (!open || nativeState === 'scanning') return null;
     return (
-      <TarmaqModal open title={title} icon={<Camera className="h-5 w-5" />} maxWidthClass="max-w-md" onClose={onClose}>
-        <div className="space-y-3">
+      <TarmaqModal
+        open
+        title={title}
+        icon={<ScanBarcode className="size-5" />}
+        maxWidthClass="max-w-md"
+        onClose={onClose}
+      >
+        <VStack gap={4}>
           {nativeState === 'denied' && (
-            <p role="alert" className="text-[14px] text-muted">
-              Нет доступа к камере. Разрешите камеру для Tarmaq в настройках {isIosApp() ? 'iPhone' : 'Android'} или введите код вручную.
-            </p>
+            <VStack gap={2} className="rounded-2xl bg-warning-soft p-4 text-center">
+              <Text weight="semibold" className="text-ink">
+                Нет доступа к камере
+              </Text>
+              <Text size="sm" className="text-muted">
+                Разрешите камеру для Tarmaq в настройках {isIosApp() ? 'iPhone' : 'Android'} или введите код вручную.
+              </Text>
+            </VStack>
           )}
-          <form onSubmit={submitManual} className="space-y-1.5">
-            <label htmlFor={`${regionId}-native-code`} className="t-label">
-              Штрихкод товара или номер накладной
-            </label>
-            <div className="flex gap-2">
-              <input
-                id={`${regionId}-native-code`}
-                type="text"
-                ref={manualInput}
-                value={manualCode}
-                onChange={(e) => setManualCode(e.target.value)}
-                placeholder="Например: 4870201190024"
-                className="t-input flex-1"
-              />
-              <button type="submit" disabled={!manualCode.trim()} className="t-btn-primary">
-                Найти
-              </button>
-            </div>
-          </form>
           <button
             type="button"
             onClick={() => setNativeAttempt((n) => n + 1)}
-            className="t-btn-secondary w-full !h-12"
+            className="t-btn-primary w-full !h-13 !rounded-2xl !text-base font-semibold"
           >
-            <Camera className="h-5 w-5" />
-            Сканировать камерой
+            <Camera className="size-5" />
+            Открыть сканер камеры
           </button>
-        </div>
+          {manualForm(`${regionId}-native-code`)}
+        </VStack>
       </TarmaqModal>
     );
   }
 
   return (
-    <TarmaqModal open={open} title={title} icon={<Camera className="h-5 w-5" />} maxWidthClass="max-w-md" onClose={onClose}>
-      <div className="space-y-3">
-        {!cameraError && <p className="text-[14px] text-muted">{hint}</p>}
-
-        {cameraError && (
-          <div className="space-y-2.5">
-            <p className="text-[14px] text-muted">{cameraError}</p>
+    <TarmaqModal
+      open={open}
+      title={title}
+      icon={<ScanBarcode className="size-5" />}
+      maxWidthClass="max-w-md"
+      onClose={onClose}
+    >
+      <VStack gap={4}>
+        {cameraError ? (
+          <VStack hAlign="center" gap={3} className="rounded-2xl bg-fill p-5 text-center">
+            <HStack hAlign="center" vAlign="center" className="size-14 rounded-2xl bg-accent-soft text-accent">
+              <Camera className="size-7" strokeWidth={1.9} />
+            </HStack>
+            <Text size="sm" className="max-w-xs text-muted leading-snug">
+              {cameraError}
+            </Text>
             <button
               type="button"
               onClick={() => photoInputRef.current?.click()}
               disabled={photoState === 'reading'}
-              className="t-btn-primary w-full !h-12"
+              className="t-btn-primary w-full !h-12 !rounded-2xl font-semibold"
             >
-              <Camera className="h-5 w-5" />
-              {photoState === 'reading' ? 'Распознаём…' : 'Сфотографировать штрихкод'}
+              <Camera className="size-5" />
+              {photoState === 'reading' ? 'Распознаём код…' : 'Сфотографировать штрихкод'}
             </button>
             {photoState === 'failed' && (
-              <p role="alert" className="text-[13px] text-danger">
-                Код на фото не найден. Снимите ближе, чтобы штрихкод занял почти весь кадр.
-              </p>
+              <Text as="p" role="alert" size="sm" className="text-danger">
+                Код на фото не найден. Снимите ближе и ровнее.
+              </Text>
             )}
             <input
               ref={photoInputRef}
@@ -241,37 +279,41 @@ export function BarcodeScannerModal({
               className="hidden"
               onChange={(e) => readPhoto(e.target.files?.[0])}
             />
-            <div id={`${regionId}-photo`} className="hidden" />
-          </div>
+            <span id={`${regionId}-photo`} className="hidden" />
+          </VStack>
+        ) : (
+          <VStack className="scanner-stage">
+            <span id={regionId} className="w-full" />
+            <span aria-hidden="true" className="scanner-reticle">
+              <span className="scanner-corner is-tl" />
+              <span className="scanner-corner is-tr" />
+              <span className="scanner-corner is-bl" />
+              <span className="scanner-corner is-br" />
+              {cameraActive && <span className="scanner-beam" />}
+            </span>
+            <HStack
+              hAlign="center"
+              vAlign="center"
+              className="pointer-events-none absolute inset-x-0 bottom-3 px-3"
+            >
+              <Text
+                size="sm"
+                weight="medium"
+                className="rounded-full bg-navy/80 px-3.5 py-1 text-white"
+              >
+                {cameraActive ? hint : 'Включаем камеру…'}
+              </Text>
+            </HStack>
+          </VStack>
         )}
-        {/* Место под видео остаётся и после отказа камеры: следующее открытие ищет его сразу */}
-        <div className={cameraError ? 'hidden' : 'relative overflow-hidden rounded-[14px] bg-black min-h-[210px] flex items-center justify-center'}>
-          <div id={regionId} className="w-full" />
-          {!cameraActive && (
-            <div className="absolute inset-0 flex items-center justify-center text-[14px] text-white/70">Включаем камеру…</div>
-          )}
-        </div>
 
-        <form onSubmit={submitManual} className="space-y-1.5">
-          <label htmlFor={`${regionId}-manual-code`} className="t-label">
-            Код вручную (штрихкод или номер накладной)
-          </label>
-          <div className="flex gap-2">
-            <input
-              id={`${regionId}-manual-code`}
-              type="text"
-              ref={manualInput}
-              value={manualCode}
-              onChange={(e) => setManualCode(e.target.value)}
-              placeholder="Например: 4870201190024"
-              className="t-input flex-1"
-            />
-            <button type="submit" disabled={!manualCode.trim()} className="t-btn-primary">
-              Найти
-            </button>
-          </div>
-        </form>
-      </div>
+        <VStack gap={2}>
+          <Text size="sm" weight="medium" className="px-1 text-muted">
+            Или введите код вручную
+          </Text>
+          {manualForm(`${regionId}-manual-code`)}
+        </VStack>
+      </VStack>
     </TarmaqModal>
   );
 }

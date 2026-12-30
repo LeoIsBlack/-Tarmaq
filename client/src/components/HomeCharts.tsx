@@ -1,3 +1,4 @@
+import { InlineListSkeleton } from './StoreSkeleton';
 import { useMemo, useState, type ReactNode } from 'react';
 import { dataVars } from '@astryxdesign/core/theme/dataTokens.stylex';
 import { Grid } from '@astryxdesign/core/Grid';
@@ -8,6 +9,7 @@ import type { Order, Product, Role, SectionStart } from '../types';
 import { lowStockLimit, plural } from '../lib/api';
 import { DonutChart, DonutPlaceholder, type DonutSlice } from './DonutChart';
 import { payIconModeOfOrder, type PayIconMode } from './PayIcon';
+import { useAccess } from '../lib/auth';
 import { LinkRow } from './ui';
 
 type ChartKey = 'pay' | 'orders' | 'stock';
@@ -52,6 +54,7 @@ export function HomeCharts({
   allowed: Role[];
   onOpen: (role: Role, start?: SectionStart) => void;
 }) {
+  const owner = useAccess().access === 'owner';
   const isWide = useMediaQuery('(min-width: 1024px)');
   const [tab, setTab] = useState(memory.tab);
   const [off, setOff] = useState(memory.off);
@@ -109,8 +112,9 @@ export function HomeCharts({
         { key: 'low', label: 'Мало', value: stock.low, color: dataVars['--color-data-categorical-orange'], light: true, spark: 'low' },
         { key: 'none', label: 'Нет в наличии', value: stock.none, color: dataVars['--color-data-categorical-red'], spark: 'none' }
       ],
-      link:
-        short > 0
+      link: owner
+        ? { label: 'Перейти на склад', onClick: () => onOpen('warehouse') }
+        : short > 0
           ? { label: 'Мало на складе', value: short.toLocaleString('ru-RU'), onClick: () => onOpen('products', { view: 'low' }) }
           : { label: 'Все товары', onClick: () => onOpen('products') }
     });
@@ -122,7 +126,7 @@ export function HomeCharts({
   const body = (c: Chart, isVisible = true): ReactNode => {
     if (c.key !== 'stock' && !ordersReady) {
       return online ? (
-        <DonutPlaceholder text="Загружаем заказы…" isLoading />
+        <InlineListSkeleton label="Загружаем заказы…" />
       ) : (
         <DonutPlaceholder text="Нет связи. График появится, когда она вернётся" />
       );

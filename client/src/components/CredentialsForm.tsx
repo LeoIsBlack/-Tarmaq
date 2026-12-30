@@ -1,11 +1,10 @@
-import { useState } from 'react';
-import { Eye, EyeOff, LockKeyhole, Phone } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Check, Eye, EyeOff, LockKeyhole, Phone } from 'lucide-react';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Text } from '@astryxdesign/core/Text';
 import { useReportDirty } from '../hooks/useReportDirty';
 import { apiFetch } from '../lib/api';
 import { maskPhone10, phoneDigits, type StaffMember } from '../lib/auth';
-import { ScreenNote } from './ScreenStack';
 import { TarmaqLogo } from './TarmaqLogo';
 import { FormGroup, FormRow, TarmaqModal } from './ui';
 
@@ -170,32 +169,62 @@ function useCredentials(staff: StaffMember, first: boolean, onDone: (token: stri
 
   const pwGuide = passwordGuide(pw);
   const repeatMismatch = pw2.length > 0 && pw !== pw2 ? 'Пароли не совпадают — введите тот же пароль ещё раз' : undefined;
+  const canSubmit =
+    !busy &&
+    phone.length === 10 &&
+    (first || current.length > 0) &&
+    pw.length > 0 &&
+    passwordProblem(pw) === null &&
+    pw === pw2;
 
   const fields = (
     <>
       <FormGroup note={first ? 'По этому номеру и паролю вы будете входить. PIN больше не нужен.' : undefined}>
-        <FormRow label="Телефон" htmlFor="cr-phone" note={phoneProblem(phone) || '10 цифр после +7'} noteTone={phoneProblem(phone) ? 'danger' : 'muted'}>
+        <FormRow
+          label="Телефон"
+          htmlFor="cr-phone"
+          note={phoneProblem(phone) || undefined}
+          noteTone={phoneProblem(phone) ? 'danger' : 'muted'}
+        >
           <PhoneInput id="cr-phone" value={phone} onChange={setPhone} />
         </FormRow>
         {!first && (
-          <FormRow stacked label="Текущий пароль" htmlFor="cr-current">
+          <FormRow label="Текущий" htmlFor="cr-current">
             <PasswordInput id="cr-current" value={current} onChange={setCurrent} placeholder="Ваш пароль" />
           </FormRow>
         )}
       </FormGroup>
-      <FormGroup>
-        <FormRow stacked label="Новый пароль" htmlFor="cr-pw" note={pwGuide.text} noteTone={pwGuide.tone}>
-          <PasswordInput id="cr-pw" value={pw} onChange={setPw} autoComplete="new-password" />
+
+      <FormGroup
+        note={
+          <>
+            <span className="block">
+              {first
+                ? 'Используйте этот пароль для входа в Tarmaq.'
+                : 'После смены пароля на других устройствах нужно будет войти заново.'}
+            </span>
+            <span className={`mt-1.5 block ${pwGuide.tone === 'danger' ? 'text-danger' : ''}`}>{pwGuide.text}</span>
+            {repeatMismatch && <span className="mt-1 block text-danger">{repeatMismatch}</span>}
+          </>
+        }
+      >
+        <FormRow label="Новый" htmlFor="cr-pw">
+          <PasswordInput id="cr-pw" value={pw} onChange={setPw} autoComplete="new-password" placeholder="От 6 символов" />
         </FormRow>
-        <FormRow stacked label="Повторите пароль" htmlFor="cr-pw2" note={repeatMismatch} noteTone="danger">
-          <PasswordInput id="cr-pw2" value={pw2} onChange={setPw2} autoComplete="new-password" placeholder="Тот же пароль" />
+        <FormRow label="Ещё раз" htmlFor="cr-pw2">
+          <PasswordInput id="cr-pw2" value={pw2} onChange={setPw2} autoComplete="new-password" placeholder="Повторите" />
         </FormRow>
       </FormGroup>
-      <p role="alert" className="min-h-5 px-4 text-sm font-medium text-danger">{error}</p>
+
+      {error && (
+        <p role="alert" className="px-4 text-sm font-medium text-danger">
+          {error}
+        </p>
+      )}
     </>
   );
   const isDirty = Boolean(current || pw || pw2) || phone !== (staff.phone ? staff.phone.slice(1) : '');
-  return { fields, submit, busy, isDirty };
+  return { fields, submit, busy, isDirty, canSubmit };
 }
 
 /** После старого входа по PIN: сотрудник сам задаёт номер и пароль, без этого дальше не пустит и сервер */
@@ -230,38 +259,51 @@ export function CredentialsScreen({
   );
 }
 
-/** Только владельцу: остальным новый пароль задаёт он сам или администратор */
-function OwnerPasswordNote({ staff }: { staff: StaffMember }) {
-  if (staff.access !== 'owner') return null;
+/** Круглая синяя кнопка «Готово» в правом углу шапки, как на iPhone */
+export function PasswordSaveButton({
+  canSubmit,
+  busy
+}: {
+  canSubmit: boolean;
+  busy: boolean;
+}) {
   return (
-    <Text as="p" className="px-4 text-[13px] leading-[18px] text-muted">
-      Если забудете пароль, на складском компьютере в папке программы есть файл reset-owner.bat. Он сбрасывает вход владельца, поэтому не давайте этот компьютер посторонним.
-    </Text>
+    <button
+      type="submit"
+      form="password-screen-form"
+      disabled={!canSubmit || busy}
+      aria-label={busy ? 'Сохраняем пароль' : 'Сохранить пароль'}
+      className={`inline-flex size-10 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer disabled:cursor-not-allowed ${
+        canSubmit && !busy
+          ? 'bg-accent text-white shadow-sm active:opacity-85'
+          : 'bg-fill-2 text-faint'
+      }`}
+    >
+      <Check className="size-5" strokeWidth={2.5} />
+    </button>
   );
 }
 
-/** «Сменить пароль» в настройках: полноэкранный раздел, как «Реквизиты» */
+/** «Сменить пароль» в настройках: полноэкранный раздел в стиле iPhone */
 export function PasswordScreen({
   staff,
   onDirtyChange,
+  onStateChange,
   onDone
 }: {
   staff: StaffMember;
   onDirtyChange: (dirty: boolean) => void;
+  onStateChange?: (state: { canSubmit: boolean; busy: boolean }) => void;
   onDone: (token: string, staff: StaffMember) => void;
 }) {
-  const { fields, submit, busy, isDirty } = useCredentials(staff, false, onDone);
+  const { fields, submit, busy, isDirty, canSubmit } = useCredentials(staff, false, onDone);
   useReportDirty(isDirty, onDirtyChange);
+  useEffect(() => {
+    onStateChange?.({ canSubmit, busy });
+  }, [canSubmit, busy, onStateChange]);
   return (
     <form id="password-screen-form" onSubmit={submit} noValidate className="form-stack">
-      <ScreenNote>На других устройствах нужно будет войти заново</ScreenNote>
       {fields}
-      <OwnerPasswordNote staff={staff} />
-      <HStack hAlign="end">
-        <button type="submit" disabled={busy} className="t-btn-primary w-full sm:w-auto">
-          {busy ? 'Сохраняем…' : 'Сохранить'}
-        </button>
-      </HStack>
     </form>
   );
 }
@@ -308,7 +350,6 @@ function PasswordSheet({
     >
       <form id="password-form" onSubmit={submit} noValidate className="form-stack">
         {fields}
-        <OwnerPasswordNote staff={staff} />
       </form>
     </TarmaqModal>
   );

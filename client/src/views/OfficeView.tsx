@@ -1,3 +1,6 @@
+import { useDetailLoader } from '../hooks/useDetailLoader';
+import { soldToday, useSalesDay } from '../hooks/useSalesDay';
+import { Text } from '@astryxdesign/core/Text';
 import { SectionSearch } from '../components/SectionSearch';
 import { SectionEmptyArt, SectionHero, SectionSummary } from '../components/SectionHero';
 import { flushSync } from 'react-dom';
@@ -5,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { useFreshKeys } from '../hooks/useFreshKeys';
 import { OrderPayBadge, PayIcon, payIconModeOfMethod } from '../components/PayIcon';
-import { ChevronRight, Plus, Printer } from 'lucide-react';
+import { ChevronRight, Plus, Printer, X } from 'lucide-react';
 import type { Client, ClientPrice, DebtTransaction, Order, OrderItem, Product, SectionStart, Settings } from '../types';
 import {
   apiFetch,
@@ -30,7 +33,7 @@ import { MAX_PRICE } from '../lib/limits';
 import { InvoiceA4Modal } from '../components/InvoiceA4Modal';
 import { QrCodeImg } from '../components/QrCodeImg';
 import { EmptyState, FormGroup, FormRow, KpiCard, MoreRow, TarmaqModal, useIsPhone, useListPart } from '../components/ui';
-import { InlineListSkeleton } from '../components/StoreSkeleton';
+import { InlineListSkeleton, ScreenSkeleton } from '../components/StoreSkeleton';
 import { NewClientSheet } from '../components/NewClientSheet';
 import { Select } from '../components/Select';
 import { confirmDialog } from '../components/ConfirmDialog';
@@ -67,7 +70,7 @@ const STATUS_FILTERS = [
   { value: 'debt', label: 'С долгом' }
 ] as const;
 
-type StatusFilter = (typeof STATUS_FILTERS)[number]['value'];
+type StatusFilter = (typeof STATUS_FILTERS)[number]['value'] | NonNullable<SectionStart['salesFilter']>;
 
 const paidToday = (o: Order) => o.status !== 'cancelled' && o.paid_amount > 0 && isToday(o.processed_at || o.created_at);
 
@@ -100,7 +103,8 @@ export function OfficeView({
 }: OfficeViewProps) {
   const isPhone = useIsPhone();
   const [tab, setTab] = useState<'orders' | 'clients'>(start?.view === 'debtors' || start?.clientId ? 'clients' : 'orders');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const day = useSalesDay();
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(start?.salesFilter ?? 'all');
   const [onlyDebtors, setOnlyDebtors] = useState(start?.view === 'debtors');
   const [search, setSearch] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -154,7 +158,9 @@ export function OfficeView({
     const q = search.trim().toLowerCase();
     if (!q && statusFilter === 'all') return orders;
     return orders.filter((o) => {
-      if (statusFilter === 'debt') {
+      if (statusFilter === 'sales-paid' || statusFilter === 'sales-debt') {
+        if (!soldToday(o, day) || (statusFilter === 'sales-paid' ? o.paid_amount : o.debt_amount) <= 0) return false;
+      } else if (statusFilter === 'debt') {
         if (o.debt_amount <= 0 || o.status === 'cancelled') return false;
       } else if (statusFilter === 'today') {
         if (!paidToday(o)) return false;
@@ -168,8 +174,13 @@ export function OfficeView({
         o.seller_name.toLowerCase().includes(q)
       );
     });
-  }, [orders, statusFilter, search]);
+  }, [orders, statusFilter, search, day]);
   const orderPage = useListPart(filteredOrders, `${statusFilter}|${search}`, 100, 24);
+  const salesTotal = useMemo(() => {
+    if (statusFilter !== 'sales-paid' && statusFilter !== 'sales-debt') return null;
+    const field = statusFilter === 'sales-paid' ? 'paid_amount' : 'debt_amount';
+    return filteredOrders.reduce((sum, o) => sum + o[field], 0);
+  }, [filteredOrders, statusFilter]);
 
   const filteredClients = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -201,7 +212,7 @@ export function OfficeView({
       totalDebt: clients.reduce((s, c) => s + (c.debt || 0), 0),
       debtors: clients.filter((c) => (c.debt || 0) > 0).length
     };
-  }, [orders, clients]);
+  }, [orders, clients, day]);
 
   // Накладная открыта, а её оплатили, выдали или отменили с другого устройства — подтягиваем свежие данные.
   // Срабатывает только когда меняется версия из общего списка, поэтому не зацикливается.
@@ -231,9 +242,11 @@ export function OfficeView({
     setTab('orders');
   };
 
+  const { opening, load, cancel } = useDetailLoader<OrderDetails>(isActive);
   const openOrder = async (orderId: number, printAfter = false) => {
     try {
-      const data = await apiFetch<OrderDetails>(`/api/orders/${orderId}`);
+      const data = await load(`/api/orders/${orderId}`);
+      if (!data) return;
       setSelected(data);
       setEditingPayment(false);
       setPayChoice(null);
@@ -247,12 +260,12 @@ export function OfficeView({
   const startOrder = useRef(start?.orderId);
   useEffect(() => {
     const id = startOrder.current;
-    startOrder.current = undefined;
     if (id) void openOrder(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const closeOrder = () => {
+    cancel();
     setSelected(null);
     setEditingPayment(false);
     setPayChoice(null);
@@ -556,7 +569,17 @@ export function OfficeView({
           onKeyDown={handleSearchKeyDown}
         />
 
-        {tab === 'orders' ? (
+        {tab === 'orders' && salesTotal !== null ? (
+          <button type="button" onClick={() => setStatusFilter('all')}
+            className="flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-xl bg-accent-soft px-3 py-2 text-left text-accent-hover sm:w-auto">
+            <Text size="sm" color="inherit" weight="medium" className="mr-auto">
+              {statusFilter === 'sales-paid' ? 'Оплачено' : 'В долг'} · сегодня
+            </Text>
+            <Text color="inherit" weight="semibold" hasTabularNumbers className="wrap-anywhere">{formatTenge(salesTotal)}</Text>
+            <X className="size-4 shrink-0" aria-hidden />
+            <Text className="sr-only">Сбросить фильтр</Text>
+          </button>
+        ) : tab === 'orders' ? (
           <Select<StatusFilter>
             ariaLabel="Какие накладные показать"
             title="Какие накладные показать"
@@ -672,6 +695,11 @@ export function OfficeView({
                             <span>{formatWhen(o.created_at)}</span>
                           </div>
                           <div className={`line-clamp-2 break-words max-sm:font-semibold ${cancelled ? 'text-muted' : 'text-ink'}`}>{o.client_name}</div>
+                          {o.items_count != null && o.total_qty != null && (
+                            <Text hasTabularNumbers className="mt-0.5 block text-xs leading-snug text-muted">
+                              {o.items_count.toLocaleString('ru-RU')} поз. · {o.total_qty.toLocaleString('ru-RU')} шт.
+                            </Text>
+                          )}
                           <div className="sm:hidden mt-1 flex flex-wrap gap-1">
                             <span className={`t-badge ${st.badgeClass}`}>{st.label}</span>
                             {!cancelled && <OrderPayBadge order={o} />}
@@ -860,9 +888,9 @@ export function OfficeView({
 
       {/* Накладная */}
       <TarmaqModal
-        open={Boolean(selected && !invoiceOpen && !qrOpen)}
+        open={Boolean((opening || selected) && !invoiceOpen && !qrOpen)}
         grouped
-        title={order ? `Накладная ${order.order_number}` : ''}
+        title={order ? `Накладная ${order.order_number}` : 'Накладная'}
         subtitle={order?.client_name}
         maxWidthClass="max-w-xl"
         onClose={closeOrder}
@@ -904,6 +932,7 @@ export function OfficeView({
           ))
         }
       >
+        {opening && !selected && <ScreenSkeleton immediate label="Открываем накладную…" />}
         {selected && order && (
           <div className="form-stack">
             {order.status === 'cancelled' ? (

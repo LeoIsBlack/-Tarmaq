@@ -1,13 +1,11 @@
-import { useEffect, useRef, useSyncExternalStore, type MouseEvent, type PointerEvent, type RefObject } from 'react';
+import { useEffect, useEffectEvent, useSyncExternalStore, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
+import { openOverlays } from '../lib/back';
 import { haptic } from '../lib/haptics';
 
-/** Меньше — это обычное нажатие */
-const START_PX = 8;
-/** Палец ушёл выше меню на столько — отмена, подсветка возвращается к открытой вкладке */
-const AWAY_PX = 72;
-/** Какую часть пути до пальца подсветка проходит за кадр */
-const FOLLOW = 0.38;
+// Свайп вкладок работает только при касании самого нижнего меню-бара.
+const DRAG_START_PX = 8;
+const TAP_SLOP = 8;
 
 // Вкладка под пальцем. Отдельно от состояния приложения: на неё откликаются только кнопки меню, а не все экраны
 let hovered: number | null = null;
@@ -27,150 +25,135 @@ function setHovered(next: number | null) {
 /** Номер вкладки под пальцем; null — по меню не ведут */
 export const useScrubbedTab = () => useSyncExternalStore(subscribe, () => hovered);
 
-interface Gesture {
-  id: number;
-  startX: number;
-  startY: number;
-  active: boolean;
-  navTop: number;
-  /** Куда ставить подсветку для каждой вкладки, px от левого края меню */
-  stops: { idx: number; x: number }[];
-  half: number;
-  navLeft: number;
-  x: number;
-  aim: number;
-  raf: number;
+interface Stop {
+  idx: number;
+  center: number;
 }
 
-/**
- * Палец ведёт по нижнему меню, подсветка едет за ним, раздел открывается один раз — когда палец отпустили.
- * Кнопка сканера не вкладка: подсветка проходит мимо, а протяжка по ней сканер не открывает.
- */
 export function useTabbarScrub({
-  navRef,
-  pillRef,
-  activeIndex,
-  restTransform,
-  onPick
+  enabled, nested, navRef, pillRef, activeIndex, restTransform, onPick
 }: {
+  enabled: boolean;
+  nested: boolean;
   navRef: RefObject<HTMLElement | null>;
   pillRef: RefObject<HTMLElement | null>;
   activeIndex: number;
-  /** Где подсветка стоит в покое для вкладки */
   restTransform: (idx: number) => string;
   onPick: (idx: number) => void;
 }) {
-  const gesture = useRef<Gesture | null>(null);
-  const swallowClickUntil = useRef(0);
-
-  const finish = (pick: boolean) => {
-    const g = gesture.current;
-    gesture.current = null;
-    if (!g?.active) return;
-    window.cancelAnimationFrame(g.raf);
-    swallowClickUntil.current = performance.now() + 400;
-    const target = pick && hovered !== null ? hovered : activeIndex;
-    navRef.current?.removeAttribute('data-scrubbing');
-    const pill = pillRef.current;
-    if (pill) {
-      pill.style.transition = '';
-      pill.style.transform = restTransform(target);
-    }
-    // Вкладка и подсветка меняются одним кадром: значок не мигает прежним разделом
+  const settle = useEffectEvent((pill: HTMLElement, target: number | null) => {
+    pill.style.transform = restTransform(target ?? activeIndex);
     flushSync(() => {
-      if (target !== activeIndex) onPick(target);
+      if (target !== null) onPick(target);
       setHovered(null);
     });
-  };
+  });
 
-  const finishRef = useRef(finish);
-  finishRef.current = finish;
   useEffect(() => {
-    const cancel = () => finishRef.current(false);
-    window.addEventListener('resize', cancel);
-    window.addEventListener('blur', cancel);
-    return () => {
-      window.removeEventListener('resize', cancel);
-      window.removeEventListener('blur', cancel);
-      if (gesture.current) window.cancelAnimationFrame(gesture.current.raf);
-      gesture.current = null;
-      setHovered(null);
-    };
-  }, []);
-
-  const begin = (g: Gesture) => {
     const nav = navRef.current;
     const pill = pillRef.current;
-    if (!nav || !pill) return false;
-    const box = nav.getBoundingClientRect();
-    const pillBox = pill.getBoundingClientRect();
-    g.navLeft = box.left;
-    g.navTop = box.top;
-    g.half = pill.offsetWidth / 2;
-    g.stops = Array.from(nav.querySelectorAll<HTMLElement>('[data-tab-idx]')).map((el) => {
-      const r = el.getBoundingClientRect();
-      return { idx: Number(el.dataset.tabIdx), x: r.left + r.width / 2 - box.left - g.half };
-    });
-    if (g.stops.length === 0) return false;
-    g.x = pillBox.left - box.left;
-    g.aim = g.x;
-    g.active = true;
-    try {
-      nav.setPointerCapture(g.id);
-    } catch {
-      // палец уже убрали
-    }
-    nav.setAttribute('data-scrubbing', 'true');
-    pill.style.transition = 'none';
-    const follow = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : FOLLOW;
-    const step = () => {
-      const left = g.aim - g.x;
-      g.x = Math.abs(left) < 0.3 ? g.aim : g.x + left * follow;
-      pill.style.transform = `translate3d(${g.x.toFixed(1)}px, 0, 0)`;
-      g.raf = window.requestAnimationFrame(step);
-    };
-    g.raf = window.requestAnimationFrame(step);
-    return true;
-  };
+    if (!enabled || !nav || !pill) return;
 
-  return {
-    onPointerDown: (e: PointerEvent<HTMLElement>) => {
-      // Новое касание: щелчок от него настоящий
-      if (e.isPrimary) swallowClickUntil.current = 0;
-      if (!e.isPrimary || e.button !== 0 || gesture.current) return;
-      gesture.current = {
-        id: e.pointerId, startX: e.clientX, startY: e.clientY,
-        active: false, navTop: 0, navLeft: 0, half: 0, stops: [], x: 0, aim: 0, raf: 0
-      };
-    },
-    onPointerMove: (e: PointerEvent<HTMLElement>) => {
-      const g = gesture.current;
-      if (!g || e.pointerId !== g.id) return;
-      if (!g.active && (Math.abs(e.clientX - g.startX) < START_PX || !begin(g))) return;
-      const away = e.clientY < g.navTop - AWAY_PX;
-      const at = e.clientX - g.navLeft - g.half;
-      const nearest = away
-        ? g.stops.find((s) => s.idx === activeIndex) ?? g.stops[0]
-        : g.stops.reduce((a, b) => (Math.abs(b.x - at) < Math.abs(a.x - at) ? b : a));
-      g.aim = away ? nearest.x : Math.max(g.stops[0].x, Math.min(g.stops[g.stops.length - 1].x, at));
+    let start: PointerEvent | null = null;
+    let fromBar = false;
+    let leftTapArea = false;
+    let stops: Stop[] = [];
+    let half = 0;
+    let suppressUntil = 0;
+
+    const finish = (pick: boolean) => {
+      start = null;
+      if (!stops.length) return;
+      stops = [];
+      suppressUntil = performance.now() + 400;
+      nav.removeAttribute('data-scrubbing');
+      settle(pill, pick ? hovered : null);
+    };
+    const cancel = () => finish(false);
+
+    const down = (e: PointerEvent) => {
+      if (!e.isPrimary) return cancel();
+      suppressUntil = 0;
+      if (e.button !== 0 || !(e.target instanceof Element) || !nav.offsetWidth) return;
+      // Если палец не касается самого нижнего меню-бара — вкладки не свайпаются
+      if (!nav.contains(e.target)) return;
+      fromBar = true;
+      leftTapArea = false;
+      if (openOverlays('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-screen-stack], [data-fullscreen-page]').length) return;
+      start = e;
+    };
+
+    // Координата непрерывна, а ближайший раздел выбирается только среди кнопок с data-tab-idx.
+    const track = (clientX: number) => {
+      // Доли ширины остаются верными и при касании в середине анимации панели.
+      const box = nav.getBoundingClientRect();
+      const pointer = (clientX - box.left) / box.width;
+      const x = Math.max(stops[0].center, Math.min(stops[stops.length - 1].center, pointer));
+      const nearest = stops.reduce((a, b) => Math.abs(b.center - x) < Math.abs(a.center - x) ? b : a);
+      pill.style.transform = `translate3d(${(x - half) * 100}cqw, 0, 0)`;
       if (nearest.idx !== (hovered ?? activeIndex)) haptic('tick');
       setHovered(nearest.idx);
-    },
-    onPointerUp: (e: PointerEvent<HTMLElement>) => {
-      if (e.pointerId === gesture.current?.id) finish(true);
-    },
-    onPointerCancel: (e: PointerEvent<HTMLElement>) => {
-      if (e.pointerId === gesture.current?.id) finish(false);
-    },
-    // Мышь отпустили за пределами меню, не начав вести
-    onPointerLeave: (e: PointerEvent<HTMLElement>) => {
-      if (e.pointerId === gesture.current?.id && !gesture.current.active) gesture.current = null;
-    },
-    onClickCapture: (e: MouseEvent<HTMLElement>) => {
-      if (performance.now() > swallowClickUntil.current) return;
-      swallowClickUntil.current = 0;
+    };
+
+    const move = (e: PointerEvent) => {
+      if (!start || start.pointerId !== e.pointerId) return;
+      if (!stops.length) {
+        const dx = Math.abs(e.clientX - start.clientX);
+        const dy = Math.abs(e.clientY - start.clientY);
+        // На панели палец может уйти вверх и продолжить движение вбок.
+        // На странице ждём горизонтального движения. При реальной прокрутке
+        // браузер сам прервёт отслеживание через pointercancel.
+        if (dy >= TAP_SLOP) leftTapArea = true;
+        if (dx < DRAG_START_PX || (!fromBar && dy > dx)) return;
+        const box = nav.getBoundingClientRect();
+        half = pill.getBoundingClientRect().width / box.width / 2;
+        stops = Array.from(nav.querySelectorAll<HTMLElement>('[data-tab-idx]'), (button) => {
+          const r = button.getBoundingClientRect();
+          return { idx: Number(button.dataset.tabIdx), center: (r.left + r.width / 2 - box.left) / box.width };
+        });
+        if (!stops.length) return cancel();
+        try {
+          if (e.buttons) nav.setPointerCapture(e.pointerId);
+        } catch {
+          // Окно продолжает слушать события и без захвата указателя.
+        }
+        nav.setAttribute('data-scrubbing', 'true');
+      }
+      track(e.clientX);
+    };
+    // Внутри прокручиваемых списков браузер иначе отменяет pointermove.
+    const keepDrag = (e: TouchEvent) => {
+      if (stops.length && e.cancelable) e.preventDefault();
+    };
+    const up = (e: PointerEvent) => {
+      if (start?.pointerId !== e.pointerId) return;
+      // Короткий быстрый жест может завершиться между двумя кадрами.
+      move(e);
+      if (fromBar && leftTapArea && !stops.length) suppressUntil = performance.now() + 400;
+      finish(true);
+    };
+    const click = (e: MouseEvent) => {
+      if (!e.detail || performance.now() >= suppressUntil) return;
+      suppressUntil = 0;
       e.preventDefault();
       e.stopPropagation();
-    }
-  };
+    };
+
+    const controller = new AbortController();
+    const options = { capture: true, signal: controller.signal };
+    window.addEventListener('pointerdown', down, options);
+    window.addEventListener('pointermove', move, options);
+    window.addEventListener('touchmove', keepDrag, { ...options, passive: false });
+    window.addEventListener('pointerup', up, options);
+    window.addEventListener('pointercancel', cancel, options);
+    window.addEventListener('click', click, options);
+    // Потеря фокуса отдельной кнопкой не означает выход из приложения.
+    window.addEventListener('blur', cancel, { signal: controller.signal });
+    window.addEventListener('resize', cancel, options);
+    return () => {
+      controller.abort();
+      nav.removeAttribute('data-scrubbing');
+      setHovered(null);
+    };
+  }, [enabled, nested, activeIndex, navRef, pillRef]);
 }

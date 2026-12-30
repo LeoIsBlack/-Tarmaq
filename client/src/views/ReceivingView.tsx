@@ -1,3 +1,5 @@
+import { useDetailLoader } from '../hooks/useDetailLoader';
+import { ScreenSkeleton } from '../components/StoreSkeleton';
 import { SectionSearch } from '../components/SectionSearch';
 import { VStack } from '@astryxdesign/core/VStack';
 import { SectionEmptyArt, SectionHero, SectionSummary } from '../components/SectionHero';
@@ -37,7 +39,6 @@ import {
   showName
 } from '../lib/api';
 import { useShellPage } from '../lib/back';
-import { captureIosPage } from '../lib/iosNavigation';
 import { feedbackError } from '../lib/feedback';
 import { MAX_PRICE, normalizeBarcode } from '../lib/limits';
 import { matchesPhone } from '../lib/search';
@@ -189,7 +190,7 @@ export function ReceivingView({
 
   // Открытая приёмка
   const [active, setActive] = useState<ReceiptDetails | null>(null);
-  const [loadingActive, setLoadingActive] = useState(false);
+  const { opening, load, cancel } = useDetailLoader<ReceiptDetails>(isActive);
   const [scanInput, setScanInput] = useState('');
   // Подсказки под полем скана: открыты ли и какая строка выбрана стрелками
   const [hitsOpen, setHitsOpen] = useState(false);
@@ -252,19 +253,16 @@ export function ReceivingView({
 
   const openReceipt = useCallback(
     async (id: number) => {
-      setLoadingActive(true);
       try {
-        const data = await apiFetch<ReceiptDetails>(`/api/receipts/${id}`);
-        captureIosPage('receiving');
+        const data = await load(`/api/receipts/${id}`);
+        if (!data) return;
         setActive(data);
         setLastScanId(null);
       } catch (err) {
         onNotify('error', 'Не удалось открыть приёмку', err instanceof Error ? err.message : undefined);
-      } finally {
-        setLoadingActive(false);
       }
     },
-    [onNotify]
+    [onNotify, load]
   );
 
   // Живое обновление открытой приёмки при SSE-обновлении списка
@@ -663,10 +661,12 @@ export function ReceivingView({
   dropRef.current = dropIfEmpty;
   useEffect(() => () => dropRef.current(), []);
   const leaveReceipt = () => {
+    cancel();
     dropIfEmpty();
     setActive(null);
   };
-  useShellPage(isActive && active ? active.receipt.receipt_number : null, leaveReceipt);
+  const receiptTitle = active?.receipt.receipt_number ?? (opening ? 'Приёмка' : null);
+  useShellPage(isActive ? receiptTitle : null, leaveReceipt, () => renderList());
 
   const handleSubmitToOffice = async () => {
     if (!active) return;
@@ -752,6 +752,7 @@ export function ReceivingView({
   };
 
   // ==================== ОТКРЫТАЯ ПРИЁМКА ====================
+  let detail;
   if (active) {
     const { receipt, items } = active;
     const statusMeta = STATUS_META[receipt.status];
@@ -780,7 +781,7 @@ export function ReceivingView({
       }
     };
 
-    return (
+    detail = (
       <div className="screen-fill flex flex-col gap-3 lg:pb-6">
         {/* Шапка приёмки */}
         <div className="flex items-start gap-2 pl-1">
@@ -958,7 +959,7 @@ export function ReceivingView({
                 <div
                   // Клик по подсказке не должен сначала закрыть список через blur поля
                   onMouseDown={(e) => e.preventDefault()}
-                  className="absolute left-0 right-0 top-[44px] z-30 rounded-[12px] border border-line bg-white shadow-[0_12px_32px_rgba(0,0,0,0.12)] divide-y divide-line overflow-hidden"
+                  className="absolute left-0 right-0 top-[44px] z-30 rounded-[12px] border border-line bg-surface shadow-[0_12px_32px_rgba(0,0,0,0.12)] divide-y divide-line overflow-hidden"
                 >
                   {quickCatalogHits.map((p, i) => (
                     <button
@@ -989,7 +990,7 @@ export function ReceivingView({
                         setHitsOpen(false);
                         setPickerOpen(true);
                       }}
-                      className="h-8 px-2.5 rounded-[8px] text-[13px] font-semibold text-accent hover:bg-white inline-flex items-center gap-1.5 cursor-pointer"
+                      className="h-8 px-2.5 rounded-[8px] text-[13px] font-semibold text-accent hover:bg-surface inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <BookOpen className="h-4 w-4" />
                       Весь каталог
@@ -1002,7 +1003,7 @@ export function ReceivingView({
                         setScanInput('');
                         openNewProductModal('', name);
                       }}
-                      className="ml-auto h-8 px-2.5 rounded-[8px] text-[13px] font-semibold text-ink hover:bg-white inline-flex items-center gap-1.5 cursor-pointer min-w-0"
+                      className="ml-auto h-8 px-2.5 rounded-[8px] text-[13px] font-semibold text-ink hover:bg-surface inline-flex items-center gap-1.5 cursor-pointer min-w-0"
                     >
                       <PackagePlus className="h-4 w-4 shrink-0" />
                       <span className="truncate">Новый «{scanInput.trim().slice(0, 24)}»</span>
@@ -1803,7 +1804,7 @@ export function ReceivingView({
 
   const debtSelected = !search && topTab === 'suppliers' && onlyDebtSuppliers;
   // ==================== СПИСОК ПРИЁМОК И ПОСТАВЩИКОВ ====================
-  return (
+  const renderList = () => (
     <div className="space-y-3">
       {/* Число и есть фильтр: нажали — в списке ровно эти приёмки или поставщики с долгом */}
       <SectionSummary>
@@ -1868,7 +1869,7 @@ export function ReceivingView({
             )}
 
             <SectionSearch
-              active={isActive}
+              active={isActive && !active}
               label={topTab === 'receipts' ? 'Поиск приёмки' : 'Поиск поставщика'}
               placeholder={isPhone ? 'Поиск' : topTab === 'receipts' ? 'Номер, поставщик' : 'Название или БИН'}
               hints={topTab === 'receipts' ? ['Номер', 'Поставщик'] : ['Название', 'БИН']}
@@ -2007,7 +2008,7 @@ export function ReceivingView({
                           <ChevronRight className="lg:hidden h-5 w-5 text-faint inline-block" aria-hidden="true" />
                           <button
                             type="button"
-                            disabled={loadingActive}
+                            disabled={opening}
                             onClick={(e) => {
                               e.stopPropagation();
                               void openReceipt(r.id);
@@ -2128,44 +2129,49 @@ export function ReceivingView({
         </div>
       )}
 
-      <ReceiptFormSheet
-        open={receiptForm === 'new'}
-        receipt={null}
-        suppliers={suppliers}
-        staffName={staffName}
-        onStaffName={changeStaffName}
-        onClose={() => setReceiptForm(null)}
-        onSaved={async (res) => {
-          createdHere.current = res.receipt.id;
-          captureIosPage('receiving');
-          setActive(res);
-          await onRefreshAll();
-        }}
-        onRefresh={onRefreshAll}
-        onNotify={onNotify}
-      />
+      {!active && (
+        <>
+          <ReceiptFormSheet
+            open={receiptForm === 'new'}
+            receipt={null}
+            suppliers={suppliers}
+            staffName={staffName}
+            onStaffName={changeStaffName}
+            onClose={() => setReceiptForm(null)}
+            onSaved={async (res) => {
+              createdHere.current = res.receipt.id;
+              setActive(res);
+              await onRefreshAll();
+            }}
+            onRefresh={onRefreshAll}
+            onNotify={onNotify}
+          />
 
-      <SupplierCard
-        supplier={cardSupplier}
-        canEdit={acc.canPrice}
-        hidden={supplierForm.open || Boolean(paySupplier)}
-        onClose={() => setSupplierCardId(null)}
-        onEdit={(supplier) => setSupplierForm({ open: true, supplier })}
-        onPay={setPaySupplier}
-        onOpenReceipt={(id) => {
-          setSupplierCardId(null);
-          void openReceipt(id);
-        }}
-        onNotify={onNotify}
-      />
-      <SupplierPaySheet supplier={paySupplier} onClose={() => setPaySupplier(null)} onPaid={onRefreshAll} onNotify={onNotify} />
-      <SupplierFormSheet
-        open={supplierForm.open}
-        supplier={supplierForm.supplier}
-        onClose={() => setSupplierForm((f) => ({ ...f, open: false }))}
-        onSaved={() => onRefreshAll()}
-        onNotify={onNotify}
-      />
+          <SupplierCard
+            supplier={cardSupplier}
+            canEdit={acc.canPrice}
+            hidden={supplierForm.open || Boolean(paySupplier)}
+            onClose={() => setSupplierCardId(null)}
+            onEdit={(supplier) => setSupplierForm({ open: true, supplier })}
+            onPay={setPaySupplier}
+            onOpenReceipt={(id) => {
+              setSupplierCardId(null);
+              void openReceipt(id);
+            }}
+            onNotify={onNotify}
+          />
+          <SupplierPaySheet supplier={paySupplier} onClose={() => setPaySupplier(null)} onPaid={onRefreshAll} onNotify={onNotify} />
+          <SupplierFormSheet
+            open={supplierForm.open}
+            supplier={supplierForm.supplier}
+            onClose={() => setSupplierForm((f) => ({ ...f, open: false }))}
+            onSaved={() => onRefreshAll()}
+            onNotify={onNotify}
+          />
+        </>
+      )}
     </div>
   );
+  if (opening && !active) return <ScreenSkeleton immediate label="Открываем приёмку…" />;
+  return detail ?? renderList();
 }

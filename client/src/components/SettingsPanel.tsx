@@ -1,3 +1,4 @@
+import { InlineListSkeleton } from './StoreSkeleton';
 import { useEffect, useMemo, useState } from 'react';
 import type { AndroidAppInfo, NetworkUrl, Order, OrderItem, Product, Settings } from '../types';
 import { useReportDirty } from '../hooks/useReportDirty';
@@ -66,14 +67,13 @@ export function CompanyScreen({
 
   return (
     <form id="company-screen-form" onSubmit={save} noValidate className="space-y-4">
-      <FormGroup note="Печатаются на чеках и накладных">
+      <FormGroup>
         <FormRow label="Название" htmlFor="set-name" note={nameMissing ? 'Без названия накладную не напечатать' : undefined} noteTone="danger">
           <input
             id="set-name"
             value={value('company_name')}
             onChange={set('company_name')}
             maxLength={120}
-            placeholder="ТОО «Оптовая база»"
             className="t-input w-full"
           />
         </FormRow>
@@ -86,7 +86,6 @@ export function CompanyScreen({
               const digits = e.target.value.replace(/\D/g, '').slice(0, 12);
               setDraft((d) => ({ ...d, bin: digits }));
             }}
-            placeholder="12 цифр"
             className="t-input w-full tabular-nums"
           />
         </FormRow>
@@ -100,12 +99,11 @@ export function CompanyScreen({
               setDraft((d) => ({ ...d, phone }));
             }}
             onBlur={() => draft.phone && setDraft((d) => ({ ...d, phone: formatPhone(d.phone) }))}
-            placeholder="+7 707 123 45 67"
             className="t-input w-full tabular-nums"
           />
         </FormRow>
         <FormRow label="Город" htmlFor="set-city">
-          <input id="set-city" value={value('city')} onChange={set('city')} maxLength={80} placeholder="Алматы" className="t-input w-full" />
+          <input id="set-city" value={value('city')} onChange={set('city')} maxLength={80} className="t-input w-full" />
         </FormRow>
         <FormRow label="Адрес" htmlFor="set-address" stacked>
           <input
@@ -113,7 +111,6 @@ export function CompanyScreen({
             value={value('address')}
             onChange={set('address')}
             maxLength={200}
-            placeholder="Где забирать товар"
             className="t-input w-full"
           />
         </FormRow>
@@ -124,7 +121,6 @@ export function CompanyScreen({
             value={value('invoice_note')}
             onChange={set('invoice_note')}
             maxLength={400}
-            placeholder="Например: возврат в течение 14 дней"
             className="t-input w-full resize-none leading-snug"
           />
         </FormRow>
@@ -236,16 +232,24 @@ interface BaseInfo {
 /** Откуда берутся названия по штрихкоду и сколько их уже на этом компьютере */
 export function BarcodeBase() {
   const [info, setInfo] = useState<BaseInfo | null>(null);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     let alive = true;
+    if (failed) return;
     apiFetch<BaseInfo>('/api/barcode-base')
       .then((r) => alive && setInfo(r))
-      .catch(() => undefined);
+      .catch(() => alive && setFailed(true));
     return () => {
       alive = false;
     };
-  }, []);
-  if (!info) return <div className="py-6 text-center text-[15px] text-muted">Загружаем…</div>;
+  }, [failed]);
+  if (failed) return (
+    <section role="alert" className="space-y-3 text-center">
+      <p>Не удалось загрузить сведения о базе штрихкодов.</p>
+      <button type="button" className="t-btn-secondary" onClick={() => setFailed(false)}>Повторить</button>
+    </section>
+  );
+  if (!info) return <InlineListSkeleton label="Загружаем сведения о базе штрихкодов…" />;
   return (
     <FormGroup
       note={

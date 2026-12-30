@@ -7,7 +7,7 @@ enum Bridge {
     static let handlerName = "tarmaq"
 
     @MainActor
-    static func script(server: String) -> WKUserScript {
+    static func script(server: String, requestMotionFrames: Bool) -> WKUserScript {
         let info: [String: Any] = [
             "platform": "ios",
             "versionCode": AppSettings.build,
@@ -23,6 +23,18 @@ enum Bridge {
           if (location.origin !== \(literal(server))) return;
           var info = \(literal(json));
           function send(message) { window.webkit.messageHandlers.\(handlerName).postMessage(message); }
+          if (\(requestMotionFrames)) {
+            var lastMotion = -Infinity;
+            function motion() {
+              var now = performance.now();
+              if (now - lastMotion < 200) return;
+              lastMotion = now;
+              send({ call: 'motion' });
+            }
+            ['pointerdown', 'pointermove', 'pointerup', 'scroll'].forEach(function (event) {
+              document.addEventListener(event, motion, { capture: true, passive: true });
+            });
+          }
           // Поля листа из последнего правила @page: сам iPhone его не читает
           function pageMargin() {
             var margin = 0;

@@ -1,3 +1,4 @@
+import { bindEdgeSwipe } from '../lib/edgeSwipe';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight, ChevronLeft, KeyRound, LoaderCircle, WifiOff } from 'lucide-react';
 import { apiFetch, hasPhysicalKeyboard } from '../lib/api';
@@ -68,6 +69,24 @@ export function LoginScreen({ onLoggedIn, retryConnection }: LoginScreenProps) {
   const [mode, setMode] = useState<'phone' | 'pin'>('phone');
   const [pinStaff, setPinStaff] = useState<StaffMember | null>(null);
   const [pin, setPin] = useState('');
+  const sheetRef = useRef<HTMLElement>(null);
+  const backFromPin = useCallback(() => {
+    if (pinStaff && legacy.length > 1) setPinStaff(null);
+    else setMode('phone');
+    setPin('');
+    setError('');
+  }, [pinStaff, legacy.length]);
+
+  useEffect(() => {
+    const sheet = sheetRef.current;
+    if (!sheet || mode !== 'pin' || busy || help) return;
+    return bindEdgeSwipe(sheet, () => ({
+      top: sheet,
+      valid: () => sheet.isConnected && !sheet.inert,
+      commit: backFromPin
+    })).dispose;
+  }, [mode, busy, help, backFromPin]);
+
   const passwordRef = useRef<HTMLInputElement | null>(null);
 
   const load = useCallback(() => {
@@ -195,7 +214,7 @@ export function LoginScreen({ onLoggedIn, retryConnection }: LoginScreenProps) {
           <img src="/brand/warehouse.webp" alt="" fetchPriority="high" onError={() => setArtFailed(true)} />
         )}
       </aside>
-      <section className="login-sheet" inert={help}>
+      <section ref={sheetRef} className="login-sheet" inert={help}>
         <VStack gap={8} className="login-content w-full">
           <HStack className="login-brand"><TarmaqLogo variant="light" height={36} /></HStack>
           {loaded && mode === 'phone' && (
@@ -279,13 +298,7 @@ export function LoginScreen({ onLoggedIn, retryConnection }: LoginScreenProps) {
               <HStack vAlign="center" gap={3}>
                 <button
                   type="button"
-                  onClick={() => {
-                    if (pinStaff && legacy.length > 1) setPinStaff(null);
-                    else setMode('phone');
-                    setPin('');
-                    setError('');
-                  }}
-                  className="bar-btn shrink-0"
+                  onClick={backFromPin}
                   disabled={busy}
                   aria-label="Назад"
                 >

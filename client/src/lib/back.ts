@@ -4,7 +4,7 @@ import { activeScroll } from './keyboard';
   Сначала закрывается верхнее окно, потом открытая страница раздела (приёмка, накладная на складе),
   потом раздел — на главный экран, и только когда закрывать нечего — сама программа.
 */
-import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 
 /* ---------------- Страница внутри раздела ---------------- */
@@ -12,6 +12,8 @@ import { flushSync } from 'react-dom';
 export interface ShellPage {
   title: string;
   onBack: () => void;
+  preview: () => ReactNode;
+  returnScroll: () => number;
 }
 
 // Страница может открыть следующую (отчёт → история одного товара): «Назад» снимает их по одной
@@ -51,14 +53,21 @@ document.addEventListener(
  * Раздел открыл внутреннюю страницу: title — в шапке, onBack — вернуться к списку. null — открыт список.
  * При переключении между вкладками привязывается строго к контейнеру своей вкладки и не портит прокрутку соседней.
  */
-export function useShellPage(title: string | null, onBack: () => void) {
+export function useShellPage(title: string | null, onBack: () => void, preview: () => ReactNode) {
+  const previewRef = useRef(preview);
+  previewRef.current = preview;
   const backRef = useRef(onBack);
   backRef.current = onBack;
   const open = title !== null;
 
   useLayoutEffect(() => {
     if (title === null) return;
-    const own: ShellPage = { title, onBack: () => backRef.current() };
+    const own: ShellPage = {
+      title,
+      onBack: () => backRef.current(),
+      preview: () => previewRef.current(),
+      returnScroll: () => returnTo.current ?? 0
+    };
     setPages([...pages, own]);
     return () => setPages(pages.filter((p) => p !== own));
   }, [title]);

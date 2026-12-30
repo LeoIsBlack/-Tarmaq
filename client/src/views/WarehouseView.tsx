@@ -1,13 +1,18 @@
+import { useDetailLoader } from '../hooks/useDetailLoader';
+import { ScreenSkeleton } from '../components/StoreSkeleton';
 import { SectionSearch } from '../components/SectionSearch';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Text } from '@astryxdesign/core/Text';
+import { HStack } from '@astryxdesign/core/HStack';
+import { countStock } from '../components/HomeCharts';
+import { ServiceIcon } from '../components/ServiceIcon';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useFreshKeys } from '../hooks/useFreshKeys';
 import { Camera, CheckCircle2, ChevronRight, Minus, PackageCheck, Printer, QrCode, ScanLine, XCircle } from 'lucide-react';
 import { Banner } from '../components/ui21st/Banner';
 import { CircleProgress } from '../components/ui21st/CircleProgress';
 import { OrderPayBadge, PayIcon, payIconModeOfOrder } from '../components/PayIcon';
-import type { Client, Order, OrderItem, SectionStart, Settings } from '../types';
+import type { Client, Order, OrderItem, Product, Role, SectionStart, Settings } from '../types';
 import {
   apiFetch,
   ApiError,
@@ -24,7 +29,6 @@ import {
 } from '../lib/api';
 import { useAccess } from '../lib/auth';
 import { useShellPage } from '../lib/back';
-import { captureIosPage } from '../lib/iosNavigation';
 import { haptic } from '../lib/haptics';
 import { feedbackError, feedbackOk } from '../lib/feedback';
 import { nativeAppInfo } from '../lib/native';
@@ -70,7 +74,60 @@ function saveStaff(name: string) {
 
 const statusRank: Record<string, number> = { ready: 0, new: 1, issued: 2, cancelled: 3 };
 
-interface WarehouseViewProps {
+interface WarehouseToolsProps {
+  products: Product[];
+  openStocktakes: number;
+  onOpen: (role: Role, start?: SectionStart) => void;
+}
+
+function WarehouseTools({ products, openStocktakes, onOpen }: WarehouseToolsProps) {
+  const stock = useMemo(() => countStock(products), [products]);
+  const button = { as: 'button', type: 'button' } as const;
+  const filters = [
+    { view: 'low', label: 'Мало на складе', count: stock.low + stock.none },
+    { view: 'zero', label: 'Нет в наличии', count: stock.none }
+  ] as const;
+  const tools = [
+    { role: 'stocktake', label: 'Ревизия' },
+    { role: 'labels', label: 'Этикетки' }
+  ] as const;
+  return (
+    <section className="t-panel divide-y divide-line overflow-hidden" aria-label="Товары и остатки">
+      <HStack {...button} vAlign="center" gap={2} onClick={() => onOpen('products')}
+        className="w-full cursor-pointer px-4 py-3 hover:bg-row-hover">
+        <ServiceIcon name="products" className="size-7" />
+        <Text weight="semibold" className="text-base text-ink">Каталог товаров</Text>
+        <Text hasTabularNumbers className="ml-auto text-muted">{stock.total.toLocaleString('ru-RU')}</Text>
+        <ChevronRight aria-hidden className="size-4 text-muted" />
+      </HStack>
+      <HStack className="divide-x divide-line">
+        {filters.map(({ view, label, count }) => (
+          <HStack key={view} {...button} vAlign="center" gap={1}
+            onClick={() => onOpen('products', { view })}
+            className="min-h-12 min-w-0 flex-1 cursor-pointer px-3 py-1 text-left hover:bg-row-hover">
+            <Text size="sm" className="mr-auto min-w-0 text-balance text-muted">{label}</Text>
+            <Text hasTabularNumbers weight="semibold" className="text-ink">{count.toLocaleString('ru-RU')}</Text>
+            <ChevronRight aria-hidden className="size-4 shrink-0 text-muted" />
+          </HStack>
+        ))}
+      </HStack>
+      <HStack className="divide-x divide-line">
+        {tools.map(({ role, label }) => (
+          <HStack key={role} {...button} vAlign="center" hAlign="center" gap={1}
+            onClick={() => onOpen(role)} className="min-h-13 min-w-0 flex-1 cursor-pointer hover:bg-row-hover">
+            <ServiceIcon name={role} className="size-7" />
+            <Text size="sm" weight="semibold" className="text-ink">{label}</Text>
+            {role === 'stocktake' && openStocktakes > 0 && (
+              <Text weight="semibold" className="text-xs rounded-full bg-count px-1.5 text-white">{openStocktakes}</Text>
+            )}
+          </HStack>
+        ))}
+      </HStack>
+    </section>
+  );
+}
+
+interface WarehouseViewProps extends WarehouseToolsProps {
   isActive?: boolean;
   start?: SectionStart | null;
   orders: Order[];
@@ -79,7 +136,7 @@ interface WarehouseViewProps {
   onNotify: (type: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
 }
 
-export function WarehouseView({ isActive = true, start, orders, settings, onRefreshAll, onNotify }: WarehouseViewProps) {
+export function WarehouseView({ isActive = true, start, orders, settings, onRefreshAll, onNotify, ...tools }: WarehouseViewProps) {
   const isPhone = useIsPhone();
   const acc = useAccess();
   // На ТСД сканер свой, на кнопке: большая кнопка камеры там только занимала бы место
@@ -101,7 +158,12 @@ export function WarehouseView({ isActive = true, start, orders, settings, onRefr
   const scanResultTimer = useRef<number | null>(null);
   const [activeData, setActiveData] = useState<ActiveData | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
-  useShellPage(isActive && activeData ? activeData.order.order_number : null, () => setActiveData(null));
+  const { opening, load, cancel } = useDetailLoader<OrderData>(isActive);
+  const title = activeData?.order.order_number ?? (opening ? 'Накладная' : null);
+  useShellPage(isActive ? title : null, () => {
+    cancel();
+    setActiveData(null);
+  }, () => renderList());
 
   useEffect(() => {
     if (isActive && !activeData && hasPhysicalKeyboard()) searchRef.current?.focus({ preventScroll: true });
@@ -195,7 +257,6 @@ export function WarehouseView({ isActive = true, start, orders, settings, onRefr
 
   // Накладную открыли сканом QR: если она уже выдана — громко предупреждаем
   const openScannedOrder = (res: OrderData) => {
-    if (!activeRef.current) captureIosPage('warehouse');
     setSearch('');
     setLastScan(null);
     const issued = res.order.status === 'issued';
@@ -262,16 +323,17 @@ export function WarehouseView({ isActive = true, start, orders, settings, onRefr
   const startRef = useRef(start);
   useEffect(() => {
     const from = startRef.current;
-    startRef.current = null;
-    if (from?.code) void handleCode(from.code);
-    else if (from?.orderId) void openOrderById(from.orderId);
+    if (from?.code) {
+      startRef.current = null;
+      void handleCode(from.code);
+    } else if (from?.orderId) void openOrderById(from.orderId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const openOrderById = async (orderId: number) => {
     try {
-      const res = await apiFetch<OrderData>(`/api/orders/${orderId}`);
-      if (!activeRef.current) captureIosPage('warehouse');
+      const res = await load(`/api/orders/${orderId}`);
+      if (!res) return;
       setLastScan(null);
       setActiveData({ ...res, warnIssued: false });
     } catch (err) {
@@ -345,6 +407,7 @@ export function WarehouseView({ isActive = true, start, orders, settings, onRefr
   };
 
   // ---------- Проверка накладной ----------
+  let detail;
   if (activeData) {
     const { order, items, client, warnIssued } = activeData;
     const isIssued = order.status === 'issued';
@@ -366,7 +429,7 @@ export function WarehouseView({ isActive = true, start, orders, settings, onRefr
     const open = !isIssued && !isCancelled;
     const hasShelves = items.some((it) => it.shelf);
 
-    return (
+    detail = (
       <div className="screen-fill space-y-3">
         <div className="flex items-start gap-3 px-1">
           <div className="min-w-0 flex-1">
@@ -623,8 +686,9 @@ export function WarehouseView({ isActive = true, start, orders, settings, onRefr
   }
 
   // ---------- Очередь ----------
-  return (
+  const renderList = () => (
     <VStack gap={3} className="screen-fill">
+      {acc.access === 'owner' && <WarehouseTools {...tools} />}
       <SectionSummary>
         <SectionHero
           main={{
@@ -657,7 +721,7 @@ export function WarehouseView({ isActive = true, start, orders, settings, onRefr
         <section aria-label="Поиск накладной" className="t-toolbar lg:flex-col lg:flex-nowrap lg:items-stretch lg:justify-center lg:gap-3 lg:p-6">
           <Text weight="semibold" className="hidden text-lg lg:block">Найти накладную</Text>
           <SectionSearch
-            active={isActive}
+            active={isActive && !activeData}
             inputRef={searchRef}
             label="Номер накладной или клиент"
             placeholder={tsd ? 'Поиск' : 'Номер или клиент'}
@@ -837,7 +901,7 @@ export function WarehouseView({ isActive = true, start, orders, settings, onRefr
       )}
 
       <BarcodeScannerModal
-        open={scannerOpen}
+        open={!activeData && scannerOpen}
         title="Сканируйте QR накладной"
         hint="С бумажной накладной или с телефона клиента"
         onDetected={handleCode}
@@ -845,4 +909,6 @@ export function WarehouseView({ isActive = true, start, orders, settings, onRefr
       />
     </VStack>
   );
+  if (opening && !activeData) return <ScreenSkeleton immediate label="Открываем накладную…" />;
+  return detail ?? renderList();
 }

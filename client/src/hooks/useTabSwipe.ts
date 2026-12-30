@@ -93,6 +93,11 @@ export function useTabPager({
 
     const onTouchMove = (e: TouchEvent) => {
       if (!dragActive || e.touches.length !== 1) return;
+      if (e.defaultPrevented) {
+        if (axis === 'y') setPullPx(0);
+        resetDragState();
+        return;
+      }
       const opts = optsRef.current;
       const currentPane = paneRefs.current[opts.activeIndex];
 

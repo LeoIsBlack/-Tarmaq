@@ -159,6 +159,7 @@ export function Select<T extends string | number>({
     <ul
       ref={listRef}
       id={listId}
+      data-trigger-id={id}
       role="listbox"
       tabIndex={-1}
       aria-label={ariaLabel || title}
@@ -250,7 +251,7 @@ export function Select<T extends string | number>({
                 role="dialog"
                 aria-modal="true"
                 aria-label={title || ariaLabel || 'Выберите'}
-                className="ios-sheet flex flex-col w-full rounded-t-[22px] bg-white safe-bottom pb-2"
+                className="ios-sheet flex flex-col w-full rounded-t-[22px] bg-surface safe-bottom pb-2"
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="mx-auto mt-2 h-1.5 w-10 rounded-full bg-line-strong" />
@@ -270,7 +271,7 @@ export function Select<T extends string | number>({
             </div>
           ) : (
             <div
-              className="fixed z-[70] rounded-[14px] bg-white border border-line shadow-[0_12px_40px_rgba(0,0,0,0.14)] overflow-hidden select-pop"
+              className="fixed z-[70] rounded-[14px] bg-surface border border-line shadow-[0_12px_40px_rgba(0,0,0,0.14)] overflow-hidden select-pop"
               style={{ left: pos?.left, top: pos?.top, bottom: pos?.bottom, width: pos?.width }}
             >
               {searchBox}

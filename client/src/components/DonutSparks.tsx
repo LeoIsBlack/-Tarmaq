@@ -17,15 +17,15 @@ const ART: Record<SparkName, ReactNode> = {
 };
 
 const DEG = 180 / Math.PI;
-/** Ближе к краю части значок не помещается */
-const EDGE = 0.16;
-/** Значки распределены по сектору, обходя подпись процента в середине */
-const LABEL = 0.34;
-const STEP = 0.32;
+/** Ближе к краю части значок не ставим */
+const EDGE = 0.09;
+/** Значки распределены по сектору по бокам от подписи процента, а в узком секторе — по центру луча */
+const LABEL = 0.24;
+const STEP = 0.28;
 
 /**
- * Мини-иконки внутри сектора, как в «Использовании памяти» Telegram:
- *  • в режиме `ambient` — полупрозрачные значки плавно дрейфуют внутри главного сектора;
+ * Мини-иконки внутри каждого сектора графика:
+ *  • в режиме `ambient` — полупрозрачные значки плавно дрейфуют во всех видимых секторах;
  *  • в режиме `active` — ярче оживают при выборе или наведении на сектор.
  */
 export function DonutSparks({
@@ -33,26 +33,34 @@ export function DonutSparks({
   to,
   name,
   mode = 'active',
+  phase = 0,
   className
 }: {
   from: number;
   to: number;
   name: SparkName;
   mode?: 'ambient' | 'active';
+  /** Сдвиг очереди по секторам, чтобы значки в соседних долях плыли вразнобой */
+  phase?: number;
   className: string;
 }) {
   const mid = (from + to) / 2;
   const half = (to - from) / 2;
   const lanes: number[] = [];
   for (let a = LABEL; a <= half - EDGE; a += STEP) lanes.push(mid - a, mid + a);
-  if (lanes.length === 0 && half > EDGE) lanes.push(mid);
+  if (lanes.length === 0 && half > 0.04) lanes.push(mid);
+  const scale = half < 0.14 ? 0.56 : 0.7;
+  const shift = ((94.4 - 100) * (scale / 0.7) + 100).toFixed(1);
   return (
     <g aria-hidden="true" className={`donut-sparks pointer-events-none ${className}`}>
+      {Array.from({ length: phase % 3 }, (_, k) => (
+        <g key={`pad-${k}`} />
+      ))}
       {lanes.map((a, i) => (
         <g key={i} transform={`rotate(${(a * DEG).toFixed(1)} 100 100)`}>
           <g className={mode === 'ambient' ? 'donut-spark-ambient' : 'donut-spark'}>
             {/* Луч повёрнут, а сам значок стоит прямо */}
-            <g transform={`rotate(${(-a * DEG).toFixed(1)} 100 100) translate(94.4 94.4) scale(0.7)`}>{ART[name]}</g>
+            <g transform={`rotate(${(-a * DEG).toFixed(1)} 100 100) translate(${shift} ${shift}) scale(${scale})`}>{ART[name]}</g>
           </g>
         </g>
       ))}

@@ -1,3 +1,4 @@
+import { ScreenSkeleton } from '../StoreSkeleton';
 import { useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { TextInput } from '@astryxdesign/core/TextInput';
@@ -19,10 +20,11 @@ interface ChatProfileProps {
 /** Профиль компании в чатах: экран в настройках и первый вход в раздел «Чаты» */
 export function ChatProfile(props: ChatProfileProps) {
   const { info, error } = props.status;
+  if (!info && !error) return <ScreenSkeleton label="Подключаем чаты…" />;
   if (!info)
     return (
       <section className="m-auto p-5 text-center">
-        {error || 'Подключаем чаты…'}
+        {error}
         {error && <Button label="Повторить" onClick={chatRefresh} />}
       </section>
     );

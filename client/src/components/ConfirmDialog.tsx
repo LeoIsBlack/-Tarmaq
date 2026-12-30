@@ -169,7 +169,7 @@ function ChoiceHost() {
         role="alertdialog"
         aria-modal="true"
         aria-label={req.title}
-        className="ios-sheet w-full sm:max-w-[400px] rounded-t-[22px] sm:rounded-[18px] bg-white overflow-hidden shadow-[0_20px_60px_rgba(0,0,0,0.25)] safe-bottom"
+        className="ios-sheet w-full sm:max-w-[400px] rounded-t-[22px] sm:rounded-[18px] bg-surface overflow-hidden shadow-[0_20px_60px_rgba(0,0,0,0.25)] safe-bottom"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 pt-5 pb-3">
@@ -249,7 +249,7 @@ export function ConfirmHost() {
         role="alertdialog"
         aria-modal="true"
         aria-label={pending.title}
-        className="select-pop w-full max-w-[300px] rounded-[18px] bg-white/95 overflow-hidden shadow-[0_20px_60px_rgba(0,0,0,0.25)] text-center"
+        className="select-pop w-full max-w-[300px] rounded-[18px] bg-surface/95 overflow-hidden shadow-[0_20px_60px_rgba(0,0,0,0.25)] text-center"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 pt-5 pb-4">

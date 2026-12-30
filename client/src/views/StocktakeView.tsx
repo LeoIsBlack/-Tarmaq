@@ -15,7 +15,6 @@ import { plural, whenInline } from '../lib/api';
 import { useAccess } from '../lib/auth';
 import { useShellPage } from '../lib/back';
 import { feedbackError } from '../lib/feedback';
-import { captureIosPage } from '../lib/iosNavigation';
 import { scopeName, startStocktake } from '../lib/stocktake';
 
 const num = (n: number) => n.toLocaleString('ru-RU');
@@ -55,10 +54,9 @@ export function StocktakeView({
   useShellPage(opened?.number ?? null, () => {
     setOpened(null);
     refresh();
-  });
+  }, () => stocktakes ? renderList() : null);
 
   const open = (s: Pick<Stocktake, 'id' | 'number'>) => {
-    captureIosPage('stocktake');
     setOpened({ id: s.id, number: s.number });
   };
   const start = async (scope: Stocktake['scope'], value: string) => {
@@ -77,13 +75,11 @@ export function StocktakeView({
     }
   };
 
-  if (opened) {
-    return (
-      <StocktakeCount id={opened.id} products={products} onRefresh={refresh} onRefreshAll={onRefreshAll} onNotify={onNotify} />
-    );
-  }
-
+  const detail = opened && (
+    <StocktakeCount id={opened.id} products={products} onRefresh={refresh} onRefreshAll={onRefreshAll} onNotify={onNotify} />
+  );
   if (!stocktakes) {
+    if (detail) return detail;
     return (
       <section className="t-panel overflow-hidden">
         {isFailed ? (
@@ -115,7 +111,7 @@ export function StocktakeView({
     </button>
   );
 
-  return (
+  const renderList = () => (
     <VStack className="screen-fill" gap={3}>
       <Problems />
       <SectionSummary>
@@ -196,6 +192,7 @@ export function StocktakeView({
       />
     </VStack>
   );
+  return detail ?? renderList();
 }
 
 function ActiveSummary({ stocktake: s }: { stocktake: Stocktake }) {

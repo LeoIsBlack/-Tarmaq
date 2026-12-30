@@ -1,3 +1,4 @@
+import { onScreenScroll } from '../lib/scrollHeader';
 import {
   useCallback,
   useEffect,
@@ -6,12 +7,13 @@ import {
   useState,
   type ReactNode
 } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
 import { ChevronLeft } from 'lucide-react';
 import { openOverlays } from '../lib/back';
+import { bindEdgeSwipe, EASE_IOS, UNDER_DIM_MAX, UNDER_SHIFT_PCT } from '../lib/edgeSwipe';
 import { haptic } from '../lib/haptics';
 import { editableField } from '../lib/native';
 import {
@@ -22,18 +24,7 @@ import {
 import { confirmDialog } from './ConfirmDialog';
 import { prefersReducedMotion } from './ui';
 
-const EDGE_ZONE_PX = 32;
-const AXIS_LOCK_PX = 10;
-const COMMIT_RATIO = 0.35;
-const FLICK_VELOCITY = 0.45; // px/ms
-const FLICK_MIN_PX = 28;
-const REVERSE_CANCEL_VELOCITY = -0.15;
-const VELOCITY_WINDOW_MS = 80;
-const UNDER_SHIFT_PCT = 28;
-const UNDER_DIM_MAX = 0.16;
-const ANIM_MS = 300;
-const EASE_IOS = 'cubic-bezier(0.22, 1, 0.36, 1)';
-
+const ANIM_MS = 335;
 const OVERLAY_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
 
 export interface StackScreenItem {
@@ -63,7 +54,7 @@ export function ScreenHeader({
 }) {
   return (
     <header className="screen-stack-header shrink-0">
-      <HStack vAlign="center" hAlign="between" gap={2} className="h-[52px] px-2 sm:px-4">
+      <HStack vAlign="center" hAlign="between" gap={2} className="h-13 px-2 sm:px-4">
         <button
           type="button"
           onClick={onBack}
@@ -75,7 +66,7 @@ export function ScreenHeader({
         <Text
           as="h1"
           weight="semibold"
-          className="min-w-0 flex-1 truncate text-center text-[17px] text-ink"
+          className="screen-scroll-title min-w-0 flex-1 truncate text-center text-ink"
         >
           {title}
         </Text>
@@ -96,35 +87,17 @@ export function ScreenNote({ children }: { children: ReactNode }) {
   );
 }
 
-function canScrollRightAt(target: Element): boolean {
-  for (
-    let el: Element | null = target;
-    el && !el.hasAttribute('data-stack-screen');
-    el = el.parentElement
-  ) {
-    if (el.scrollWidth > el.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(el).overflowX)) {
-      if (el.scrollLeft > 2) return true;
-    }
-  }
-  return false;
-}
-
-function shouldIgnoreEdgeStart(target: EventTarget | null, clientX: number): boolean {
-  if (!(target instanceof Element)) return true;
-  if (target.closest('[role="slider"], input[type="range"], [data-no-swipe-back]')) return true;
-  // Поле ввода: если палец лёг внутрь текста (дальше 16 px от самого края), не мешаем двигать курсор
-  if (clientX > 16 && target.closest('input, textarea, select, [contenteditable="true"]')) {
-    return true;
-  }
-  if (canScrollRightAt(target)) return true;
-  return false;
-}
-
 function clearTransformStyles(el: HTMLElement | null) {
   if (!el) return;
   el.style.transition = '';
   el.style.transform = '';
   el.style.willChange = '';
+}
+
+// transform на #app-shell привязал бы fixed-панель к прокручиваемому каркасу.
+// Сдвигаем только страницу, оставляя навигацию закреплённой у края окна.
+function getBasePage() {
+  return document.querySelector<HTMLElement>('#app-shell > [data-ios-page]');
 }
 
 /**
@@ -156,14 +129,11 @@ export function ScreenStack({
   const prevKeysRef = useRef<string[]>(screens.map((s) => s.key));
   const animTimerRef = useRef<number | null>(null);
   const askingDirtyRef = useRef<boolean>(false);
-  const draggingRef = useRef<boolean>(false);
 
   const screensRef = useRef(screens);
   screensRef.current = screens;
   const renderedRef = useRef(rendered);
   renderedRef.current = rendered;
-
-  const getBaseShell = () => document.getElementById('app-shell');
 
   const clearAnimTimer = useCallback(() => {
     if (animTimerRef.current !== null) {
@@ -211,7 +181,7 @@ export function ScreenStack({
         setRendered(screens);
         // Экран под снятым был сдвинут влево: ставим на место и раздел, и вложенный экран
         clearTransformStyles(
-          screens.length === 0 ? getBaseShell() : (layerRefs.current.get(screens[screens.length - 1].key) ?? null)
+          screens.length === 0 ? getBasePage() : (layerRefs.current.get(screens[screens.length - 1].key) ?? null)
         );
         return;
       }
@@ -233,22 +203,20 @@ export function ScreenStack({
     setRendered(screens);
   }, [screens, closingKey, clearAnimTimer]);
 
-  // Блокируем базовый каркас (#app-shell) от нажатий, пока стек открыт, не размонтируя его
-  useEffect(() => {
-    const shell = getBaseShell();
-    if (!shell) return;
-    const hasOpen = rendered.length > 0;
-    if (hasOpen) {
-      shell.setAttribute('inert', '');
-    } else {
-      shell.removeAttribute('inert');
-      clearTransformStyles(shell);
-    }
+  // Блокируем весь каркас до конца последнего POP. Смена глубины внутри
+  // стека не должна сбрасывать сдвиг страницы посреди перехода.
+  const stackOpen = rendered.length > 0;
+  useLayoutEffect(() => {
+    if (!stackOpen) return;
+    const shell = document.getElementById('app-shell');
+    const page = getBasePage();
+    shell?.setAttribute('inert', '');
     return () => {
-      shell.removeAttribute('inert');
-      clearTransformStyles(shell);
+      clearAnimTimer();
+      shell?.removeAttribute('inert');
+      clearTransformStyles(page);
     };
-  }, [rendered.length]);
+  }, [stackOpen, clearAnimTimer]);
 
   // Запуск GPU-анимации при открытии (PUSH) нового верхнего экрана
   const animatedKeysRef = useRef<Set<string>>(new Set());
@@ -268,7 +236,7 @@ export function ScreenStack({
     const underEl =
       topIdx > 0
         ? layerRefs.current.get(rendered[topIdx - 1].key) ?? null
-        : getBaseShell();
+        : getBasePage();
 
     if (!topEl || prefersReducedMotion()) {
       if (dimEl) dimEl.style.opacity = String(UNDER_DIM_MAX);
@@ -328,16 +296,12 @@ export function ScreenStack({
     const underEl =
       topIdx > 0
         ? layerRefs.current.get(rendered[topIdx - 1].key) ?? null
-        : getBaseShell();
+        : getBasePage();
 
     const finishPop = () => {
       setClosingKey(null);
       setRendered(screensRef.current);
-      if (screensRef.current.length === 0) {
-        clearTransformStyles(getBaseShell());
-      } else if (underEl) {
-        clearTransformStyles(underEl);
-      }
+      clearTransformStyles(underEl);
     };
 
     if (!topEl || prefersReducedMotion()) {
@@ -345,21 +309,7 @@ export function ScreenStack({
       return;
     }
 
-    topEl.style.transition = 'none';
-    topEl.style.willChange = 'transform';
-    topEl.style.transform = 'translate3d(0%, 0, 0)';
-    if (underEl) {
-      underEl.style.transition = 'none';
-      underEl.style.willChange = 'transform';
-      underEl.style.transform = `translate3d(-${UNDER_SHIFT_PCT}%, 0, 0)`;
-    }
-    if (dimEl) {
-      dimEl.style.transition = 'none';
-      dimEl.style.opacity = String(UNDER_DIM_MAX);
-    }
-
-    void topEl.offsetWidth;
-
+    // При быстром «Назад» разворачиваем текущий переход с видимой позиции.
     const tr = `transform ${ANIM_MS}ms ${EASE_IOS}`;
     topEl.style.transition = tr;
     topEl.style.transform = 'translate3d(100%, 0, 0)';
@@ -457,349 +407,40 @@ export function ScreenStack({
     return () => window.removeEventListener('keydown', onKey, true);
   }, [hasScreens, requestCloseTop]);
 
-  // Свайп назад от левого края (React touch + rAF, 0 setState во время ведения пальцем)
-  useEffect(() => {
+  // Тот же жест, что и в остальных разделах. Под верхним экраном остаётся живой родитель.
+  const topKey = rendered[rendered.length - 1]?.key;
+  useLayoutEffect(() => {
     const host = containerRef.current;
-    if (!host || rendered.length === 0 || closingKey) return;
-
-    let tracking = false;
-    let axis: 'none' | 'x' | 'y' = 'none';
-    let startX = 0;
-    let startY = 0;
-    let originX = 0;
-    let currentDx = 0;
-    let width = window.innerWidth || 360;
-    let rafId = 0;
-    let samples: Array<{ x: number; t: number }> = [];
-    let lockedScrollTop: number | null = null;
-
-    const getLayers = () => {
-      const curr = renderedRef.current;
-      const topIdx = curr.length - 1;
-      if (topIdx < 0) return null;
-      const topItem = curr[topIdx];
-      const topEl = layerRefs.current.get(topItem.key) ?? null;
-      const dimEl = dimRefs.current.get(topItem.key) ?? null;
-      const bodyEl = bodyRefs.current.get(topItem.key) ?? null;
-      const underEl =
-        topIdx > 0
-          ? layerRefs.current.get(curr[topIdx - 1].key) ?? null
-          : getBaseShell();
-      return { topItem, topIdx, topEl, dimEl, bodyEl, underEl };
-    };
-
-    const applyFrame = (dx: number) => {
-      const layers = getLayers();
-      if (!layers?.topEl) return;
-      const clamped = Math.max(0, Math.min(width, dx));
-      const p = width > 0 ? clamped / width : 0;
-      layers.topEl.style.transform = `translate3d(${clamped.toFixed(1)}px, 0, 0)`;
-      if (layers.underEl) {
-        const shift = -UNDER_SHIFT_PCT * (1 - p);
-        layers.underEl.style.transform = `translate3d(${shift.toFixed(2)}%, 0, 0)`;
-      }
-      if (layers.dimEl) {
-        layers.dimEl.style.opacity = (UNDER_DIM_MAX * (1 - p)).toFixed(3);
-      }
-      if (lockedScrollTop !== null && layers.bodyEl && layers.bodyEl.scrollTop !== lockedScrollTop) {
-        layers.bodyEl.scrollTop = lockedScrollTop;
-      }
-    };
-
-    const scheduleFrame = (dx: number) => {
-      currentDx = dx;
-      if (rafId) return;
-      rafId = window.requestAnimationFrame(() => {
-        rafId = 0;
-        if (draggingRef.current) applyFrame(currentDx);
-      });
-    };
-
-    const prepareDrag = () => {
-      const layers = getLayers();
-      if (!layers?.topEl) return false;
+    if (!host || !topKey || closingKey) return;
+    const swipe = bindEdgeSwipe(host, () => {
+      const valid = () =>
+        !askingDirtyRef.current && screensRef.current.at(-1)?.key === topKey &&
+        !openOverlays(OVERLAY_SELECTOR).length;
+      const top = layerRefs.current.get(topKey);
+      if (!top || !valid()) return null;
       clearAnimTimer();
-      width = layers.topEl.clientWidth || window.innerWidth || 360;
-
-      // Если открыта клавиатура — фиксируем scrollTop и закрываем её без прыжка экрана
-      const focused = editableField(document.activeElement);
-      if (focused || document.documentElement.classList.contains('kb-open')) {
-        if (layers.bodyEl) lockedScrollTop = layers.bodyEl.scrollTop;
-        focused?.blur();
-      } else {
-        lockedScrollTop = null;
-      }
-
-      layers.topEl.style.transition = 'none';
-      layers.topEl.style.willChange = 'transform';
-      if (layers.underEl) {
-        layers.underEl.style.transition = 'none';
-        layers.underEl.style.willChange = 'transform';
-      }
-      if (layers.dimEl) {
-        layers.dimEl.style.transition = 'none';
-      }
-      draggingRef.current = true;
-      return true;
-    };
-
-    const snapBack = (durationMs: number, onSettled?: () => void) => {
-      const layers = getLayers();
-      draggingRef.current = false;
-      lockedScrollTop = null;
-      if (!layers?.topEl) {
-        onSettled?.();
-        return;
-      }
-      const dur = prefersReducedMotion() ? 0 : durationMs;
-      const tr = dur > 0 ? `transform ${dur}ms ${EASE_IOS}` : 'none';
-      layers.topEl.style.transition = tr;
-      layers.topEl.style.transform = 'translate3d(0px, 0, 0)';
-      if (layers.underEl) {
-        layers.underEl.style.transition = tr;
-        layers.underEl.style.transform = `translate3d(-${UNDER_SHIFT_PCT}%, 0, 0)`;
-      }
-      if (layers.dimEl) {
-        layers.dimEl.style.transition = dur > 0 ? `opacity ${dur}ms ${EASE_IOS}` : 'none';
-        layers.dimEl.style.opacity = String(UNDER_DIM_MAX);
-      }
-      clearAnimTimer();
-      animTimerRef.current = window.setTimeout(() => {
-        animTimerRef.current = null;
-        clearTransformStyles(layers.topEl);
-        if (layers.underEl) {
-          layers.underEl.style.transition = '';
-          layers.underEl.style.willChange = '';
+      const parent = renderedRef.current.at(-2);
+      const under = parent ? layerRefs.current.get(parent.key) : getBasePage();
+      const dim = dimRefs.current.get(topKey);
+      return {
+        top, under, dim, scroll: bodyRefs.current.get(topKey),
+        valid,
+        blocked: () => Boolean(screensRef.current.at(-1)?.isDirty),
+        onBlocked: () => void requestCloseTop('ui'),
+        commit: () => flushSync(() => doPop(true)),
+        cleanup: () => {
+          if (screensRef.current.at(-1)?.key !== topKey) return;
+          if (under) under.style.transform = `translate3d(-${UNDER_SHIFT_PCT}%, 0, 0)`;
+          if (dim) dim.style.opacity = String(UNDER_DIM_MAX);
         }
-        if (layers.dimEl) layers.dimEl.style.transition = '';
-        onSettled?.();
-      }, dur + 20);
-    };
-
-    const completeSwipeOut = (remainRatio: number, speedPxMs: number) => {
-      const layers = getLayers();
-      draggingRef.current = false;
-      lockedScrollTop = null;
-      if (!layers?.topEl) {
-        doPop(true);
-        return;
-      }
-      const dur = prefersReducedMotion()
-        ? 0
-        : Math.round(Math.max(165, Math.min(280, 180 + remainRatio * 100 - Math.min(50, speedPxMs * 35))));
-      const tr = dur > 0 ? `transform ${dur}ms ${EASE_IOS}` : 'none';
-
-      layers.topEl.style.transition = tr;
-      layers.topEl.style.transform = `translate3d(${width}px, 0, 0)`;
-      if (layers.underEl) {
-        layers.underEl.style.transition = tr;
-        layers.underEl.style.transform = 'translate3d(0%, 0, 0)';
-      }
-      if (layers.dimEl) {
-        layers.dimEl.style.transition = dur > 0 ? `opacity ${dur}ms ${EASE_IOS}` : 'none';
-        layers.dimEl.style.opacity = '0';
-      }
-      haptic('tick');
-
-      clearAnimTimer();
-      animTimerRef.current = window.setTimeout(() => {
-        animTimerRef.current = null;
-        if (layers.underEl) {
-          if (layers.topIdx === 0) clearTransformStyles(layers.underEl);
-          else {
-            layers.underEl.style.transition = '';
-            layers.underEl.style.willChange = '';
-            layers.underEl.style.transform = '';
-          }
-        }
-        doPop(true);
-      }, dur + 16);
-    };
-
-    const finishDrag = (cancelled: boolean, endX: number, endTime: number) => {
-      if (rafId) {
-        window.cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
-      const wasX = axis === 'x' && draggingRef.current;
-      tracking = false;
-      axis = 'none';
-      if (!wasX) {
-        draggingRef.current = false;
-        samples = [];
-        return;
-      }
-
-      const dx = Math.max(0, Math.min(width, endX - originX));
-      const progress = width > 0 ? dx / width : 0;
-
-      const cutoff = endTime - VELOCITY_WINDOW_MS;
-      while (samples.length > 1 && samples[0].t < cutoff) samples.shift();
-      let velocity = 0;
-      if (samples.length >= 2) {
-        const first = samples[0];
-        const last = samples[samples.length - 1];
-        const dt = last.t - first.t;
-        if (endTime - last.t < 75 && dt >= 10) {
-          velocity = (last.x - first.x) / dt;
-        }
-      }
-      samples = [];
-
-      const reversing = velocity <= REVERSE_CANCEL_VELOCITY;
-      const shouldClose =
-        !cancelled &&
-        !reversing &&
-        (progress > COMMIT_RATIO || (dx >= FLICK_MIN_PX && velocity >= FLICK_VELOCITY));
-
-      const layers = getLayers();
-      if (!shouldClose || !layers) {
-        const backDur = Math.round(180 + progress * 90);
-        snapBack(backDur);
-        return;
-      }
-
-      // Если есть несохранённые изменения — плавно возвращаем экран на место и спрашиваем подтверждение
-      if (layers.topItem.isDirty) {
-        haptic('limit');
-        const backDur = Math.round(190 + progress * 80);
-        snapBack(backDur, () => {
-          void askDiscardChanges().then((ok) => {
-            if (ok) doPop(false);
-          });
-        });
-        return;
-      }
-
-      completeSwipeOut(1 - progress, Math.max(0, velocity));
-    };
-
-    const onTouchStart = (e: TouchEvent) => {
-      if (
-        e.touches.length !== 1 ||
-        closingKey ||
-        askingDirtyRef.current ||
-        openOverlays(OVERLAY_SELECTOR).length > 0
-      ) {
-        return;
-      }
-      const touch = e.touches[0];
-      if (touch.clientX > EDGE_ZONE_PX) return;
-      if (shouldIgnoreEdgeStart(e.target, touch.clientX)) return;
-
-      tracking = true;
-      axis = 'none';
-      startX = touch.clientX;
-      startY = touch.clientY;
-      originX = touch.clientX;
-      currentDx = 0;
-      samples = [{ x: touch.clientX, t: e.timeStamp }];
-    };
-
-    const onTouchMove = (e: TouchEvent) => {
-      if (!tracking || e.touches.length !== 1) return;
-      if (openOverlays(OVERLAY_SELECTOR).length > 0) {
-        finishDrag(true, originX, e.timeStamp);
-        return;
-      }
-
-      const touch = e.touches[0];
-      const rawDx = touch.clientX - startX;
-      const rawDy = touch.clientY - startY;
-
-      if (axis === 'none') {
-        if (Math.max(Math.abs(rawDx), Math.abs(rawDy)) < AXIS_LOCK_PX) return;
-        if (rawDx > 0 && rawDx > Math.abs(rawDy) * 1.25) {
-          if (!prepareDrag()) {
-            tracking = false;
-            return;
-          }
-          axis = 'x';
-          originX = touch.clientX;
-          samples = [{ x: touch.clientX, t: e.timeStamp }];
-        } else {
-          tracking = false;
-          axis = 'y';
-          return;
-        }
-      }
-
-      if (axis === 'x') {
-        if (e.cancelable) e.preventDefault();
-        const dragDx = Math.max(0, touch.clientX - originX);
-        samples.push({ x: touch.clientX, t: e.timeStamp });
-        const cutoff = e.timeStamp - VELOCITY_WINDOW_MS;
-        while (samples.length > 1 && samples[0].t < cutoff) samples.shift();
-        scheduleFrame(dragDx);
-      }
-    };
-
-    const onTouchEnd = (e: TouchEvent) => {
-      if (!tracking) return;
-      const x = e.changedTouches[0]?.clientX ?? originX + currentDx;
-      finishDrag(false, x, e.timeStamp);
-    };
-
-    const onTouchCancel = (e: TouchEvent) => {
-      if (!tracking) return;
-      finishDrag(true, originX + currentDx, e.timeStamp);
-    };
-
-    // Поддержка старой сборки iOS-приложения, если в ней ещё включён UIScreenEdgePanGestureRecognizer
-    nativeEdgeRef.current = (phase, progress, velocityWidthsPerSec) => {
-      if (openOverlays(OVERLAY_SELECTOR).length > 0 || closingKey || askingDirtyRef.current) {
-        return false;
-      }
-      if (phase === 'start') {
-        if (!prepareDrag()) return false;
-        applyFrame(progress * width);
-        return true;
-      }
-      if (!draggingRef.current) return false;
-      if (phase === 'move') {
-        scheduleFrame(Math.max(0, Math.min(1, progress)) * width);
-        return true;
-      }
-      if (rafId) {
-        window.cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
-      const p = Math.max(0, Math.min(1, progress));
-      const vPxMs = (velocityWidthsPerSec * width) / 1000;
-      const commit = phase === 'finish' && (p > COMMIT_RATIO || vPxMs >= FLICK_VELOCITY);
-      const layers = getLayers();
-      if (!commit || !layers) {
-        snapBack(Math.round(180 + p * 90));
-        return true;
-      }
-      if (layers.topItem.isDirty) {
-        haptic('limit');
-        snapBack(Math.round(190 + p * 80), () => {
-          void askDiscardChanges().then((ok) => {
-            if (ok) doPop(false);
-          });
-        });
-        return true;
-      }
-      completeSwipeOut(1 - p, Math.max(0, vPxMs));
-      return true;
-    };
-
-    host.addEventListener('touchstart', onTouchStart, { passive: true });
-    host.addEventListener('touchmove', onTouchMove, { passive: false });
-    host.addEventListener('touchend', onTouchEnd, { passive: true });
-    host.addEventListener('touchcancel', onTouchCancel, { passive: true });
-
+      };
+    });
+    nativeEdgeRef.current = swipe.onNativeEdge;
     return () => {
       nativeEdgeRef.current = undefined;
-      if (rafId) window.cancelAnimationFrame(rafId);
-      draggingRef.current = false;
-      host.removeEventListener('touchstart', onTouchStart);
-      host.removeEventListener('touchmove', onTouchMove);
-      host.removeEventListener('touchend', onTouchEnd);
-      host.removeEventListener('touchcancel', onTouchCancel);
+      swipe.dispose();
     };
-  }, [rendered.length, closingKey, askDiscardChanges, clearAnimTimer, doPop]);
+  }, [topKey, closingKey, clearAnimTimer, doPop, requestCloseTop]);
 
   if (rendered.length === 0 || typeof document === 'undefined') return null;
 
@@ -843,6 +484,7 @@ export function ScreenStack({
                   if (el) bodyRefs.current.set(item.key, el);
                   else bodyRefs.current.delete(item.key);
                 }}
+                onScroll={onScreenScroll}
                 className="screen-stack-body"
               >
                 <VStack className={`mx-auto w-full px-3 pt-3 pb-6 sm:px-6 ${item.isWide ? 'max-w-5xl' : 'max-w-2xl'}`}>

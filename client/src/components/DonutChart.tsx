@@ -115,23 +115,28 @@ const num = (n: number) => n.toLocaleString('ru-RU');
 /** Число в центре кольца (внутренний диаметр 96 px): подстраиваем кегль под длину */
 const bigSize = (text: string) => (text.length <= 3 ? 27 : text.length <= 5 ? 22 : text.length <= 7 ? 17 : 13.5);
 
-/** Плавный переход к новым долям. В покое — ровно итоговые углы и число */
-function useRing(angles: number[], total: number, isIntro: boolean, isVisible: boolean) {
+/** Плавный переход к новым долям. Пока график скрыт или ушёл за экран — ждёт на нуле, чтобы при показе плавно раскрутиться */
+function useRing(angles: number[], total: number, active: boolean) {
   const [frame, setFrame] = useState(() =>
-    isIntro && !prefersReducedMotion() ? { angles: angles.map(() => 0), total } : { angles, total }
+    !prefersReducedMotion() ? { angles: angles.map(() => 0), total } : { angles, total }
   );
   const now = useRef(frame);
   const goal = useRef({ angles, total });
   goal.current = { angles, total };
   const goalKey = `${total}|${angles.map((a) => a.toFixed(4)).join()}`;
   useEffect(() => {
-    if (!isVisible) return;
-    const from = now.current;
     const to = goal.current;
     const put = (f: typeof frame) => {
       now.current = f;
       setFrame(f);
     };
+    if (!active) {
+      if (!prefersReducedMotion()) {
+        put({ angles: to.angles.map(() => 0), total: to.total });
+      }
+      return;
+    }
+    const from = now.current;
     if (from.angles.length !== to.angles.length || prefersReducedMotion()) {
       put(to);
       return;
@@ -155,12 +160,9 @@ function useRing(angles: number[], total: number, isIntro: boolean, isVisible: b
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [goalKey, isVisible]);
+  }, [goalKey, active]);
   return frame;
 }
-
-/** Какие графики уже показали с раскруткой: второй раз за сеанс кольцо стоит сразу готовым */
-const shown = new Set<string>();
 
 /**
  * Круглый график в стиле Telegram («Использование памяти»):
@@ -169,7 +171,7 @@ const shown = new Set<string>();
  *  • итоговое число по центру и список с цветными галочками и процентами под графиком.
  */
 export function DonutChart({
-  id,
+  id: _id,
   isVisible = true,
   label,
   slices,
@@ -200,29 +202,33 @@ export function DonutChart({
   const angles = useMemo(() => toAngles(values), [values.join()]);
   const percentText = (i: number) => formatPercent(values[i], total);
 
-  // Главный (самый крупный) сектор — в нём в покое мягко плавают мини-иконки, как в Telegram
-  const dominantKey = useMemo(() => {
-    let bestIdx = -1;
-    let bestVal = 0;
-    for (let i = 0; i < values.length; i++) {
-      if (values[i] > bestVal) {
-        bestVal = values[i];
-        bestIdx = i;
-      }
-    }
-    return bestIdx >= 0 ? slices[bestIdx].key : null;
-  }, [slices, values]);
-
-  const [isIntro] = useState(() => !shown.has(id));
+  // Отслеживаем видимость в области прокрутки: когда кольцо полностью ушло за экран, сбрасываем в ноль,
+  // чтобы при повторной прокрутке или переключении вкладки проигралась точно та же плавная раскрутка
+  const ringRef = useRef<SVGSVGElement>(null);
+  const [inView, setInView] = useState(() => typeof IntersectionObserver === 'undefined');
   useEffect(() => {
-    if (isVisible && total > 0) shown.add(id);
-  }, [id, total, isVisible]);
-  const frame = useRing(angles, total, isIntro, isVisible);
+    const el = ringRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        if (!entry.isIntersecting) {
+          setInView(false);
+        } else if (entry.intersectionRatio >= 0.25) {
+          setInView(true);
+        }
+      },
+      { threshold: [0, 0.25] }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+  const frame = useRing(angles, total, isVisible && inView);
 
   // Мышь и клавиатура подсвечивают, пока стоят на части; палец — до следующего нажатия
   const [hovered, setHovered] = useState<string | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
-  const ringRef = useRef<SVGSVGElement>(null);
   const byMouse = useRef(false);
   const activeAt = slices.findIndex((s, i) => s.key === (hovered ?? picked) && values[i] > 0);
   const active = slices[activeAt];
@@ -278,7 +284,13 @@ export function DonutChart({
           viewBox="0 0 200 200"
           role="img"
           aria-label={summary}
-          className="home-ring w-full max-w-[220px] select-none @sm:w-48"
+          onClick={() => {
+            if (picked) {
+              haptic('tick');
+              setPicked(null);
+            }
+          }}
+          className={`home-ring w-full max-w-[220px] select-none @sm:w-48 ${picked ? 'cursor-pointer' : ''}`}
         >
           <defs>
             {geom.map((g) =>
@@ -294,7 +306,7 @@ export function DonutChart({
             const pct = percentText(i);
             const pos = pct ? labelCoords(start, end) : null;
             const isSelected = active?.key === s.key;
-            const isAmbient = !active && s.key === dominantKey && angle >= 0.65;
+            const isAmbient = !active && angle > 0.08;
             const showSparks = Boolean(s.spark && isVisible && (isSelected || isAmbient));
             return (
               <g
@@ -303,7 +315,8 @@ export function DonutChart({
                 onPointerDown={(e) => {
                   byMouse.current = e.pointerType === 'mouse';
                 }}
-                onClick={() => {
+                onClick={(e) => {
+                  e.stopPropagation();
                   if (byMouse.current) return;
                   haptic('tick');
                   setPicked((k) => (k === s.key ? null : s.key));
@@ -320,6 +333,7 @@ export function DonutChart({
                       to={end}
                       name={s.spark}
                       mode={isSelected ? 'active' : 'ambient'}
+                      phase={i}
                       className={s.light ? 'fill-ink text-ink' : 'fill-white text-white'}
                     />
                   </g>

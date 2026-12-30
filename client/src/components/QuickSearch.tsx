@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { HStack } from '@astryxdesign/core/HStack';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { Text } from '@astryxdesign/core/Text';
 import { Search } from 'lucide-react';
@@ -6,6 +7,7 @@ import { hasPhysicalKeyboard } from '../lib/api';
 
 const examples = ['Сок яблочный', 'Накладная 125', 'Вода 1,5 л', 'Клиент Алия'];
 const hintDuration = 3500;
+const rollDuration = 460;
 const startedAt = Date.now();
 
 // Поле в окне поиска продолжает тот же цикл, что и подсказка в шапке.
@@ -28,11 +30,61 @@ export function useHintStep(enabled: boolean) {
   return reduced ? null : index;
 }
 
-export function useSearchHint(showClients: boolean, enabled: boolean) {
+export function useSearchHintParts(showClients: boolean, enabled: boolean): { prefix: string | null; text: string } {
   const index = useHintStep(enabled);
   const count = showClients ? examples.length : examples.length - 1;
-  if (index === null) return showClients ? 'Товар, накладная, клиент' : 'Товар или накладная';
-  return `Найти «${examples[index % count]}»`;
+  if (index === null) {
+    return { prefix: null, text: showClients ? 'Товар, накладная, клиент' : 'Товар или накладная' };
+  }
+  return { prefix: 'Найти', text: `«${examples[index % count]}»` };
+}
+
+export function useSearchHint(showClients: boolean, enabled: boolean) {
+  const { prefix, text } = useSearchHintParts(showClients, enabled);
+  return prefix ? `${prefix} ${text}` : text;
+}
+
+/**
+ * Плавная вертикальная прокрутка текста (Text Roll Animation):
+ * старое слово уходит вверх с затуханием, новое одновременно выезжает снизу.
+ */
+export function RollingHintText({ text, className = '' }: { text: string; className?: string }) {
+  const [state, setState] = useState<{ current: string; prev: string | null; turn: number }>({
+    current: text,
+    prev: null,
+    turn: 0
+  });
+
+  useEffect(() => {
+    setState((s) => {
+      if (s.current === text) return s;
+      return { current: text, prev: s.current, turn: s.turn + 1 };
+    });
+  }, [text]);
+
+  useEffect(() => {
+    if (state.prev === null) return;
+    const timer = window.setTimeout(() => {
+      setState((s) => (s.prev === null ? s : { ...s, prev: null }));
+    }, rollDuration);
+    return () => window.clearTimeout(timer);
+  }, [state.turn, state.prev]);
+
+  return (
+    <span className={`text-roll-slot ${className}`}>
+      {state.prev !== null && (
+        <span key={`out-${state.turn}`} aria-hidden className="text-roll-item text-roll-out">
+          {state.prev}
+        </span>
+      )}
+      <span
+        key={`in-${state.turn}`}
+        className={`text-roll-item ${state.turn > 0 ? 'text-roll-in' : ''}`}
+      >
+        {state.current}
+      </span>
+    </span>
+  );
 }
 
 export function QuickSearch({ showClients, onSearch, desktop = false, active = true }: {
@@ -42,7 +94,7 @@ export function QuickSearch({ showClients, onSearch, desktop = false, active = t
   active?: boolean;
 }) {
   const wide = useMediaQuery('(min-width: 64rem)');
-  const hint = useSearchHint(showClients, active && wide === desktop);
+  const { prefix, text } = useSearchHintParts(showClients, active && wide === desktop);
   return (
     <button
       type="button"
@@ -54,7 +106,14 @@ export function QuickSearch({ showClients, onSearch, desktop = false, active = t
       }`}
     >
       <Search aria-hidden className={`shrink-0 transition-colors group-hover:text-accent group-focus-visible:text-accent ${desktop ? 'size-4' : 'size-5'}`} />
-      <Text key={hint} color="inherit" className="min-w-0 flex-1 truncate transition duration-200 motion-safe:starting:translate-y-1 motion-safe:starting:opacity-0">{hint}</Text>
+      <HStack as="span" vAlign="center" gap={1} className="min-w-0 flex-1">
+        {prefix && (
+          <Text as="span" color="inherit" className="shrink-0">
+            {prefix}
+          </Text>
+        )}
+        <RollingHintText text={text} className="flex-1" />
+      </HStack>
       {hasPhysicalKeyboard() && <kbd className="kbd-chip-light desktop-hotkey shrink-0">Ctrl+K</kbd>}
     </button>
   );

@@ -11,7 +11,10 @@ export type RowTileName =
   | 'names'
   | 'chat'
   | 'password'
-  | 'app';
+  | 'app'
+  | 'help'
+  | 'features'
+  | 'beta';
 
 // Цвета плиток в стиле настроек Telegram — строго через токены темы
 const RED = dataVars['--color-data-categorical-red'];
@@ -102,6 +105,29 @@ const ART: Record<RowTileName, { color: string; art: ReactNode }> = {
         <path d="M11 13.2v-2.4a4 4 0 0 1 8 0v2.4" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" />
         <rect x="8.2" y="13" width="13.6" height="9.8" rx="2.6" />
         <circle cx="15" cy="17.8" r="1.4" fill={GRAY} />
+      </>
+    )
+  },
+  help: {
+    color: BLUE,
+    art: (
+      <>
+        <circle cx="15" cy="15" r="9" />
+        <path d="M12 12a3 3 0 1 1 4.5 2.6Q15 15.4 15 17" fill="none" stroke={BLUE} strokeWidth="2" strokeLinecap="round" />
+        <circle cx="15" cy="20" r="1.2" fill={BLUE} />
+      </>
+    )
+  },
+  features: {
+    color: PURPLE,
+    art: <path d="M13 6Q14 15 22 16Q14 17 13 25Q12 17 5 16Q12 15 13 6ZM21 5Q21.5 9 25 9.5Q21.5 10 21 14Q20.5 10 17 9.5Q20.5 9 21 5Z" />
+  },
+  beta: {
+    color: ORANGE,
+    art: (
+      <>
+        <path d="M11 6h8v2h-1v5l5 8a2 2 0 0 1-1.7 3H8.7A2 2 0 0 1 7 21l5-8V8h-1Z" />
+        <path d="M14 8h2v5.5l2 3.5h-6l2-3.5Z" fill={ORANGE} />
       </>
     )
   },

@@ -9,6 +9,10 @@ import { ChatBeta } from '../components/chat/ChatBeta';
 import { ServiceIcon, type ServiceIconName } from '../components/ServiceIcon';
 import { useAccess } from '../lib/auth';
 import { QuickSearch } from '../components/QuickSearch';
+import { SummaryMetrics } from '../components/SectionHero';
+import { InlineListSkeleton } from '../components/StoreSkeleton';
+import { formatTenge, plural } from '../lib/api';
+import { soldToday, useSalesDay } from '../hooks/useSalesDay';
 
 /** Дольше любого движения значка вместе с очередью */
 const LIVE_MS = 1700;
@@ -41,7 +45,9 @@ interface HomeViewProps {
 /** Главный экран: все разделы и частые дела значками. Видно только то, что открыто сотруднику */
 export function HomeView({ isActive = true, allowed, badges, orders, ordersReady, products, online, onOpen, onScan, onSearch }: HomeViewProps) {
   const acc = useAccess();
+  const owner = acc.access === 'owner';
   const stock = useMemo(() => countStock(products), [products]);
+  const [sectionsExpanded, setSectionsExpanded] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const has = (r: Role) => allowed.includes(r);
   const [returned, setReturned] = useState<ReturnedService>(null);
@@ -54,20 +60,22 @@ export function HomeView({ isActive = true, allowed, badges, orders, ordersReady
 
   const sections: (Service | false)[] = [
     has('invoice') && { icon: 'sale', label: 'Продажа', badge: badges.cart, badgeLabel: 'товаров в накладной', onOpen: () => onOpen('invoice') },
-    has('office') && { icon: 'orders', label: 'Заказы', badge: badges.orders, badgeLabel: 'новых', onOpen: () => onOpen('office') },
+    !owner && has('office') && { icon: 'orders', label: 'Заказы', badge: badges.orders, badgeLabel: 'новых', onOpen: () => onOpen('office') },
     has('warehouse') && { icon: 'warehouse', label: 'Склад', badge: badges.warehouse, badgeLabel: 'к выдаче', onOpen: () => onOpen('warehouse') },
     has('receiving') && { icon: 'receiving', label: 'Приёмка', badge: badges.receiving, badgeLabel: 'не проведено', onOpen: () => onOpen('receiving') },
+    has('owner') && { icon: 'reports', label: 'Отчёты', onOpen: () => onOpen('owner') },
+    owner && has('products') && { icon: 'products', label: 'Товары', onOpen: () => onOpen('products') },
+    owner && has('office') && { icon: 'orders', label: 'Заказы', badge: badges.orders, badgeLabel: 'новых', onOpen: () => onOpen('office') },
     has('labels') && { icon: 'labels', label: 'Этикетки', onOpen: () => onOpen('labels') },
     has('stocktake') && { icon: 'stocktake', label: 'Ревизия', badge: badges.stocktake, badgeLabel: 'не закончено', onOpen: () => onOpen('stocktake') },
-    has('chats') && { icon: 'chats', label: 'Чаты', badge: badges.chats, badgeLabel: 'сообщений и заявок', onOpen: () => onOpen('chats') },
-    has('owner') && { icon: 'reports', label: 'Отчёты', onOpen: () => onOpen('owner') },
+    has('chats') && { icon: 'chats', label: 'Чат', badge: badges.chats, badgeLabel: 'сообщений и заявок', onOpen: () => onOpen('chats') },
     has('cabinet') && { icon: 'cabinet', label: 'Настройки', onOpen: () => onOpen('cabinet') }
   ];
 
   const popular: (Service | false)[] = [
     { icon: 'price', label: 'Проверить цену', onOpen: onScan },
     has('office') && { icon: 'debts', label: 'Долги клиентов', onOpen: () => onOpen('office', { view: 'debtors' }) },
-    has('receiving') && { icon: 'newReceipt', label: 'Новая приёмка', onOpen: () => onOpen('receiving', { view: 'new-receipt' }) },
+    !owner && has('receiving') && { icon: 'newReceipt', label: 'Новая приёмка', onOpen: () => onOpen('receiving', { view: 'new-receipt' }) },
     acc.canPrice && { icon: 'products', label: 'Новый товар', onOpen: () => onOpen('products', { view: 'new-product' }) },
     has('receiving') &&
       acc.seesCosts && { icon: 'suppliers', label: 'Поставщики', onOpen: () => onOpen('receiving', { view: 'suppliers' }) },
@@ -81,7 +89,9 @@ export function HomeView({ isActive = true, allowed, badges, orders, ordersReady
       <QuickSearch active={isActive} showClients={has('office')} onSearch={onSearch} />
 
       <section className="home-overview" aria-label="Обзор">
-        {has('products') && (
+        {owner ? (
+          <RevenueHero orders={orders} ordersReady={ordersReady} online={online} onOpen={onOpen} />
+        ) : has('products') && (
           <section aria-label="Каталог товаров" className="home-stock">
             <button type="button" className="stock-total" onClick={() => onOpen('products')}>
               <HStack as="span" vAlign="center" gap={1}>
@@ -108,8 +118,22 @@ export function HomeView({ isActive = true, allowed, badges, orders, ordersReady
           </section>
         )}
         {sections.some(Boolean) && (
-          <section aria-label="Разделы" className="t-panel p-1.5 sm:p-3 lg:hidden">
-            <ServiceGrid items={sections} isSection returned={returned} />
+          <section aria-labelledby="home-sections-title" className="t-panel home-actions lg:hidden">
+            <HStack hAlign="between" vAlign="center" className="home-actions-title">
+              <h2 id="home-sections-title" className="section-title">Сервисы</h2>
+              {sections.filter(Boolean).length > 4 && (
+                <button
+                  type="button"
+                  className="min-h-11 cursor-pointer text-sm font-medium text-accent-hover"
+                  aria-expanded={sectionsExpanded}
+                  aria-controls="home-sections"
+                  onClick={() => setSectionsExpanded(!sectionsExpanded)}
+                >
+                  {sectionsExpanded ? 'Свернуть' : 'Все'}
+                </button>
+              )}
+            </HStack>
+            <ServiceGrid items={sections} isSection returned={returned} expanded={sectionsExpanded} />
           </section>
         )}
         <section aria-labelledby="home-popular" className="t-panel home-actions">
@@ -128,6 +152,58 @@ export function HomeView({ isActive = true, allowed, badges, orders, ordersReady
 
       <HomeCharts orders={orders} ordersReady={ordersReady} stock={stock} online={online} allowed={allowed} onOpen={onOpen} />
     </VStack>
+  );
+}
+
+function RevenueHero({ orders, ordersReady, online, onOpen }: Pick<HomeViewProps, 'orders' | 'ordersReady' | 'online' | 'onOpen'>) {
+  const day = useSalesDay();
+  const sales = useMemo(() => {
+    const totals = { revenue: 0, paid: 0, debt: 0, waiting: 0, count: 0 };
+    for (const order of orders) {
+      if (!soldToday(order, day)) continue;
+      totals.count++;
+      totals.revenue += order.total_amount;
+      totals.paid += order.paid_amount;
+      totals.debt += order.debt_amount;
+      if (order.payment_status === 'unpaid') totals.waiting += order.total_amount;
+    }
+    return totals;
+  }, [orders, day]);
+  const revenue = formatTenge(sales.revenue);
+  const longAmount = revenue.length > 11;
+  const caption = sales.waiting
+    ? `Ждут оплаты · ${formatTenge(sales.waiting)}`
+    : `${sales.count.toLocaleString('ru-RU')} ${plural(sales.count, 'накладная', 'накладные', 'накладных')}`;
+
+  return (
+    <section aria-label="Выручка за сегодня" className="home-stock @container">
+      {ordersReady ? (
+        <>
+          <button type="button" onClick={() => onOpen('owner', { period: 'day' })}
+            className="group relative flex min-h-35 flex-1 cursor-pointer flex-col items-start justify-center px-5 py-4 text-left sm:px-6">
+            <HStack as="span" vAlign="center" gap={1}>
+              <Text weight="semibold" color="inherit" className="text-lg">Выручка за сегодня</Text>
+              <ChevronRight className="size-5" aria-hidden />
+            </HStack>
+            <Text color="inherit" hasTabularNumbers weight="bold"
+              className={`my-1 max-w-full leading-tight tracking-tight wrap-anywhere ${revenue.length > 9 ? 'text-3xl' : 'text-4xl'} @md:text-4xl`}>
+              {revenue}
+            </Text>
+            <Text color="inherit" size="sm" className="max-w-3/4 text-balance">{online ? caption : 'Нет связи · данные могут устареть'}</Text>
+            <img src="/brand/reports.webp" alt="" width={720} height={480}
+                className={`pointer-events-none absolute right-0 bottom-1 w-1/3 @md:inset-y-0 @md:my-auto @md:max-h-35 @md:w-2/5 object-contain motion-safe:transition-transform motion-safe:group-hover:scale-105 ${longAmount ? "hidden @md:block" : ""}`} />
+          </button>
+          <SummaryMetrics stackMetrics metrics={[
+            { label: 'Оплачено', value: formatTenge(sales.paid), onClick: () => onOpen('office', { salesFilter: 'sales-paid' }) },
+            { label: 'В долг', value: formatTenge(sales.debt), onClick: () => onOpen('office', { salesFilter: 'sales-debt' }) }
+          ]} />
+        </>
+      ) : online ? (
+        <InlineListSkeleton rows={3} label="Загружаем выручку за сегодня…" />
+      ) : (
+        <Text className="p-5" color="inherit">Нет связи. Выручка появится после подключения.</Text>
+      )}
+    </section>
   );
 }
 
@@ -166,20 +242,25 @@ function ServiceGrid({
       </>
     );
   }
-  // На узком экране сетка разделов не оставляет один значок в последнем ряду.
-  const width = [5, 9].includes(list.length)
-    ? 'w-1/3 sm:w-1/5'
-    : [3, 6].includes(list.length)
-    ? 'w-1/3'
-    : 'w-1/4';
-  return (
-    <ul className="flex flex-wrap justify-center">
-      {list.map((s) => (
-        <li key={s.icon} className={width}>
+  const width = list.length === 3 ? 'w-1/3' : 'w-1/4';
+  const tiles = (part: Service[], extraTop = false) => (
+    <ul className={`flex flex-wrap ${extraTop ? 'pt-1' : ''}`}>
+      {part.map((s) => (
+        <li key={`${s.icon}-${s.label}`} className={width}>
           <ServiceTile service={s} isSection returned={returned} />
         </li>
       ))}
     </ul>
+  );
+  return (
+    <>
+      {tiles(list.slice(0, 4))}
+      {list.length > 4 && (
+        <section id="home-sections" className="more-shortcuts" data-expanded={Boolean(expanded)}>
+          {tiles(list.slice(4), true)}
+        </section>
+      )}
+    </>
   );
 }
 

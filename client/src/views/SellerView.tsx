@@ -1,3 +1,4 @@
+import { onScreenScroll } from '../lib/scrollHeader';
 import { HStack } from '@astryxdesign/core/HStack';
 import { VStack } from '@astryxdesign/core/VStack';
 import { SectionSearch } from '../components/SectionSearch';
@@ -963,7 +964,7 @@ export function SellerView({
                     setRowPicked(false);
                   }}
                   aria-pressed={category === cat}
-                  className="t-chip shrink-0 rounded-xl! bg-surface! text-hero-ink hover:text-accent-hover aria-pressed:bg-accent! aria-pressed:text-surface! transition-none!"
+                  className="t-chip shrink-0 rounded-xl! bg-surface! text-ink hover:text-accent-hover aria-pressed:bg-accent! aria-pressed:text-white! transition-none!"
                 >
                   {cat}
                 </button>
@@ -1097,7 +1098,7 @@ export function SellerView({
                                         value={inCart}
                                         label={`Количество: ${p.name}`}
                                         onCommit={(qty) => updateCartQty(p, qty)}
-                                        className="w-11 h-11 bg-transparent text-center text-[16px] font-semibold tabular-nums text-accent focus:outline-none focus:bg-white rounded-full"
+                                        className="w-11 h-11 bg-transparent text-center text-[16px] font-semibold tabular-nums text-accent focus:outline-none focus:bg-surface rounded-full"
                                       />
                                     </span>
                                   </>
@@ -1172,7 +1173,7 @@ export function SellerView({
         data-fullscreen-page={sheetOpen ? '' : undefined}
         aria-label={sheetOpen ? 'Накладная' : undefined}
       >
-        <div className="lg:hidden safe-top shrink-0 bg-white border-b border-line">
+        <div className="lg:hidden safe-top shrink-0 bg-surface border-b border-line">
           <div className="relative h-14 flex items-center px-1">
             <button
               type="button"
@@ -1182,10 +1183,10 @@ export function SellerView({
               <ChevronLeft className="h-6 w-6" />
               Товары
             </button>
-            <span className="absolute left-1/2 -translate-x-1/2 text-[17px] font-semibold">Накладная</span>
+            <h1 className="screen-scroll-title absolute left-1/2 -translate-x-1/2 font-semibold">Накладная</h1>
           </div>
         </div>
-        <div className="max-lg:flex-1 max-lg:overflow-y-auto max-lg:overscroll-contain max-lg:p-3 flex flex-col gap-3 lg:gap-4">
+        <section onScroll={onScreenScroll} className="max-lg:flex-1 max-lg:overflow-y-auto max-lg:overscroll-contain max-lg:p-3 flex flex-col gap-3 lg:gap-4">
         {!isWide && renderClient('-m')}
         <section className="t-panel max-lg:order-2" aria-labelledby="cart-title">
           <div className="px-4 sm:px-5 pt-4 sm:pt-5 pb-3 min-h-[68px] flex items-center justify-between gap-3">
@@ -1265,7 +1266,7 @@ export function SellerView({
                         aria-label="Меньше на 1"
                         disabled={line.qty <= 1}
                         onStep={(size, held) => stepCart(line.product, -1, size, held)}
-                        className="h-11 w-11 rounded-full flex items-center justify-center text-ink hover:bg-white cursor-pointer disabled:text-faint disabled:hover:bg-transparent disabled:cursor-not-allowed"
+                        className="h-11 w-11 rounded-full flex items-center justify-center text-ink hover:bg-surface cursor-pointer disabled:text-faint disabled:hover:bg-transparent disabled:cursor-not-allowed"
                       >
                         <Minus className="h-4 w-4" strokeWidth={2.5} />
                       </HoldButton>
@@ -1278,7 +1279,7 @@ export function SellerView({
                         aria-label="Больше на 1"
                         disabled={line.qty >= qtyLimitRef.current(line.product).limit}
                         onStep={(size, held) => stepCart(line.product, 1, size, held)}
-                        className="h-11 w-11 rounded-full flex items-center justify-center text-ink hover:bg-white cursor-pointer disabled:text-faint disabled:hover:bg-transparent disabled:cursor-not-allowed"
+                        className="h-11 w-11 rounded-full flex items-center justify-center text-ink hover:bg-surface cursor-pointer disabled:text-faint disabled:hover:bg-transparent disabled:cursor-not-allowed"
                       >
                         <Plus className="h-4 w-4" strokeWidth={2.5} />
                       </HoldButton>
@@ -1372,11 +1373,11 @@ export function SellerView({
           </div>
         </section>
 
-        </div>
+        </section>
 
         {/* Итог: на телефоне — низ окна накладной */}
         <div className="shrink-0">
-          <div className="bg-white lg:rounded-[14px] border-t border-line lg:border px-4 lg:px-5 pt-3 pb-[calc(12px+env(safe-area-inset-bottom,0px))] lg:py-4 shadow-[0_-6px_20px_rgba(0,0,0,0.06)] lg:shadow-none space-y-2.5">
+          <div className="bg-surface lg:rounded-[14px] border-t border-line lg:border px-4 lg:px-5 pt-3 pb-[calc(12px+env(safe-area-inset-bottom,0px))] lg:py-4 shadow-[0_-6px_20px_rgba(0,0,0,0.06)] lg:shadow-none space-y-2.5">
             <div className="flex items-baseline justify-between gap-3">
               <span className="text-[15px] text-muted whitespace-nowrap shrink-0">Итого к оплате</span>
               <span
@@ -1502,7 +1503,7 @@ function QtyInput({
   value,
   label,
   onCommit,
-  className = 'w-14 h-9 bg-transparent text-center text-[16px] font-semibold tabular-nums focus:outline-none focus:bg-white rounded-full'
+  className = 'w-14 h-9 bg-transparent text-center text-[16px] font-semibold tabular-nums focus:outline-none focus:bg-surface rounded-full'
 }: {
   value: number;
   label: string;

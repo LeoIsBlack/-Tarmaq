@@ -1,3 +1,4 @@
+import { InlineListSkeleton } from '../StoreSkeleton';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { ArrowDown, Check, CheckCheck, Clock3, ImagePlus, Send, X } from 'lucide-react';
@@ -276,11 +277,11 @@ export function Conversation({
       </header>
       <section ref={viewport} className="relative min-h-0 flex-1">
         {!items.length ? (
-          <p className="grid h-full place-items-center text-center text-sm text-muted">
-            {loading ? 'Загружаем переписку…' : 'Здесь пока нет сообщений'}
-          </p>
+          loading ? <InlineListSkeleton label="Загружаем переписку…" rows={5} className="p-3" /> :
+            <p className="grid h-full place-items-center text-center text-sm text-muted">Здесь пока нет сообщений</p>
         ) : (
           <Virtuoso
+            data-chat-scroll=""
             ref={list}
             data={items}
             firstItemIndex={first}

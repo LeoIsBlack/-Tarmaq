@@ -36,3 +36,14 @@ export async function compressImageFile(file: File): Promise<string> {
     img.src = url;
   });
 }
+
+/** Квадратный кадр. Положение задаётся вдоль длинной стороны снимка. */
+export function drawAvatar(canvas: HTMLCanvasElement, img: HTMLImageElement, position: number) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Не удалось обработать фото');
+  const { naturalWidth: w, naturalHeight: h } = img;
+  const side = Math.min(w, h);
+  ctx.fillStyle = 'white';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, (w - side) * position, (h - side) * position, side, side, 0, 0, canvas.width, canvas.height);
+}

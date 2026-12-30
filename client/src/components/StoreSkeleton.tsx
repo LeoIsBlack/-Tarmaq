@@ -1,6 +1,9 @@
 import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import { Skeleton } from '@astryxdesign/core/Skeleton';
-import { useLayoutEffect } from 'react';
+import { HStack } from '@astryxdesign/core/HStack';
+import { VStack } from '@astryxdesign/core/VStack';
+import { useEffect, useLayoutEffect, useState } from 'react';
+import { loadingDelayMs } from '../hooks/useDetailLoader';
 import { useNetworkBusy, useSmartProgress } from '../lib/loadingProgress';
 
 /**
@@ -18,118 +21,45 @@ export function TopLoadBar({ active = false }: { active?: boolean }) {
   );
 }
 
-/**
- * Встроенная полоска прогресса для экранов и окон («быстро к 95 %, потом медленно»).
- */
-export function SmartLoadBar({
-  label = 'Загружаем данные магазина…',
-  active = true,
-  delayMs = 0,
-  showPercent = true,
-  compact = false,
-  className = ''
-}: {
+const screenGroups = [1, 2, 1, 2, 3];
+
+interface LoadingProps {
   label?: string;
-  active?: boolean;
-  delayMs?: number;
-  showPercent?: boolean;
-  compact?: boolean;
   className?: string;
-}) {
-  const state = useSmartProgress(active, { delayMs });
-  if (!state.visible) return null;
-  const pct = Math.min(100, Math.max(1, Math.round(state.value)));
-  return (
-    <div
-      className={`smart-load-track ${compact ? 'space-y-1.5' : 'space-y-2'} ${className}`}
-      role="status"
-      aria-live="polite"
-    >
-      <div className="flex items-center justify-between gap-3">
-        <span className={`${compact ? 'text-[13px]' : 'text-[14px]'} font-medium text-muted truncate`}>{label}</span>
-        {showPercent && (
-          <span className="text-[13px] font-semibold tabular-nums text-accent shrink-0">{pct}%</span>
-        )}
-      </div>
-      <ProgressBar label={label} value={state.value} max={100} isLabelHidden variant="accent" />
-    </div>
-  );
-}
-
-/**
- * Скелетон-список с умной полоской для карточек товара, клиента, поставщика и журнала.
- */
-export function InlineListSkeleton({
-  label = 'Загружаем…',
-  rows = 3
-}: {
-  label?: string;
   rows?: number;
-}) {
-  const titleWidths = ['64%', '52%', '70%', '46%'];
-  const subWidths = ['42%', '36%', '48%', '32%'];
+  immediate?: boolean;
+}
+
+/** Быстрые ответы не показывают заглушку. Готовые данные никогда не ждут анимацию. */
+export function ScreenSkeleton({ label = 'Загрузка данных', className = '', rows, immediate = false }: LoadingProps) {
+  const [visible, setVisible] = useState(immediate);
+  useEffect(() => {
+    if (immediate) return;
+    const timer = window.setTimeout(() => setVisible(true), loadingDelayMs);
+    return () => window.clearTimeout(timer);
+  }, [immediate]);
+  if (!immediate && !visible) return null;
+
   return (
-    <div className="px-4 py-3.5 space-y-3" aria-busy="true">
-      <SmartLoadBar label={label} compact />
-      <div className="divide-y divide-line">
-        {Array.from({ length: rows }).map((_, i) => (
-          <div key={i} className="flex items-center justify-between gap-3 py-2.5">
-            <div className="min-w-0 flex-1 space-y-1.5">
-              <Skeleton width={titleWidths[i % titleWidths.length]} height={15} radius={1} />
-              <Skeleton width={subWidths[i % subWidths.length]} height={12} radius={1} />
-            </div>
-            <Skeleton width={76} height={16} radius={1} />
-          </div>
-        ))}
-      </div>
-    </div>
+    <VStack as="section" gap={2} role="status" aria-label={label} aria-busy="true"
+      className={`loading-list pointer-events-none select-none ${className}`}>
+      {(rows === undefined ? screenGroups : [rows]).map((count, group) => (
+        <VStack key={group} className="loading-group relative overflow-hidden rounded-2xl bg-surface">
+          {Array.from({ length: count }, (_, row) => (
+            <HStack key={row} vAlign="center" gap={4} className="h-16 px-4">
+              <Skeleton className="loading-shape shrink-0" width="calc(var(--spacing) * 9)" height="calc(var(--spacing) * 7)" radius={1} />
+              <Skeleton className="loading-shape" width="36%" height="calc(var(--spacing) * 4)" radius={1} />
+              <Skeleton className="loading-shape ml-auto" width="18%" height="calc(var(--spacing) * 4)" radius={1} />
+            </HStack>
+          ))}
+        </VStack>
+      ))}
+    </VStack>
   );
 }
 
-/** Макет раздела «Отчёты»: полоса прогресса + сводные KPI + карточки денег и продаж */
-export function ReportsSkeleton({ label = 'Считаем отчёт…' }: { label?: string }) {
-  const widths = ['58%', '46%', '68%', '52%', '61%'];
-  return (
-    <div className="space-y-3" aria-busy="true">
-      <div className="t-panel px-4 py-3">
-        <SmartLoadBar label={label} />
-      </div>
-
-      <div className="kpi-strip grid-cols-2 lg:grid-cols-4">
-        {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className="t-panel px-3.5 py-3 sm:px-4 sm:py-3.5 space-y-2">
-            <Skeleton width="54%" height={13} radius={1} />
-            <Skeleton width="76%" height={24} radius={1} />
-            <div className="max-sm:hidden">
-              <Skeleton width="44%" height={11} radius={1} />
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <div className="grid gap-3 lg:grid-cols-2">
-        {[0, 1].map((col) => (
-          <div key={col} className="t-panel p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <Skeleton width={144} height={17} radius={1} />
-              <Skeleton width={76} height={14} radius={1} />
-            </div>
-            <div className="divide-y divide-line">
-              {widths.map((w, i) => (
-                <div key={i} className="flex items-center justify-between gap-3 py-2.5">
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <Skeleton width={w} height={15} radius={1} />
-                    <Skeleton width="34%" height={12} radius={1} />
-                  </div>
-                  <Skeleton width={88} height={16} radius={1} />
-                </div>
-              ))}
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
+export function InlineListSkeleton({ rows = 3, ...props }: LoadingProps) {
+  return <ScreenSkeleton {...props} rows={rows} />;
 }
 
 /** Продолжает заставку из index.html, пока приложение получает данные. */
@@ -143,5 +73,9 @@ export function BootSplash() {
     };
   }, []);
 
-  return <section id="tarmaq-splash" role="status" aria-label="Загрузка Tarmaq" />;
+  return (
+    <section id="tarmaq-splash">
+      <ScreenSkeleton label="Загрузка Tarmaq" className="loading-boot absolute inset-0 overflow-hidden bg-fill" />
+    </section>
+  );
 }

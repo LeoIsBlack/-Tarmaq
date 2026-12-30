@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
-import { FilePlus2, Package, Tag } from 'lucide-react';
+import { Barcode, Box, FilePlus2, Package, Tag } from 'lucide-react';
+import { HStack } from '@astryxdesign/core/HStack';
+import { Text } from '@astryxdesign/core/Text';
+import { VStack } from '@astryxdesign/core/VStack';
 import type { Product } from '../types';
 import { formatTenge, lowStockLimit, productLabel } from '../lib/api';
 import { ProductImage, TarmaqModal } from './ui';
 
-/** Отсканировали или нашли товар на главном экране: цена, остаток и что с ним сделать */
+/** Отсканировали или нашли товар: быстрая проверка цены, остатка и действий */
 export function ProductPeek({
   product,
   onClose,
@@ -25,51 +28,160 @@ export function ProductPeek({
   }, [product]);
   const p = product ?? last;
   if (!p) return null;
+
   const empty = p.stock <= 0;
   const low = !empty && p.stock <= lowStockLimit(p);
+  const hasBulk = p.bulk_price > 0 && p.bulk_price !== p.wholesale_price;
+  const hasPack = p.pack_size > 1;
+  const statusLabel = empty
+    ? 'Нет на складе'
+    : low
+    ? `Мало: ${p.stock.toLocaleString('ru-RU')} ${p.unit}`
+    : `В наличии: ${p.stock.toLocaleString('ru-RU')} ${p.unit}`;
+  const statusClass = empty
+    ? 'bg-danger-soft text-danger'
+    : low
+    ? 'bg-warning-soft text-warning'
+    : 'bg-success-soft text-success';
 
   return (
     <TarmaqModal
       open={product !== null}
-      title="Товар"
+      title="Проверка цены"
       onClose={onClose}
+      maxWidthClass="max-w-md"
       footer={
-        <div className="grid w-full gap-2">
+        <VStack gap={2} className="w-full">
           {onSell && (
-            <button type="button" onClick={() => onSell(p)} disabled={empty} className="t-btn-primary w-full">
-              <FilePlus2 className="h-5 w-5" />
-              {empty ? 'Нет на складе' : 'В накладную'}
+            <button
+              type="button"
+              onClick={() => onSell(p)}
+              disabled={empty}
+              className="t-btn-primary w-full !h-12 !rounded-2xl !text-base font-semibold"
+            >
+              <FilePlus2 className="size-5" />
+              {empty ? 'Нет на складе' : 'Добавить в накладную'}
             </button>
           )}
-          <div className={`grid gap-2 ${onPrintLabel ? 'grid-cols-2' : ''}`}>
-            <button type="button" onClick={() => onOpenCard(p)} className="t-btn-secondary w-full">
-              Открыть карточку
+          <HStack gap={2} className="w-full">
+            <button type="button" onClick={() => onOpenCard(p)} className="t-btn-secondary flex-1 !h-11 !rounded-xl">
+              Карточка
             </button>
             {onPrintLabel && (
-              <button type="button" onClick={() => onPrintLabel(p)} className="t-btn-secondary w-full">
-                <Tag className="h-4 w-4" />
+              <button type="button" onClick={() => onPrintLabel(p)} className="t-btn-secondary flex-1 !h-11 !rounded-xl">
+                <Tag className="size-4" />
                 Этикетка
               </button>
             )}
-          </div>
-        </div>
+          </HStack>
+        </VStack>
       }
     >
-      <div key={p.id} className="ios-section flex flex-col items-center text-center">
-        <span className="flex h-28 w-28 items-center justify-center overflow-hidden rounded-[20px] bg-fill text-faint">
-          <ProductImage src={p.photo} empty={<Package className="h-10 w-10" strokeWidth={1.5} />} />
-        </span>
-        <div className="mt-3 line-clamp-3 max-w-full break-words text-[17px] font-semibold leading-snug text-ink">{productLabel(p)}</div>
-        <div className="mt-1 max-w-full break-words text-[32px] font-bold leading-tight tracking-[-0.02em] tabular-nums text-ink">
-          {formatTenge(p.wholesale_price)}
-        </div>
-        <div className="mt-2 flex max-w-full flex-wrap items-center justify-center gap-2 text-[15px]">
-          <span className={`font-semibold tabular-nums ${empty ? 'text-danger' : low ? 'text-warning' : 'text-success'}`}>
-            {empty ? 'Нет на складе' : `Остаток ${p.stock.toLocaleString('ru-RU')} ${p.unit}`}
-          </span>
-          {p.shelf && <span className="t-shelf">{p.shelf}</span>}
-        </div>
-      </div>
+      <VStack key={p.id} hAlign="center" gap={4} className="ios-section">
+        {/* Фото, статус остатка и название */}
+        <VStack hAlign="center" gap={3} className="w-full text-center">
+          <HStack
+            as="span"
+            hAlign="center"
+            vAlign="center"
+            className="size-28 overflow-hidden rounded-3xl bg-fill text-faint ring-1 ring-line"
+          >
+            <ProductImage src={p.photo} empty={<Package className="size-10" strokeWidth={1.5} />} />
+          </HStack>
+
+          <HStack hAlign="center" vAlign="center" gap={2} className="flex-wrap">
+            <span className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold tabular-nums ${statusClass}`}>
+              {statusLabel}
+            </span>
+            {p.shelf && <span className="t-shelf">{p.shelf}</span>}
+          </HStack>
+
+          <Text as="h3" weight="bold" className="line-clamp-3 max-w-full break-words text-lg leading-snug text-ink">
+            {productLabel(p)}
+          </Text>
+          {p.category && (
+            <Text size="sm" className="text-muted">
+              {p.category}
+            </Text>
+          )}
+        </VStack>
+
+        {/* Карточки цен: Опт и Крупный опт */}
+        <HStack gap={2} className="w-full">
+          <VStack
+            hAlign="center"
+            gap={1}
+            className="flex-1 rounded-2xl bg-accent-soft px-3 py-3.5 text-center"
+          >
+            <Text size="sm" weight="medium" className="text-accent-hover">
+              Опт
+            </Text>
+            <Text
+              weight="bold"
+              hasTabularNumbers
+              className="max-w-full break-words text-2xl leading-tight tracking-tight text-ink"
+            >
+              {formatTenge(p.wholesale_price)}
+            </Text>
+          </VStack>
+
+          {hasBulk && (
+            <VStack
+              hAlign="center"
+              gap={1}
+              className="flex-1 rounded-2xl bg-fill px-3 py-3.5 text-center ring-1 ring-line"
+            >
+              <Text size="sm" weight="medium" className="text-muted">
+                Крупный опт
+              </Text>
+              <Text
+                weight="bold"
+                hasTabularNumbers
+                className="max-w-full break-words text-2xl leading-tight tracking-tight text-ink"
+              >
+                {formatTenge(p.bulk_price)}
+              </Text>
+            </VStack>
+          )}
+        </HStack>
+
+        {/* Короткая сводка по штрихкоду и упаковке */}
+        {(p.barcode || hasPack) && (
+          <VStack className="form-box w-full ring-1 ring-line">
+            {p.barcode && (
+              <HStack vAlign="center" hAlign="between" gap={2} className="min-h-11 px-4">
+                <HStack vAlign="center" gap={2} className="text-muted">
+                  <Barcode className="size-4" aria-hidden />
+                  <Text size="sm" color="inherit">
+                    Штрихкод
+                  </Text>
+                </HStack>
+                <Text size="sm" weight="semibold" hasTabularNumbers className="text-ink">
+                  {p.barcode}
+                </Text>
+              </HStack>
+            )}
+            {hasPack && (
+              <HStack
+                vAlign="center"
+                hAlign="between"
+                gap={2}
+                className={`min-h-11 px-4 ${p.barcode ? 'border-t border-line' : ''}`}
+              >
+                <HStack vAlign="center" gap={2} className="text-muted">
+                  <Box className="size-4" aria-hidden />
+                  <Text size="sm" color="inherit">
+                    В упаковке
+                  </Text>
+                </HStack>
+                <Text size="sm" weight="semibold" hasTabularNumbers className="text-ink">
+                  {p.pack_size} {p.unit}
+                </Text>
+              </HStack>
+            )}
+          </VStack>
+        )}
+      </VStack>
     </TarmaqModal>
   );
 }

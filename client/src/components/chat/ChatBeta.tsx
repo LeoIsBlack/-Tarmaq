@@ -3,10 +3,10 @@ import { Token } from '@astryxdesign/core/Token';
 export function ChatBeta({ className = '' }: { className?: string }) {
   return (
     <Token
-      label="Бета"
-      color="blue"
+      label="БЕТА"
+      color="red"
       size="sm"
-      className={`h-5! shrink-0 rounded-md! px-1.5! *:text-xs! *:font-medium! ${className}`}
+      className={`h-5! shrink-0 rounded-md! border-transparent! bg-count! px-1.5! text-white! *:text-xs! *:font-bold! *:tracking-wide! *:text-white! ${className}`}
     />
   );
 }

@@ -2,7 +2,7 @@ import { useRef, useState, type KeyboardEventHandler, type RefObject } from 'rea
 import { HStack } from '@astryxdesign/core/HStack';
 import { Search, X } from 'lucide-react';
 import { searchFeedback } from '../lib/feedback';
-import { useHintStep } from './QuickSearch';
+import { RollingHintText, useHintStep } from './QuickSearch';
 
 interface SectionSearchProps {
   id?: string;
@@ -28,7 +28,7 @@ export function SectionSearch({
   const [focused, setFocused] = useState(false);
   const rotate = active && !value && !focused && Boolean(hints?.length);
   const step = useHintStep(rotate);
-  const hint = rotate && hints && step !== null ? hints[step % hints.length] : placeholder;
+  const rollingHint = rotate && hints && step !== null ? hints[step % hints.length] : null;
 
   function clear() {
     onChange('');
@@ -41,7 +41,7 @@ export function SectionSearch({
       vAlign="center"
       className={`group relative min-w-0 flex-1 motion-safe:transition-transform motion-safe:duration-200 motion-safe:focus-within:-translate-y-0.5 ${className}`}
     >
-      <Search aria-hidden className="pointer-events-none absolute left-3 size-4 text-muted group-focus-within:text-accent" />
+      <Search aria-hidden className="pointer-events-none absolute left-3 z-10 size-4 text-muted group-focus-within:text-accent" />
       <input
         id={id}
         ref={input}
@@ -51,7 +51,7 @@ export function SectionSearch({
         enterKeyHint="search"
         autoComplete="off"
         value={value}
-        placeholder={hint}
+        placeholder={rollingHint ? '' : placeholder}
         onChange={event => onChange(event.target.value)}
         onPointerDown={() => { if (!focused) searchFeedback('focus'); }}
         onFocus={() => setFocused(true)}
@@ -67,6 +67,14 @@ export function SectionSearch({
         }}
         className={`t-input w-full min-w-0 pl-9! transition-none! ${value ? 'pr-11!' : ''} ${inputClassName}`}
       />
+      {rollingHint && (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-y-0 left-9 right-3 flex items-center text-base text-faint"
+        >
+          <RollingHintText text={rollingHint} className="w-full" />
+        </span>
+      )}
       {value && (
         <button
           type="button"

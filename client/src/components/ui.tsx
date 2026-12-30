@@ -1,5 +1,7 @@
+import type { useSwipeSheet } from '../hooks/useSwipeSheet';
 import { HoldButton, stepTo, useNumberPop } from './HoldButton';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
+import { bindEdgeSwipe } from '../lib/edgeSwipe';
 import {
   useEffect,
   useLayoutEffect,
@@ -11,7 +13,7 @@ import {
   type RefObject
 } from 'react';
 import { ChevronDown, ChevronRight, Minus, Plus, X } from 'lucide-react';
-import { openOverlays } from '../lib/back';
+import { backTarget, openOverlays } from '../lib/back';
 import { CircleProgress } from './ui21st/CircleProgress';
 
 /** Человек выключил анимацию в системе — окна и экраны появляются сразу */
@@ -395,23 +397,26 @@ function useSheetDrag(
   bodyRef: RefObject<HTMLDivElement | null>,
   /** Окно открыто */
   active: boolean,
-  onDismiss: () => boolean
+  onDismiss: () => boolean,
+  swipe?: ReturnType<typeof useSwipeSheet>
 ) {
-  const gesture = useRef<{ id: number; startY: number; lastY: number; lastT: number; speed: number; dragging: boolean } | null>(
+  const gesture = useRef<{ id: number; startX: number; startY: number; lastY: number; lastT: number; speed: number; dragging: boolean } | null>(
     null
   );
   const onDismissRef = useRef(onDismiss);
   onDismissRef.current = onDismiss;
 
   const setOffset = (dy: number, animate: boolean) => {
+    if (swipe) return swipe.dragBody(dy);
     const sheet = sheetRef.current;
     const backdrop = backdropRef.current;
     if (!sheet) return;
+    const height = dy > 0 ? sheet.offsetHeight || 1 : 1;
     sheet.style.transition = animate ? 'transform 0.34s var(--ease-ios)' : 'none';
     sheet.style.transform = dy > 0 ? `translateY(${dy}px)` : '';
     if (backdrop) {
       backdrop.style.transition = animate ? 'opacity 0.34s var(--ease-ios)' : 'none';
-      backdrop.style.opacity = dy > 0 ? String(Math.max(0.2, 1 - dy / (sheet.offsetHeight || 1))) : '';
+      backdrop.style.opacity = dy > 0 ? String(Math.max(0.2, 1 - dy / height)) : '';
     }
   };
 
@@ -423,6 +428,7 @@ function useSheetDrag(
   };
 
   const release = (dy: number, speed: number, cancelled: boolean) => {
+    if (swipe) return swipe.releaseBody(speed, cancelled);
     const sheet = sheetRef.current;
     const backdrop = backdropRef.current;
     const far = dy > Math.min(64, (sheet?.offsetHeight || 400) * 0.25);
@@ -442,8 +448,8 @@ function useSheetDrag(
 
   // Содержимое прокручено до самого верха — шторку можно стянуть вниз и за него, а не только за заголовок.
   // Нужны touch-события: прокрутку браузер забирает у pointer-событий себе
-  const actionsRef = useRef({ setOffset, release });
-  actionsRef.current = { setOffset, release };
+  const actionsRef = useRef({ setOffset, release, swipe });
+  actionsRef.current = { setOffset, release, swipe };
   useEffect(() => {
     const body = bodyRef.current;
     if (!active || !body) return;
@@ -452,6 +458,7 @@ function useSheetDrag(
       // Второй палец — уже не этот жест
       if (g?.dragging) actionsRef.current.setOffset(0, true);
       g = null;
+      if (actionsRef.current.swipe?.hasPointer()) return;
       if (e.touches.length !== 1 || !window.matchMedia(PHONE_SHEET).matches || !(e.target instanceof Element)) return;
       // Поле, в котором печатают, и кнопки «− +» (их держат) не трогаем; с остального шторку можно тянуть
       if (e.target.closest('[role="slider"], input[type="range"], .hold-btn')) return;
@@ -507,7 +514,7 @@ function useSheetDrag(
     onPointerDown(e: ReactPointerEvent<HTMLElement>) {
       if (!window.matchMedia(PHONE_SHEET).matches) return;
       if (e.pointerType === 'mouse' && e.button !== 0) return;
-      gesture.current = { id: e.pointerId, startY: e.clientY, lastY: e.clientY, lastT: e.timeStamp, speed: 0, dragging: false };
+      gesture.current = { id: e.pointerId, startX: e.clientX, startY: e.clientY, lastY: e.clientY, lastT: e.timeStamp, speed: 0, dragging: false };
     },
     onPointerMove(e: ReactPointerEvent<HTMLElement>) {
       const g = gesture.current;
@@ -515,6 +522,10 @@ function useSheetDrag(
       const dy = e.clientY - g.startY;
       if (!g.dragging) {
         // Пока палец сдвинулся меньше 8 px — это нажатие (крестик должен нажиматься), а не жест
+        if (Math.abs(e.clientX - g.startX) > Math.max(8, Math.abs(dy))) {
+          gesture.current = null;
+          return;
+        }
         if (dy < 8) return;
         g.dragging = true;
         e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -534,6 +545,9 @@ function useSheetDrag(
 }
 
 interface ModalProps {
+  /** Для поиска и фильтров не нужна защита от потери введённых данных. */
+  trackChanges?: boolean;
+  swipe?: ReturnType<typeof useSwipeSheet>;
   open: boolean;
   title: string;
   subtitle?: string;
@@ -555,6 +569,8 @@ interface ModalProps {
  * Белый заголовок, серая круглая кнопка закрытия, Escape закрывает.
  */
 export function TarmaqModal({
+  trackChanges = true,
+  swipe,
   open,
   title,
   subtitle,
@@ -577,7 +593,7 @@ export function TarmaqModal({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       // Сначала закрывается то, что открыто поверх: диалог подтверждения, раскрытый список, окно над этим окном
-      if (openOverlays('[role="alertdialog"], [role="listbox"]').length > 0) return;
+      if (openOverlays('[role="alertdialog"], [role="listbox"]').length > 0 || sheetRef.current?.querySelector('[role="menu"]')) return;
       const top = openOverlays('[role="dialog"]').pop();
       if (top && top !== sheetRef.current) return;
       e.preventDefault();
@@ -604,15 +620,18 @@ export function TarmaqModal({
   const last = useRef({ title, subtitle, icon, footer, children });
   if (open) last.current = { title, subtitle, icon, footer, children };
   const view = open ? { title, subtitle, icon, footer, children } : last.current;
-  const sheetRef = useRef<HTMLDivElement>(null);
+  const defaultSheet = useRef<HTMLDivElement>(null);
+  const sheetRef = swipe?.sheetRef ?? defaultSheet;
   const backdropRef = useRef<HTMLDivElement>(null);
+  const defaultShade = useRef<HTMLElement>(null);
+  const shadeRef = swipe?.shadeRef ?? defaultShade;
   const bodyRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (open) {
       setShown(true);
       setNudge(0);
       // Открыли снова, пока окно ещё уезжало, — убираем следы жеста
-      for (const el of [sheetRef.current, backdropRef.current]) {
+      for (const el of [swipe ? null : sheetRef.current, backdropRef.current]) {
         el?.style.removeProperty('transform');
         el?.style.removeProperty('opacity');
         el?.style.removeProperty('transition');
@@ -624,7 +643,7 @@ export function TarmaqModal({
     return () => window.clearTimeout(t);
   }, [open, shown]);
 
-  const drag = useSheetDrag(sheetRef, backdropRef, bodyRef, open, () => {
+  const defaultDrag = useSheetDrag(sheetRef, backdropRef, bodyRef, open, () => {
     if (dirtyRef.current || dirty) {
       // Введённое не теряем: шторка возвращается на место и покачивается
       window.setTimeout(() => setNudge((n) => n + 1), 300);
@@ -632,17 +651,46 @@ export function TarmaqModal({
     }
     onCloseRef.current();
     return true;
-  });
+  }, swipe);
+  const drag = swipe ? {} : defaultDrag;
+  const finishDismiss = useRef(swipe?.finishDismiss);
+  finishDismiss.current = swipe?.finishDismiss;
+
+  // Жест от края закрывает только верхнюю шторку, с той же защитой ввода, что и жест вниз.
+  useEffect(() => {
+    const sheet = sheetRef.current;
+    if (!open || !sheet || !window.matchMedia(PHONE_SHEET).matches) return;
+    const edgeSwipe = bindEdgeSwipe(sheet, () => {
+      const valid = () => backTarget() === sheet;
+      if (!valid()) return null;
+      return {
+        top: sheet,
+        dim: shadeRef.current,
+        dimOpacity: 1,
+        scroll: bodyRef.current,
+        valid,
+        blocked: () => dirtyRef.current || dirty,
+        onBlocked: () => setNudge(n => n + 1),
+        commit: () => flushSync(() => {
+          // Шторка уже за краем окна, второй выезд вниз не нужен.
+          setShown(false);
+          (finishDismiss.current ?? onCloseRef.current)();
+        })
+      };
+    });
+    return edgeSwipe.dispose;
+  }, [open, dirty]);
 
   // Содержимое появляется сразу вместе с open: окно камеры ищет в нём своё место в тот же миг
-  if (!open && !shown) return null;
+  if (!open && (!shown || (swipe && window.matchMedia(PHONE_SHEET).matches))) return null;
 
   return createPortal(
     <div
       ref={backdropRef}
-      className={`sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/35 sm:backdrop-blur-[2px] sm:p-4 ${
+      className={`sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:backdrop-blur-[2px] sm:p-4 ${
         closing ? 'ios-backdrop-out pointer-events-none' : 'ios-backdrop'
       }`}
+      data-swipe-sheet={swipe ? '' : undefined}
       data-closing={closing ? '' : undefined}
       onPointerDown={(e) => {
         // Выделяли текст в поле и отпустили мышь снаружи — это не клик мимо окна
@@ -655,8 +703,10 @@ export function TarmaqModal({
       }}
       role="presentation"
     >
+      <section ref={shadeRef} aria-hidden="true" className="pointer-events-none absolute inset-0 bg-black/35" />
       <div
         ref={sheetRef}
+        {...swipe?.panel}
         // Уезжающее окно — уже не окно: «Назад» и Esc переходят к тому, что под ним
         role={closing ? undefined : 'dialog'}
         aria-modal={closing ? undefined : true}
@@ -664,12 +714,12 @@ export function TarmaqModal({
         aria-label={view.title}
         className={`${
           closing ? 'ios-sheet-out' : nudge === 0 ? 'ios-sheet' : nudge % 2 ? 'modal-nudge-a' : 'modal-nudge-b'
-        } kb-sheet w-full ${maxWidthClass} flex flex-col rounded-t-[22px] sm:rounded-[22px] ${
-          grouped ? 'bg-fill' : 'bg-white'
+        } kb-sheet relative w-full ${maxWidthClass} flex flex-col rounded-t-[22px] sm:rounded-[22px] ${
+          grouped ? 'bg-fill' : 'bg-surface'
         } overflow-hidden shadow-[0_20px_60px_rgba(0,0,0,0.18)] safe-bottom`}
         onClick={(e) => e.stopPropagation()}
         onInput={() => {
-          dirtyRef.current = true;
+          if (trackChanges) dirtyRef.current = true;
         }}
       >
         {/* «ручка» шторки на телефоне: за неё и за заголовок окно можно смахнуть вниз */}

@@ -1,3 +1,4 @@
+import { InlineListSkeleton } from '../components/StoreSkeleton';
 import { SectionSearch } from '../components/SectionSearch';
 import { SectionEmptyArt } from '../components/SectionHero';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -9,7 +10,6 @@ import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { ChevronRight, Search, UserRoundPlus } from 'lucide-react';
 import { useAccess } from '../lib/auth';
 import { useShellPage } from '../lib/back';
-import { captureIosPage } from '../lib/iosNavigation';
 import {
   chatApi,
   chatError,
@@ -182,7 +182,7 @@ export function ChatsView({ status, settings }: { status: ChatStatus; settings: 
   const company = status.info?.company;
   if (!status.info || company?.verification_status !== 'verified')
     return (
-      <section className="h-full overflow-y-auto px-3 pb-4">
+      <section data-chat-scroll="" className="chat-list-scroll h-full overflow-y-auto px-3 lg:pb-4">
         <ChatProfile status={status} settings={settings} />
       </section>
     );
@@ -241,11 +241,7 @@ function Inbox({ company, staffId }: { company: Company; staffId: string }) {
       (tab !== 'Непрочитанные' || r.unread > 0 || r.id === selected) &&
       r.name.toLowerCase().includes(query.toLowerCase().trim())
   );
-  const open = (id: string) => {
-    if (!wide) captureIosPage('chats');
-    select(id);
-  };
-  useShellPage(!wide && current ? current.name : null, () => select(''));
+  useShellPage(!wide && current ? current.name : null, () => select(''), () => list);
   const list = (
     <section className="flex h-full min-h-0 flex-col bg-surface">
       <header className="space-y-3 px-4 pt-4 pb-2">
@@ -285,28 +281,30 @@ function Inbox({ company, staffId }: { company: Company; staffId: string }) {
           ))}
         </nav>
       </header>
-      <section className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <section data-chat-scroll="" className="chat-list-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {error && (
           <p role="alert" className="p-3 text-danger">
             {error} <Button label="Повторить" onClick={reload} />
           </p>
         )}
-        {tab === 'Партнёры' ? (
-          <Partners list={links} me={company.id} open={open} refresh={reload} />
+        {loading && !error && !rooms.length ? (
+          <InlineListSkeleton label="Загружаем переписку…" rows={6} />
+        ) : tab === 'Партнёры' ? (
+          <Partners list={links} me={company.id} open={select} refresh={reload} />
         ) : (
-          <ul className="pb-3">
+          <ul className="lg:pb-3">
             {filtered.map((r) => (
               <li key={r.id}>
                 <button
                   type="button"
-                  onClick={() => open(r.id)}
+                  onClick={() => select(r.id)}
                   aria-current={selected === r.id}
                   className={`flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-left ${selected === r.id ? 'bg-accent-soft' : 'hover:bg-fill'}`}
                 >
                   <Avatar name={r.name} />
-                  <strong className="flex min-w-0 flex-1 flex-col gap-1 font-medium">
-                    <b className="truncate text-ink">{r.name}</b>
-                    <small className="truncate text-sm text-muted">
+                  <strong className="flex min-w-0 flex-1 flex-col gap-1 font-normal">
+                    <b className="truncate text-base font-semibold leading-tight text-ink">{r.name}</b>
+                    <small className="truncate text-sm font-normal leading-snug text-muted">
                       {r.status === 'blocked'
                         ? 'Переписка заблокирована'
                         : !r.last_sequence
@@ -316,7 +314,7 @@ function Inbox({ company, staffId }: { company: Company; staffId: string }) {
                             (r.preview || '')}
                     </small>
                   </strong>
-                  <small className="flex flex-col items-end gap-1 text-muted">
+                  <small className="flex flex-col items-end gap-1 text-xs font-normal text-faint">
                     {r.last_message_at && (
                       <time>
                         {dayOf(r.last_message_at) === dayOf(new Date().toISOString())
@@ -331,19 +329,17 @@ function Inbox({ company, staffId }: { company: Company; staffId: string }) {
             ))}
           </ul>
         )}
-        {tab !== 'Партнёры' && !filtered.length && !error && (
+        {tab !== 'Партнёры' && !filtered.length && !error && !loading && (
           <section className="space-y-3 p-5 text-center text-muted">
-            {!wide && !loading && !query && <SectionEmptyArt messages />}
+            {!wide && !query && <SectionEmptyArt messages />}
             <p>
-              {loading
-                ? 'Загружаем переписку…'
-                : query
-                  ? 'Нет совпадений'
-                  : tab === 'Непрочитанные'
-                    ? 'Все сообщения прочитаны'
-                    : 'Здесь появятся чаты с подтверждёнными партнёрами.'}
+              {query
+                ? 'Нет совпадений'
+                : tab === 'Непрочитанные'
+                  ? 'Все сообщения прочитаны'
+                  : 'Здесь появятся чаты с подтверждёнными партнёрами.'}
             </p>
-            {!loading && manager && !rooms.length && (
+            {manager && !rooms.length && (
               <Button variant="primary" label="Найти партнёра" onClick={() => setTab('Партнёры')} />
             )}
           </section>

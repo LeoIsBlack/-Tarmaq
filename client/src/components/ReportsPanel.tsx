@@ -1,14 +1,14 @@
+import { SalesTrend, PaymentChart } from './ReportCharts';
 import { SectionSearch } from './SectionSearch';
 import { SectionEmptyArt, SectionHero, SectionSummary } from './SectionHero';
 import { activeScroll } from '../lib/keyboard';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { ChevronRight } from 'lucide-react';
 import type { Order, Product, ReportPeriod, ReportSummary, Settings } from '../types';
 import { apiFetch, formatTenge, formatWhen, goodsCount, lowStockLimit, paymentMethodLabel, plural, whenInline, showName } from '../lib/api';
 import { formatPhone } from '../lib/auth';
-import { useShellPage } from '../lib/back';
-import { captureIosPage } from '../lib/iosNavigation';
+import { useSwipeSheet } from '../hooks/useSwipeSheet';
 import { matchesPhone } from '../lib/search';
 import {
   FULL_REPORT_SHEETS,
@@ -33,8 +33,8 @@ import {
   type SupplierSupplyRow,
   type TurnoverRow
 } from '../lib/reportExcel';
-import { FormGroup, KpiCard, LinkRow, MoreRow, ScrollTabs, useIsPhone, useListPart } from './ui';
-import { ReportsSkeleton, SmartLoadBar } from './StoreSkeleton';
+import { FormGroup, KpiCard, LinkRow, MoreRow, ScrollTabs, TarmaqModal, useIsPhone, useListPart } from './ui';
+import { InlineListSkeleton, ScreenSkeleton } from './StoreSkeleton';
 import { ExcelIcon } from './ExcelIcon';
 import { MenuButton } from './Menu';
 import { PayIcon, type PayIconMode } from './PayIcon';
@@ -59,6 +59,14 @@ const REPORTS: { key: ReportTab; label: string }[] = [
   { key: 'turnover', label: 'Оборот товаров' },
   { key: 'moves', label: 'Движение склада' }
 ];
+
+type MoneyFilter = 'all' | MoneyLogRow['kind'];
+const MONEY_TITLES: Record<MoneyFilter, string> = {
+  all: 'Приход и расход',
+  sale: 'Оплата продаж',
+  repayment: 'Погашение долгов',
+  supplier: 'Расходы'
+};
 
 const MONEY_METHODS: { key: MoneyLogRow['method']; label: string; mode: PayIconMode }[] = [
   { key: 'cash', label: 'Наличные', mode: 'cash' },
@@ -85,6 +93,7 @@ function matches(query: string, hay: string, phone = ''): boolean {
 type SheetSource = { title: string; rows: () => SheetRow[] };
 
 interface Loaded {
+  range: { period: Period; from: string; to: string; loadedAt: number };
   key: string;
   sum: ReportSummary;
   full: FullReportPayload;
@@ -106,6 +115,9 @@ export function ReportsPanel({
 }) {
   const isPhone = useIsPhone();
   const [section, setSection] = useState<ReportTab>('overview');
+  const [moneyKind, setMoneyKind] = useState<MoneyFilter>('all');
+  const [viaTab, setViaTab] = useState(false);
+  const inSheet = section !== 'overview' && (isPhone || !viaTab);
   // С плитки «Должны клиенты» раздел открывается сразу с должниками
   const [startFilter, setStartFilter] = useState('');
   const [history, setHistory] = useState<TurnoverRow | null>(null);
@@ -131,7 +143,7 @@ export function ReportsPanel({
     ])
       .then(([sum, full]) => {
         if (cancelled) return;
-        setData({ key, sum, full });
+        setData({ key, sum, full, range: { period, from: dateFrom, to: dateTo, loadedAt: Date.now() } });
         setFailed(false);
       })
       .catch(() => {
@@ -164,21 +176,25 @@ export function ReportsPanel({
       : PERIODS.find((p) => p.value === period)!.label;
 
   const open = (next: ReportTab, filter = '') => {
-    if (isPhone && section === 'overview' && next !== 'overview') captureIosPage('owner');
     setStartFilter(filter);
+    setMoneyKind(filter === 'supplier' ? 'supplier' : 'all');
+    setViaTab(false);
     setSection(next);
-    if (!isPhone) activeScroll().scrollTo(0, 0);
+  };
+  const selectTab = (next: ReportTab) => {
+    setStartFilter('');
+    setMoneyKind('all');
+    setViaTab(true);
+    setSection(next);
+    activeScroll().scrollTo(0, 0);
   };
 
-  const label = REPORTS.find((r) => r.key === section)!.label;
-  // На телефоне раздел — отдельная страница с «Назад», на широком экране — вкладка
-  useShellPage(isPhone && section !== 'overview' ? label : null, () => setSection('overview'));
-  useShellPage(history ? withVariant(history.name, history.variant) : null, () => setHistory(null));
-
+  const label = section === 'money' ? MONEY_TITLES[moneyKind] : REPORTS.find((r) => r.key === section)!.label;
   const clients = useMemo(() => (shown ? withDebtors(shown.full) : []), [shown]);
   const suppliers = useMemo(() => (shown ? withCreditors(shown.full) : []), [shown]);
 
   const source = useRef<SheetSource | null>(null);
+  const historySource = useRef<SheetSource | null>(null);
   const notReady = () => onNotify('info', 'Отчёт ещё считается', 'Нажмите через пару секунд');
   const saveAll = () => {
     if (!ready) return notReady();
@@ -186,19 +202,17 @@ export function ReportsPanel({
     onNotify('success', 'Весь отчёт в Excel', `10 листов, ${periodLabel.toLowerCase()}`);
   };
   const saveSection = () => {
-    if (!ready || !source.current) return notReady();
-    const { title, rows } = source.current;
+    const current = history ? historySource.current : source.current;
+    if (!ready || !current) return notReady();
+    const { title, rows } = current;
     const list = rows();
     saveReportSection(title, list, periodLabel);
     onNotify('success', `«${title}» в Excel`, `${qtyFmt(list.length)} ${plural(list.length, 'строка', 'строки', 'строк')}, ${periodLabel.toLowerCase()}`);
   };
 
-  const inside = section !== 'overview' || history !== null;
-  const pageOpen = history !== null || (isPhone && section !== 'overview');
-
-  return (
+  const renderReport = (tab: ReportTab, overlay = false) => (
     <div className="space-y-3">
-      {isPhone && !inside && shown && (
+      {isPhone && tab === 'overview' && shown && (
         <section aria-busy={Boolean(stale)} inert={Boolean(stale)} className={stale ? 'opacity-55' : ''}>
           <SalesHero sum={shown.sum} onOpen={open} />
         </section>
@@ -217,12 +231,12 @@ export function ReportsPanel({
             )}
           </div>
           <div className="sm:order-1 sm:ml-auto">
-            {inside ? (
+            {tab !== 'overview' ? (
               <MenuButton
                 label="Excel"
                 icon={<ExcelIcon className="h-5 w-5" />}
                 items={[
-                  { label: history ? 'Операции этого товара' : `Только «${label}»`, hint: 'То, что сейчас в списке', onSelect: saveSection },
+                  { label: `Только «${label}»`, hint: 'То, что сейчас в списке', onSelect: saveSection },
                   { label: 'Весь отчёт', hint: `10 листов: ${FULL_REPORT_SHEETS}`, onSelect: saveAll }
                 ]}
               />
@@ -265,10 +279,10 @@ export function ReportsPanel({
         </div>
       </div>
 
-      {!pageOpen && !isPhone && (
+      {!overlay && !isPhone && (
         <div>
           <ScrollTabs>
-            <SegmentedControl label="Раздел отчёта" size="md" value={section} onChange={(v) => open(v as ReportTab)}>
+            <SegmentedControl label="Раздел отчёта" size="md" value={tab} onChange={(v) => selectTab(v as ReportTab)}>
               {REPORTS.map((r) => (
                 <SegmentedControlItem key={r.key} value={r.key} label={r.label} />
               ))}
@@ -302,40 +316,90 @@ export function ReportsPanel({
             </button>
           </div>
         ) : (
-          <ReportsSkeleton label="Считаем отчёт за выбранный период…" />
+          <ScreenSkeleton label="Считаем отчёт за выбранный период…" />
         )
       ) : (
         <div className="space-y-3">
-          {stale && (
-            <div className="t-panel px-4 py-2.5">
-              <SmartLoadBar label="Обновляем отчёт за выбранный период…" compact />
-            </div>
-          )}
-          <div className={`space-y-3 transition-opacity ${stale ? 'pointer-events-none opacity-55' : ''}`} aria-busy={Boolean(stale)}>
-          {history && <ProductHistory row={history} data={shown.full} source={source} />}
-          {/* Список под историей товара остаётся на месте: вернулись — поиск и прокрутка те же */}
-          <div hidden={history !== null} className="space-y-3">
-            {section === 'overview' && (
+          {stale && <InlineListSkeleton label="Обновляем отчёт за выбранный период…" rows={1} />}
+          <div className={`space-y-3 transition-opacity ${stale ? 'pointer-events-none opacity-55' : ''}`} aria-busy={Boolean(stale)} inert={Boolean(stale)}>
+            {tab === 'overview' && (
               <Overview data={shown} clients={clients} suppliers={suppliers} isPhone={isPhone} onOpen={open} />
             )}
-            {section === 'sales' && <SalesReport rows={shown.full.productSales} source={source} />}
-            {section === 'money' && <MoneyReport data={shown.full} source={source} />}
-            {section === 'clients' && <ClientsReport rows={clients} total={shown.sum.totalReceivables} start={startFilter} source={source} />}
-            {section === 'suppliers' && (
+            {tab === 'sales' && <SalesReport rows={shown.full.productSales} source={source} />}
+            {tab === 'money' && <MoneyReport data={shown.full} source={source} kind={moneyKind} setKind={setMoneyKind} />}
+            {tab === 'clients' && <ClientsReport rows={clients} total={shown.sum.totalReceivables} start={startFilter} source={source} />}
+            {tab === 'suppliers' && (
               <SuppliersReport rows={suppliers} total={shown.sum.totalSupplierDebt || 0} start={startFilter} source={source} />
             )}
-            {section === 'turnover' && (
-              <TurnoverReport rows={shown.full.turnover} source={source} active={!history} onOpen={(row) => {
-                captureIosPage('owner');
-                setHistory(row);
-              }} />
+            {tab === 'turnover' && (
+              <TurnoverReport rows={shown.full.turnover} source={source} onOpen={setHistory} />
             )}
-            {section === 'moves' && <MovesReport data={shown.full} source={source} />}
-          </div>
+            {tab === 'moves' && <MovesReport data={shown.full} source={source} />}
           </div>
         </div>
       )}
     </div>
+  );
+  return (
+    <>
+      <section inert={inSheet || !!history}>
+        {renderReport(inSheet ? 'overview' : section)}
+      </section>
+      <ReportSheet open={inSheet} title={label} onClose={() => setSection('overview')}>
+        {inSheet && renderReport(section, true)}
+      </ReportSheet>
+      <ReportSheet
+        open={!!history}
+        nested
+        title={history ? withVariant(history.name, history.variant) : ''}
+        subtitle={`Движение товара · ${periodLabel}`}
+        onClose={() => setHistory(null)}
+      >
+        {history && shown && (
+          <section className="space-y-3">
+            <button type="button" className="t-btn-secondary" disabled={!ready} onClick={saveSection}>
+              <ExcelIcon className="size-5" />
+              Операции товара в Excel
+            </button>
+            <ProductHistory row={history} data={shown.full} source={historySource} />
+          </section>
+        )}
+      </ReportSheet>
+    </>
+  );
+}
+
+function ReportSheet({ open, title, subtitle, nested, onClose, children }: {
+  nested?: boolean;
+  open: boolean;
+  title: string;
+  subtitle?: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const swipe = useSwipeSheet(open, null, onClose, false);
+  const { sheetRef } = swipe;
+  useLayoutEffect(() => {
+    if (!open) return;
+    const previous = document.activeElement;
+    sheetRef.current?.querySelector<HTMLButtonElement>('button[aria-label="Закрыть"]')?.focus({ preventScroll: true });
+    return () => {
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, [open, sheetRef]);
+  return (
+    <TarmaqModal
+      open={open}
+      title={title}
+      subtitle={subtitle}
+      swipe={swipe}
+      onClose={swipe.dismiss}
+      maxWidthClass={nested ? "report-sheet report-history max-w-4xl" : "report-sheet max-w-6xl"}
+      trackChanges={false}
+      grouped
+    >
+      {children}
+    </TarmaqModal>
   );
 }
 
@@ -392,9 +456,9 @@ function withCreditors(full: FullReportPayload): SupplierSupplyRow[] {
 type SourceRef = { current: SheetSource | null };
 
 /** Раздел сообщает панели, что сейчас в списке: кнопка Excel выгрузит это же */
-function useSheet(source: SourceRef, title: string, rows: () => SheetRow[], active = true) {
+function useSheet(source: SourceRef, title: string, rows: () => SheetRow[]) {
   useEffect(() => {
-    if (active) source.current = { title, rows };
+    source.current = { title, rows };
   });
 }
 
@@ -447,7 +511,7 @@ function SalesHero({ sum, onOpen }: { sum: ReportSummary; onOpen: (tab: ReportTa
       stackMetrics
       metrics={[
         { label: 'Оборот', value: formatTenge(sum.totalRevenue), onClick: () => onOpen('sales') },
-        { label: 'Получено', value: formatTenge(sum.totalPaid), hint: 'Наличные, Kaspi, карта', onClick: () => onOpen('money') }
+        { label: 'Оплачено', value: formatTenge(sum.totalPaid), hint: 'Оплата по накладным этого периода', onClick: () => onOpen('money') }
       ]}
     />
   );
@@ -471,14 +535,6 @@ function Overview({
   const net = full.money.salesIn + full.money.repaymentsIn - full.money.supplierOut;
   const moved = full.turnover.filter((t) => t.moves_count > 0).length;
   const low = useListPart(sum.lowStockProducts, 'low');
-  const pays: { label: string; mode: PayIconMode; val: number }[] = [
-    { label: 'Наличные', mode: 'cash', val: sum.paymentBreakdown.cash },
-    { label: 'Kaspi', mode: 'kaspi', val: sum.paymentBreakdown.kaspi },
-    { label: 'Карта', mode: 'card', val: sum.paymentBreakdown.card },
-    { label: 'Частичная оплата', mode: 'partial', val: sum.paymentBreakdown.mixed },
-    { label: 'В долг', mode: 'debt', val: sum.paymentBreakdown.debt },
-    { label: 'Ждёт оплаты', mode: 'later', val: sum.paymentBreakdown.unpaid }
-  ];
 
   return (
     <>
@@ -490,13 +546,15 @@ function Overview({
             value={sum.profitSalesCovered ? formatTenge(profit) : '—'}
             hint={
               sum.profitSalesCovered && sum.totalRevenue > 0
-                ? `Маржа ${qtyFmt(Math.round((profit / sum.profitSalesCovered) * 100))}%`
-                : 'Укажите закупочные цены'
+                ? sum.profitSalesCovered < sum.totalRevenue
+                  ? `Учтено ${qtyFmt(Math.round(100 * sum.profitSalesCovered / sum.totalRevenue))}% оборота`
+                  : `Маржа ${qtyFmt(Math.round((profit / sum.profitSalesCovered) * 100))}%`
+                : sum.ordersCount ? 'Нет закупочных цен' : 'Нет продаж'
             }
             tone={profit > 0 ? 'success' : 'default'}
             onClick={() => onOpen('sales')}
           />
-          <KpiCard label="Отпущено в долг" value={formatTenge(sum.totalOrderDebt)} hint="За выбранный период" onClick={() => onOpen('clients', 'credit')} />
+          <KpiCard label="Продано в долг" value={formatTenge(sum.totalOrderDebt)} hint="За выбранный период" onClick={() => onOpen('clients', 'credit')} />
           <KpiCard
             label="Должны клиенты"
             value={formatTenge(sum.totalReceivables)}
@@ -506,18 +564,24 @@ function Overview({
           <KpiCard
             label="Долг поставщикам"
             value={formatTenge(sum.totalSupplierDebt || 0)}
-            hint={`Товара на складе на ${formatTenge(full.warehouseTotals.wholesaleValue)}`}
+            hint="Сейчас, все поставщики"
             tone={(sum.totalSupplierDebt || 0) > 0 ? 'warning' : 'default'}
             onClick={() => onOpen('suppliers', (sum.totalSupplierDebt || 0) > 0 ? 'debt' : '')}
           />
         </section>
       </SectionSummary>
 
+      <section className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+        <SalesTrend key={data.key} orders={full.orders} range={data.range} />
+        <PaymentChart sum={sum} />
+      </section>
+
       {isPhone && (
         <div>
-          <FormGroup title="Подробнее">
+          <FormGroup title="Подробные отчёты">
             <LinkRow label="Продажи" value={goodsCount(full.productSales.length)} onClick={() => onOpen('sales')} />
-            <LinkRow label="Деньги" value={`${net > 0 ? '+' : ''}${formatTenge(net)}`} onClick={() => onOpen('money')} />
+            <LinkRow label="Приход минус расход" value={`${net > 0 ? '+' : ''}${formatTenge(net)}`} onClick={() => onOpen('money')} />
+            <LinkRow label="Расходы" hint="Оплаты поставщикам" value={formatTenge(-full.money.supplierOut)} onClick={() => onOpen('money', 'supplier')} />
             <LinkRow label="Покупатели" value={qtyFmt(clients.length)} onClick={() => onOpen('clients')} />
             <LinkRow label="Поставщики" value={qtyFmt(suppliers.length)} onClick={() => onOpen('suppliers')} />
             <LinkRow label="Оборот товаров" value={`${qtyFmt(moved)} с движением`} onClick={() => onOpen('turnover')} />
@@ -530,31 +594,10 @@ function Overview({
         </div>
       )}
 
-      <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-2">
-        <section className="t-panel overflow-hidden">
-          <h2 className="section-title px-4 pb-2 pt-4 sm:px-5">Как платили</h2>
-          <table className="t-table">
-            <tbody>
-              {pays.map((row) => (
-                <tr key={row.label}>
-                  <td className="whitespace-nowrap text-ink">
-                    <span className="inline-flex items-center gap-2.5">
-                      <PayIcon mode={row.mode} className="h-4 w-4" />
-                      {row.label}
-                    </span>
-                  </td>
-                  <td className={`whitespace-nowrap text-right tabular-nums ${row.val > 0 ? 'font-semibold text-ink' : 'text-muted'}`}>
-                    {formatTenge(row.val)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-
+      <section className="grid grid-cols-1 items-start gap-3 lg:grid-cols-2">
         <section className="t-panel overflow-hidden">
           <div className="flex items-baseline justify-between gap-3 px-4 pb-2 pt-4 sm:px-5">
-            <h2 className="section-title">Лидеры продаж</h2>
+            <h2 className="section-title">Товары по выручке</h2>
             {full.productSales.length > sum.topProducts.length && (
               <button type="button" onClick={() => onOpen('sales')} className="-my-3 cursor-pointer py-3 text-[14px] font-medium text-accent hover:underline">
                 Все товары
@@ -574,9 +617,12 @@ function Overview({
                     <td className="w-full max-w-0">
                       <div className="flex gap-2 text-ink">
                         <span className="w-4 shrink-0 tabular-nums text-muted">{i + 1}</span>
-                        <span className="min-w-0">
+                        <span className="min-w-0 flex-1">
                           <span className="line-clamp-2">{showName(tp.product_name)}</span>
-                          <span className="block text-[13px] tabular-nums text-muted sm:hidden">{qtyFmt(Number(tp.total_qty))} шт</span>
+                          <small className="block text-xs tabular-nums text-muted sm:hidden">{qtyFmt(Number(tp.total_qty))} шт</small>
+                          <svg aria-hidden="true" className="mt-2 block h-1.5 w-full rounded-full bg-fill overflow-hidden">
+                            <rect width={`${100 * tp.total_sales / (sum.topProducts[0].total_sales || 1)}%`} height="100%" className="fill-accent" />
+                          </svg>
                         </span>
                       </div>
                     </td>
@@ -588,35 +634,41 @@ function Overview({
             </table>
           )}
         </section>
-      </div>
 
-      {sum.lowStockProducts.length > 0 && (
         <section className="t-panel overflow-hidden">
-          <div className="px-4 pb-2 pt-4 sm:px-5">
-            <h2 className="section-title">Пора докупить: {qtyFmt(sum.lowStockProducts.length)}</h2>
-            <div className="text-[13px] text-muted">Осталось столько, сколько задано минимумом в карточке, или меньше</div>
-          </div>
-          <table className="t-table">
-            <tbody>
-              {low.shown.map((p) => (
-                <tr key={p.id}>
-                  <td className="w-full max-w-0">
-                    <div className="line-clamp-2 font-medium text-ink">{showName(withVariant(p.name, p.variant))}</div>
-                    <div className="mt-0.5 flex items-center gap-2 text-[13px] text-muted">
-                      {p.shelf && <span className="t-shelf">{p.shelf}</span>}
-                      <span className="tabular-nums">минимум {qtyFmt(lowStockLimit(p))}</span>
-                    </div>
-                  </td>
-                  <td className={`whitespace-nowrap text-right font-semibold tabular-nums ${p.stock <= 0 ? 'text-danger' : 'text-warning'}`}>
-                    {p.stock <= 0 ? 'Нет' : `${qtyFmt(p.stock)} ${p.unit}`}
-                  </td>
-                </tr>
-              ))}
-              <MoreRow rest={low.rest} onMore={low.more} colSpan={2} />
-            </tbody>
-          </table>
+          <header className="space-y-1 px-4 py-4 sm:px-5">
+            <h2 className="section-title">Склад сейчас</h2>
+            <p className="text-sm text-muted">Остатки по оптовым ценам</p>
+            <strong className="block text-xl tabular-nums text-ink">{formatTenge(full.warehouseTotals.wholesaleValue)}</strong>
+            <p className="text-sm text-muted">
+              {sum.lowStockProducts.length
+                ? `Пора докупить ${goodsCount(sum.lowStockProducts.length)}. Остаток на уровне минимума или ниже.`
+                : 'Нет товаров с остатком на уровне минимума или ниже.'}
+            </p>
+          </header>
+          {sum.lowStockProducts.length > 0 && (
+            <table className="t-table">
+              <tbody>
+                {low.shown.map((p) => (
+                  <tr key={p.id}>
+                    <td className="w-full max-w-0">
+                      <div className="line-clamp-2 font-medium text-ink">{showName(withVariant(p.name, p.variant))}</div>
+                      <div className="mt-0.5 flex items-center gap-2 text-[13px] text-muted">
+                        {p.shelf && <span className="t-shelf">{p.shelf}</span>}
+                        <span className="tabular-nums">минимум {qtyFmt(lowStockLimit(p))}</span>
+                      </div>
+                    </td>
+                    <td className={`whitespace-nowrap text-right font-semibold tabular-nums ${p.stock <= 0 ? 'text-danger' : 'text-warning'}`}>
+                      {p.stock <= 0 ? 'Нет' : `${qtyFmt(p.stock)} ${p.unit}`}
+                    </td>
+                  </tr>
+                ))}
+                <MoreRow rest={low.rest} onMore={low.more} colSpan={2} />
+              </tbody>
+            </table>
+          )}
         </section>
-      )}
+      </section>
     </>
   );
 }
@@ -744,23 +796,27 @@ function SalesReport({ rows, source }: { rows: ProductSaleRow[]; source: SourceR
 
 /* ───── Деньги ───── */
 
-function MoneyReport({ data, source }: { data: FullReportPayload; source: SourceRef }) {
-  const [kind, setKind] = useState<'all' | MoneyLogRow['kind']>('all');
+function MoneyReport({ data, source, kind, setKind }: {
+  data: FullReportPayload;
+  source: SourceRef;
+  kind: MoneyFilter;
+  setKind: (kind: MoneyFilter) => void;
+}) {
   const { money, moneyLog } = data;
   const list = useMemo(() => (kind === 'all' ? moneyLog : moneyLog.filter((m) => m.kind === kind)), [moneyLog, kind]);
   const part = useListPart(list, kind);
-  useSheet(source, 'Деньги', () => moneySheetRows(list));
+  useSheet(source, MONEY_TITLES[kind], () => moneySheetRows(list));
   const pick = (k: MoneyLogRow['kind']) => setKind(kind === k ? 'all' : k);
   const byMethod = MONEY_METHODS.map((pm) => {
     let inSum = 0;
     let outSum = 0;
-    for (const m of moneyLog) {
+    for (const m of list) {
       if (m.method !== pm.key) continue;
       if (m.direction === 'in') inSum += m.amount;
       else outSum += m.amount;
     }
     return { ...pm, inSum, outSum };
-  });
+  }).filter(pm => kind === 'all' || pm.inSum || pm.outSum);
 
   return (
     <>
@@ -782,9 +838,9 @@ function MoneyReport({ data, source }: { data: FullReportPayload; source: Source
           selected={kind === 'repayment'}
         />
         <KpiCard
-          label="Поставщикам"
+          label="Расходы"
           value={formatTenge(-money.supplierOut)}
-          hint="Заплатили за товар"
+          hint="Оплаты поставщикам"
           tone={money.supplierOut ? 'warning' : 'default'}
           onClick={() => pick('supplier')}
           selected={kind === 'supplier'}
@@ -792,7 +848,7 @@ function MoneyReport({ data, source }: { data: FullReportPayload; source: Source
       </div>
 
       <div className="grid grid-cols-1 items-start gap-3 min-[1440px]:grid-cols-3">
-        <section className="t-panel overflow-hidden">
+        <section hidden={!byMethod.length} className="t-panel overflow-hidden">
           <table className="t-table">
             <thead>
               <tr>
@@ -818,23 +874,25 @@ function MoneyReport({ data, source }: { data: FullReportPayload; source: Source
               ))}
             </tbody>
           </table>
-          <div className="border-t border-line px-4 py-3 text-[13px] text-muted sm:px-5">
-            Продажи в долг здесь нет: деньги появятся, когда клиент его погасит.
-          </div>
+          {kind === 'all' && (
+            <p className="border-t border-line px-4 py-3 text-sm text-muted sm:px-5">
+              Продажи в долг попадут сюда после оплаты.
+            </p>
+          )}
         </section>
 
-        <section className="t-panel overflow-hidden min-[1440px]:col-span-2">
+        <section className={`t-panel overflow-hidden min-[1440px]:col-span-2 ${kind === 'all' ? '' : 'max-sm:order-first'}`}>
           <table className="t-table">
             <thead>
               <tr>
                 <th className="text-left max-sm:hidden">Когда</th>
-                <th className="text-left">От кого и кому</th>
+                <th className="text-left">{kind === 'supplier' ? 'Поставщик' : kind === 'all' ? 'От кого и кому' : 'Покупатель'}</th>
                 <th className="text-left max-md:hidden">Способ</th>
                 <th className="text-right">Сумма</th>
               </tr>
             </thead>
             <tbody>
-              {list.length === 0 && <EmptyRow colSpan={4}>{kind === 'all' ? 'За этот период денег не приходило и не уходило' : 'Таких операций за период нет'}</EmptyRow>}
+              {list.length === 0 && <EmptyRow colSpan={4}>{kind === 'all' ? 'За этот период денег не приходило и не уходило' : kind === 'supplier' ? 'За этот период оплат поставщикам не было' : 'Таких операций за период нет'}</EmptyRow>}
               {part.shown.map((m, i) => (
                 <tr key={`${m.at}-${i}`}>
                   <td className="whitespace-nowrap text-[13px] tabular-nums text-muted max-sm:hidden">{formatWhen(m.at)}</td>
@@ -1080,13 +1138,10 @@ const turnoverPasses = (t: TurnoverRow, f: TurnoverFilter) =>
 function TurnoverReport({
   rows,
   source,
-  active,
   onOpen
 }: {
   rows: TurnoverRow[];
   source: SourceRef;
-  /** false — поверх открыта история товара */
-  active: boolean;
   onOpen: (row: TurnoverRow) => void;
 }) {
   const [filter, setFilter] = useState<TurnoverFilter>('all');
@@ -1106,7 +1161,7 @@ function TurnoverReport({
     [rows, filter, query]
   );
   const part = useListPart(list, `${filter}|${query}`);
-  useSheet(source, 'Оборот товаров', () => turnoverSheetRows(list), active);
+  useSheet(source, 'Оборот товаров', () => turnoverSheetRows(list));
   const pick = (f: TurnoverFilter) => setFilter(filter === f ? 'all' : f);
 
   return (
@@ -1210,9 +1265,9 @@ function TurnoverReport({
   );
 }
 
-/** Одна страница на товар: сколько было, что происходило, сколько стало */
+/** История товара: сколько было, что происходило, сколько стало */
 function ProductHistory({ row, data, source }: { row: TurnoverRow; data: FullReportPayload; source: SourceRef }) {
-  // Пришли новые продажи, пока страница открыта, — цифры берём свежие
+  // Пришли новые продажи, пока панель открыта, — цифры берём свежие
   const t = data.turnover.find((r) => r.product_id === row.product_id) || row;
   const list = useMemo(() => data.stockMoves.filter((m) => m.product_id === row.product_id), [data, row.product_id]);
   const inQty = t.received + t.initial + Math.max(0, t.adjusted);
